@@ -1,0 +1,25 @@
+{
+  "name": "qrew",
+  "private": true,
+  "version": "0.0.0",
+  "packageManager": "pnpm@9.15.0",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "dev": "turbo dev",
+    "dev:deps": "docker compose -f infrastructure/docker-compose.yml up -d",
+    "dev:deps:down": "docker compose -f infrastructure/docker-compose.yml down",
+    "db:setup": "pnpm --filter @qrew/api prisma:generate && pnpm --filter @qrew/api db:migrate && pnpm --filter @qrew/api db:seed",
+    "build": "turbo build",
+    "lint": "turbo lint",
+    "test": "turbo test",
+    "format": "prettier --write .",
+    "format:check": "prettier --check ."
+  },
+  "devDependencies": {
+    "prettier": "^3.6.2",
+    "turbo": "^2.5.6",
+    "typescript": "^5.9.2"
+  }
+}

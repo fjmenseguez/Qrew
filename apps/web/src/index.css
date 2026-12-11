@@ -1,0 +1,4 @@
+@import 'tailwindcss';
+@import '@qrew/ui/theme.css';
+@source '../../../packages/ui/src';
+@source './**/*.{ts,tsx}';

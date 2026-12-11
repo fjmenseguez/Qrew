@@ -1,0 +1,67 @@
+import { Inject, Injectable } from '@nestjs/common';
+import { notFound, unauthenticated } from '../../common/app.exception.js';
+import type { RequestContext } from '../../common/request-context.js';
+import { PrismaService } from '../../infrastructure/prisma.service.js';
+import { EntitlementService } from '../entitlements/entitlement.service.js';
+
+@Injectable()
+export class TenantContextService {
+  constructor(
+    @Inject(PrismaService) private readonly prisma: PrismaService,
+    @Inject(EntitlementService) private readonly entitlements: EntitlementService,
+  ) {}
+
+  async resolve(userId: string, organizationId: string): Promise<RequestContext> {
+    const user = await this.prisma.user.findUnique({ where: { id: userId } });
+    if (!user || user.status === 'DEACTIVATED' || user.status === 'SUSPENDED') {
+      throw unauthenticated('Session is no longer valid.');
+    }
+    if (user.status !== 'ACTIVE') {
+      throw unauthenticated('Account is not active.');
+    }
+
+    const organization = await this.prisma.organization.findUnique({
+      where: { id: organizationId },
+    });
+    if (!organization || organization.status !== 'ACTIVE') {
+      throw notFound();
+    }
+
+    const membership = await this.prisma.membership.findUnique({
+      where: { organizationId_userId: { organizationId, userId } },
+      include: {
+        roles: {
+          include: {
+            role: { include: { permissions: true } },
+          },
+        },
+      },
+    });
+
+    if (!membership || membership.status !== 'ACTIVE') {
+      throw notFound();
+    }
+
+    const roles = membership.roles.map((item) => item.role.key);
+    const permissions = [
+      ...new Set(membership.roles.flatMap((item) => item.role.permissions.map((row) => row.permissionKey))),
+    ];
+    const modules = await this.entitlements.enabledModuleKeys(organizationId);
+    const features = await this.entitlements.enabledFeatureKeys(organizationId);
+
+    return {
+      requestId: '',
+      userId,
+      organizationId,
+      membershipId: membership.id,
+      roles,
+      permissions,
+      modules,
+      features,
+    };
+  }
+
+  hasPermission(context: RequestContext, permission: string) {
+    return context.permissions.includes(permission);
+  }
+}

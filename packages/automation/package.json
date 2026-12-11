@@ -1,0 +1,32 @@
+{
+  "name": "@qrew/automation",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    }
+  },
+  "files": ["dist"],
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "dev": "tsc -p tsconfig.json --watch",
+    "lint": "eslint .",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@qrew/database": "workspace:*",
+    "@qrew/types": "workspace:*",
+    "uuid": "^13.0.0"
+  },
+  "devDependencies": {
+    "@qrew/eslint-config": "workspace:*",
+    "@qrew/tsconfig": "workspace:*",
+    "@types/node": "^22.18.1",
+    "eslint": "^9.35.0",
+    "typescript": "^5.9.2",
+    "vitest": "^3.2.4"
+  }
+}

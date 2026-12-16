@@ -50,11 +50,25 @@ export function applyEnvFiles() {
   }
 }
 
+function normalizeProcessEnv(source: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
+  const normalized: NodeJS.ProcessEnv = { ...source };
+  for (const [key, value] of Object.entries(normalized)) {
+    if (typeof value === 'string') {
+      normalized[key] = value.trim();
+    }
+  }
+  const loginMode = normalized.AUTH_LOGIN_MODE?.toUpperCase();
+  if (loginMode === 'SSO') {
+    normalized.AUTH_LOGIN_MODE = 'SSO_ONLY';
+  }
+  return normalized;
+}
+
 export function loadEnv(source: NodeJS.ProcessEnv = process.env): AppEnv {
   if (source === process.env) {
     applyEnvFiles();
   }
-  return envSchema.parse(source);
+  return envSchema.parse(normalizeProcessEnv(source));
 }
 
 export function redisConnection(url: string): {

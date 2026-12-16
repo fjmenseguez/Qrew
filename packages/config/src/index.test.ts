@@ -7,6 +7,15 @@ describe('loadEnv', () => {
     expect(env.API_PORT).toBe(3001);
     expect(env.DATABASE_URL).toContain('localhost:5433');
   });
+
+  it('trims env strings and maps SSO to SSO_ONLY', () => {
+    const env = loadEnv({
+      AUTH_LOGIN_MODE: 'SSO',
+      MAIL_PROVIDER: 'resend ',
+    });
+    expect(env.AUTH_LOGIN_MODE).toBe('SSO_ONLY');
+    expect(env.MAIL_PROVIDER).toBe('resend');
+  });
 });
 
 describe('redisConnection', () => {

@@ -147,7 +147,8 @@ Environment variables to set in Vercel:
 | `TENANT_NAME`, `TENANT_LOGO_URL`, `AUTH_LOGIN_MODE` | Branding and sign-in mode |
 | `STORAGE_ENCRYPTION_KEY` | Output of `openssl rand -base64 32` |
 | `MAIL_PROVIDER`, `MAIL_FROM`, plus the matching provider key | Transactional email (not `console`) |
-| `GOOGLE_*` / `MICROSOFT_*` | Optional SSO credentials |
+| `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` | Required for **Continue with Google** (`AUTH_LOGIN_MODE` `ALL` or `SSO_ONLY`). In Google Cloud Console, set redirect URI to `https://<your-app>.vercel.app/api/v1/auth/oauth/google/callback`. |
+| `MICROSOFT_CLIENT_ID`, `MICROSOFT_CLIENT_SECRET`, `MICROSOFT_TENANT` | Optional Microsoft SSO |
 
 Apply migrations once against Supabase before first use. Do not run the seed in production, because it creates demo tenants:
 

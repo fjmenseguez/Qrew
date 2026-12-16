@@ -8,12 +8,33 @@ import { join } from 'node:path';
 const root = process.cwd();
 const bundleRoot = join(root, 'api', '_bundle');
 
-function copyDir(from, to, filter) {
+function copyDir(from, to) {
   if (!existsSync(from)) {
     throw new Error(`vercel-prepare: missing ${from}`);
   }
   mkdirSync(to, { recursive: true });
-  cpSync(from, to, { recursive: true, filter });
+  cpSync(from, to, { recursive: true });
+}
+
+function copyWorkspacePackage(name, { includeGenerated = false } = {}) {
+  const pkgRoot = join(root, 'packages', name);
+  const dist = join(pkgRoot, 'dist');
+  const pkgJson = join(pkgRoot, 'package.json');
+  const to = join(bundleRoot, 'node_modules', '@qrew', name);
+
+  if (!existsSync(pkgJson)) {
+    throw new Error(`vercel-prepare: missing ${pkgJson}`);
+  }
+  if (!existsSync(dist)) {
+    throw new Error(`vercel-prepare: missing packages/${name}/dist — run turbo build first`);
+  }
+
+  mkdirSync(to, { recursive: true });
+  copyFileSync(pkgJson, join(to, 'package.json'));
+  copyDir(dist, join(to, 'dist'));
+  if (includeGenerated) {
+    copyDir(join(pkgRoot, 'generated'), join(to, 'generated'));
+  }
 }
 
 rmSync(bundleRoot, { recursive: true, force: true });
@@ -22,24 +43,8 @@ mkdirSync(bundleRoot, { recursive: true });
 copyDir(join(root, 'apps', 'api', 'dist'), join(bundleRoot, 'api-dist'));
 copyDir(join(root, 'packages', 'database', 'generated'), join(bundleRoot, 'prisma-generated'));
 
-const bundleNm = join(bundleRoot, 'node_modules', '@qrew');
-mkdirSync(bundleNm, { recursive: true });
-
 for (const name of ['config', 'types', 'database', 'mail', 'automation']) {
-  const pkgRoot = join(root, 'packages', name);
-  if (!existsSync(pkgRoot)) {
-    continue;
-  }
-  copyDir(pkgRoot, join(bundleNm, name), (src) => {
-    const base = src.replace(/\\/g, '/');
-    if (base.includes('/node_modules/')) {
-      return false;
-    }
-    if (base.endsWith('/src') || base.includes('/src/')) {
-      return false;
-    }
-    return true;
-  });
+  copyWorkspacePackage(name, { includeGenerated: name === 'database' });
 }
 
 const handlerSrc = join(root, 'apps', 'api', 'dist', 'vercel-handler.js');

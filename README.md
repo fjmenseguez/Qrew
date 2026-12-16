@@ -1,75 +1,175 @@
 # Qrew
 
-Modular, multi-tenant workforce platform. Product and architecture specs live in [`workforce-platform-starter-pack`](./workforce-platform-starter-pack). UI follows Distillery Pulse in light mode and a tokenized dark mode (`07-ui-ux.md`).
+Modular, multi-tenant workforce platform by Distillery. It combines recruiting, CRM, talent, staffing, delivery, timesheets, finance, automation, and analytics in one app with per-module entitlements and role-based access.
+
+- Product and architecture specs: [`workforce-platform-starter-pack`](./workforce-platform-starter-pack)
+- UI: Distillery Pulse (light) with a tokenized dark theme. See `workforce-platform-starter-pack/07-ui-ux.md`.
+
+## Stack
+
+| Layer | Technology |
+|---|---|
+| Web | React 19, Vite 7, React Router 7, Tailwind CSS 4 |
+| API | NestJS 11, Express, Swagger/OpenAPI |
+| Database | PostgreSQL 16 with Prisma 6 |
+| Jobs | BullMQ + Redis (worker, optional for the API) |
+| Monorepo | pnpm workspaces + Turborepo |
+
+## Repository layout
+
+```
+apps/
+  api/        NestJS REST API (modules: crm, recruiting, talent, staffing, delivery, timesheets, finance, automation, analytics, ...)
+  web/        React single-page app
+  worker/     BullMQ worker (domain events, email delivery, scheduled maintenance)
+api/          Vercel Serverless entrypoint for the API
+packages/
+  api-client/ Typed HTTP client used by the web app
+  automation/ Workflow engine
+  config/     Env schema and loaders (zod)
+  database/   Prisma schema and generated client
+  mail/       Mail transports (console, resend, webhook)
+  types/      Shared domain types and constants
+  ui/         Shared UI primitives
+  validation/ Shared validation helpers
+infrastructure/
+  docker-compose.yml   Local stack (Postgres, Redis, migrate, api, worker, web)
+  docker/              Dockerfiles and nginx config
+```
 
 ## Prerequisites
 
 - Node 22+
 - pnpm 9.15+
-- Docker Desktop running (Postgres + Redis)
+- Docker Desktop (for local Postgres and Redis)
 
-## Setup
+## Local development
 
 ```bash
 cp .env.example .env
 pnpm install
-pnpm dev:deps
-pnpm db:setup
-pnpm dev
+pnpm dev:deps        # starts Postgres (host port 5433) and Redis (6379)
+pnpm db:setup        # generates Prisma client, applies migrations, seeds demo tenants
+pnpm dev             # API, worker, and web in watch mode
 ```
 
 | App | URL |
 |---|---|
 | Web | http://localhost:5173 |
-| API | http://localhost:3001/api/v1/health |
-| OpenAPI | http://localhost:3001/api/docs |
+| API health | http://localhost:3001/api/v1/health |
+| OpenAPI (Swagger) | http://localhost:3001/api/docs |
 
 Seed logins (password `QrewAdmin123!`):
 
-- `alice@acme.test` — Acme Staffing, CRM + Recruiting + Talent + Staffing + Delivery + Timesheets + Finance + Automation + Analytics
-- `bob@northstar.test` — Northstar Consulting, Core only
+- `alice@acme.test`: Acme Staffing, all modules enabled.
+- `bob@northstar.test`: Northstar Consulting, Core only.
 
-Sign-in is email/password, Google SSO, or Microsoft SSO. Set `GOOGLE_*` / `MICROSOFT_*` in `.env` and register the callback URLs from `.env.example`.
+### Full stack in Docker
 
-Recruiting (Acme): candidates, jobs, interviews, offers, and a submission board at `/recruiting`.
+```bash
+docker compose -f infrastructure/docker-compose.yml up -d --build
+```
 
-CRM (Acme): accounts, contacts, leads, opportunities, configurable pipeline, forecast, and lead conversion at `/crm`.
+The web app is served at http://localhost:8080 and the API at http://localhost:3001.
 
-Talent (Acme): people, skill matrix, certifications, career goals, and feature-gated performance at `/talent`. Hired recruiting placements create a TalentProfile when Talent is enabled.
+## Configuration
 
-Staffing (Acme): requests, deterministic matching, allocations, bench, and forecast at `/staffing`.
+All variables are documented in [`.env.example`](./.env.example).
 
-Delivery (Acme): projects, manual + allocation-derived teams, milestones, and health snapshots at `/delivery`.
+### Tenant branding and sign-in
 
-Timesheets (Acme): weekly draft → submit → approve/reject at `/timesheets`. Hours are stored as minutes.
+| Variable | Purpose |
+|---|---|
+| `TENANT_NAME` | Name shown on the sign-in page (default `DISTILLERY`). |
+| `TENANT_LOGO_URL` | Public URL of the tenant logo. When empty, the initial of `TENANT_NAME` is shown. |
+| `AUTH_LOGIN_MODE` | `ALL` (email/password and SSO), `PASSWORD_ONLY`, or `SSO_ONLY`. |
 
-Finance (Acme): integer-cent rates, forecast from allocations, actuals from approved timesheets at `/finance`. Margin requires `finance.margin.read`.
+### Authentication
 
-Automation (Acme): trigger/condition/action workflows and execution history at `/automation`. Webhook secrets are never stored in plaintext.
+- Email and password, Google SSO, or Microsoft (Entra ID) SSO. No other identity providers are included.
+- Google: set `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET`.
+- Microsoft: set `MICROSOFT_CLIENT_ID`, `MICROSOFT_CLIENT_SECRET`, and `MICROSOFT_TENANT` (default `common`).
+- OAuth redirect URIs must match `WEB_ORIGIN`, for example `http://localhost:5173/api/v1/auth/oauth/google/callback`.
 
-Analytics (Acme): curated recruiting, CRM, talent, staffing, delivery, and finance dashboards at `/analytics`. CSV export and saved reports honor source-module entitlements and field-level finance/CRM permissions.
+### Database and cache
 
-Background worker (`apps/worker`): BullMQ queues for domain events (audit + automation runs), email delivery, and maintenance. Scheduled jobs run `milestone-scan` every 15 minutes (fires `MilestoneDue`) and `maintenance-cleanup` daily at 03:00 UTC. Failed jobs retry with exponential backoff; permanent failures (for example, an invalid recipient) are not retried.
+- `DATABASE_URL`: PostgreSQL connection string.
+- `REDIS_URL`: optional for the API. When empty, rate limiting falls back to in-process memory. The worker requires Redis.
 
-Email (`packages/mail`): choose the transport with `MAIL_PROVIDER`:
+### Email
 
-- `console` (default, development): writes each message as a file to `qrew-mail-outbox` under the OS temp directory. Messages are never logged, because they contain one-time links.
+`MAIL_PROVIDER` selects the transport:
+
+- `console` (default, development): writes each message to a file under the OS temp directory `qrew-mail-outbox`. Messages are never logged because they contain one-time links. Production refuses this transport.
 - `resend`: requires `RESEND_API_KEY`.
 - `webhook`: POSTs the message JSON to `MAIL_WEBHOOK_URL`.
 
-`MAIL_FROM` sets the sender address. Production refuses the `console` transport.
+`MAIL_FROM` sets the sender address.
 
-File storage: each organization connects its own storage in Settings > File storage. Supported providers: Amazon S3 (or an S3-compatible endpoint), Azure Blob Storage, and Google Drive (service account + shared folder). Credentials are sealed with AES-256-GCM using `STORAGE_ENCRYPTION_KEY` (generate with `openssl rand -base64 32`; keep it stable, because stored credentials cannot be opened with a different key). Run "Test connection" after saving. Candidate resumes can be uploaded as PDF or DOCX (10 MB max); the type is checked from the file contents, and originals are downloaded through the API with an audit entry. The provider and location cannot change while files are stored.
+### File storage
 
-Upgrading an existing database: run `pnpm db:setup` (or `pnpm --filter @qrew/api db:migrate` followed by `pnpm --filter @qrew/api db:seed`). The seed syncs the new `settings.storage.manage` permission to existing organizations; administrators receive it automatically.
+Each organization connects its own storage in **Settings > File storage**: Amazon S3 (or S3-compatible), Azure Blob Storage, or Google Drive (service account plus shared folder). Credentials are sealed with AES-256-GCM using `STORAGE_ENCRYPTION_KEY`. Generate it with `openssl rand -base64 32` and keep it stable, because stored credentials cannot be opened with a different key.
 
-External API access: create an organization API key in Settings. Authorize in Swagger at http://localhost:3001/api/docs with `Authorization: Bearer <key>` or `X-Api-Key`. The secret is shown once and never stored in plaintext.
+Candidate resumes accept PDF or DOCX up to 10 MB. The file type is checked from the content.
+
+## Modules
+
+- **Recruiting**: candidates, jobs (with publish flag and public careers page), interviews, offers, submission board, rich-text job descriptions.
+- **CRM**: accounts (Account 360° workspace with contract admin, related records, jobs, applicants, placements, and activity), contacts, leads, opportunities, configurable pipeline, forecast, and lead conversion.
+- **Talent**: people, skill matrix, certifications, career goals, compensation and capacity, feature-gated performance.
+- **Staffing**: requests, deterministic matching, allocations (percent or hours per week), bench, and forecast.
+- **Delivery**: projects linked to clients, default task catalog with per-task bill and pay rates, team allocations with optional end dates, milestones, and health snapshots.
+- **Timesheets**: daily, weekly, and monthly views; quick week copy; holidays (preloaded for US, AR, and MX, plus custom); vacation import from CSV; draft, submit, approve, reject, and unsubmit workflow. Hours are stored as minutes.
+- **Finance**: integer-cent rates, forecast from allocations, actuals from approved timesheets. Margin requires `finance.margin.read`.
+- **Automation**: trigger, condition, and action workflows with execution history. Webhook secrets are never stored in plaintext.
+- **Analytics**: curated dashboards for recruiting, CRM, talent, staffing, delivery, and finance, with CSV export and saved reports that honor entitlements and field-level permissions.
+
+### Public API
+
+Each organization can create API keys in Settings. The secret is shown once and never stored in plaintext. Send it as `Authorization: Bearer <key>` or `X-Api-Key`.
+
+## Deploying to Vercel + Supabase
+
+The web app and the API can run in a single Vercel project:
+
+- `vercel.json` builds `@qrew/api` and `@qrew/web`, serves `apps/web/dist`, and routes `/api/*` to the Serverless function in `api/index.ts`.
+- Use Supabase Postgres for `DATABASE_URL`.
+- `REDIS_URL` can stay empty. The `worker` is not deployed on Vercel. Scheduled and queued jobs need a separate worker process or Vercel Cron.
+
+Environment variables to set in Vercel:
+
+| Variable | Value |
+|---|---|
+| `NODE_ENV` | `production` |
+| `WEB_ORIGIN` | `https://<your-app>.vercel.app` |
+| `COOKIE_SECURE` | `true` |
+| `DATABASE_URL` | Supabase connection string (pooler) |
+| `TENANT_NAME`, `TENANT_LOGO_URL`, `AUTH_LOGIN_MODE` | Branding and sign-in mode |
+| `STORAGE_ENCRYPTION_KEY` | Output of `openssl rand -base64 32` |
+| `MAIL_PROVIDER`, `MAIL_FROM`, plus the matching provider key | Transactional email (not `console`) |
+| `GOOGLE_*` / `MICROSOFT_*` | Optional SSO credentials |
+
+Apply migrations once against Supabase before first use. Do not run the seed in production, because it creates demo tenants:
+
+```bash
+DATABASE_URL="postgresql://..." pnpm --filter @qrew/api db:migrate
+```
 
 ## Scripts
 
 | Script | Purpose |
 |---|---|
 | `pnpm dev` | API, worker, and web in watch mode |
-| `pnpm dev:deps` | Start Postgres and Redis |
-| `pnpm db:setup` | Apply migrations and seed two isolated tenants |
-| `pnpm lint` / `pnpm test` / `pnpm build` | CI-equivalent checks |
+| `pnpm dev:deps` / `pnpm dev:deps:down` | Start or stop Postgres and Redis |
+| `pnpm db:setup` | Generate Prisma client, apply migrations, and seed demo tenants |
+| `pnpm build` | Build all packages and apps |
+| `pnpm lint` | Lint all packages |
+| `pnpm test` | Run all tests |
+| `pnpm format` / `pnpm format:check` | Prettier |
+
+Upgrading an existing database: run `pnpm db:setup`. The seed syncs new permissions to existing organizations.
+
+## Documentation
+
+- [`AGENTS.md`](./AGENTS.md): contributor and agent guidance
+- [`workforce-platform-starter-pack/`](./workforce-platform-starter-pack): product vision, architecture, ADRs, module specs, and UI/UX guidelines

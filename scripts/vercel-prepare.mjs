@@ -2,7 +2,7 @@
  * Colocate compiled API + workspace packages next to the Vercel function entry (api/).
  * Serverless isolation often misses monorepo paths outside api/.
  */
-import { copyFileSync, cpSync, existsSync, mkdirSync, rmSync } from 'node:fs';
+import { copyFileSync, cpSync, existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 const root = process.cwd();
@@ -39,6 +39,9 @@ function copyWorkspacePackage(name, { includeGenerated = false } = {}) {
 
 rmSync(bundleRoot, { recursive: true, force: true });
 mkdirSync(bundleRoot, { recursive: true });
+
+// Without this, Node treats compiled `api-dist/*.js` as CommonJS on Vercel (repo root has no "type": "module").
+writeFileSync(join(bundleRoot, 'package.json'), JSON.stringify({ private: true, type: 'module' }, null, 2) + '\n');
 
 copyDir(join(root, 'apps', 'api', 'dist'), join(bundleRoot, 'api-dist'));
 copyDir(join(root, 'packages', 'database', 'generated'), join(bundleRoot, 'prisma-generated'));

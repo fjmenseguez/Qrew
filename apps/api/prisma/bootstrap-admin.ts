@@ -7,7 +7,35 @@
  *   $env:BOOTSTRAP_PASSWORD = "your-secure-password"
  *   pnpm --filter @qrew/api bootstrap:admin
  */
+import { existsSync } from 'node:fs';
+import { dirname, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { config as loadDotenv } from 'dotenv';
 import { AUTH_PROVIDERS, MODULE_KEYS, ROLE_TEMPLATES } from '@qrew/types';
+
+const apiRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..');
+const repoRoot = resolve(apiRoot, '../..');
+for (const file of [resolve(repoRoot, '.env'), resolve(apiRoot, '.env')]) {
+  if (existsSync(file)) {
+    loadDotenv({ path: file, override: false });
+    break;
+  }
+}
+
+function logDatabaseTarget() {
+  const url = process.env.DATABASE_URL;
+  if (!url) {
+    console.error('DATABASE_URL is not set. Use Session pooler URI + ?schema=public');
+    process.exit(1);
+  }
+  try {
+    const parsed = new URL(url);
+    console.info(`Database target: ${parsed.hostname}:${parsed.port || '5432'}${parsed.pathname}`);
+  } catch {
+    console.error('DATABASE_URL is not a valid URL.');
+    process.exit(1);
+  }
+}
 import { PrismaClient } from '@qrew/database';
 import argon2 from 'argon2';
 import { newId } from '../src/common/ids.js';
@@ -144,14 +172,19 @@ async function ensureOrgAdmin(input: {
 }
 
 async function main() {
+  logDatabaseTarget();
+
   const email = (process.env.BOOTSTRAP_EMAIL ?? 'federico.menseguez@distillery.com').trim().toLowerCase();
   const name = (process.env.BOOTSTRAP_NAME ?? 'Federico Menseguez').trim();
   const organizationName = (process.env.BOOTSTRAP_ORG_NAME ?? 'Distillery').trim();
   const slug = (process.env.BOOTSTRAP_ORG_SLUG ?? 'distillery').trim().toLowerCase();
   const password = process.env.BOOTSTRAP_PASSWORD?.trim();
 
-  if (!password || password.length < 12) {
-    console.error('Set BOOTSTRAP_PASSWORD (min 12 characters). Example: $env:BOOTSTRAP_PASSWORD = "..."');
+  if (!password || password.length < 10) {
+    const len = password?.length ?? 0;
+    console.error(
+      `Set BOOTSTRAP_PASSWORD (min 10 characters, same as login). Current length: ${len}. Example: $env:BOOTSTRAP_PASSWORD = "..."`,
+    );
     process.exit(1);
   }
 
@@ -168,8 +201,15 @@ async function main() {
 }
 
 main()
-  .catch((error) => {
-    console.error(error);
+  .catch((error: unknown) => {
+    const message = error instanceof Error ? error.message : String(error);
+    console.error(message);
+    if (/P1001|P1000|Can't reach database/i.test(message)) {
+      console.error('Hint: use Supabase Session pooler (?schema=public), not db.*.supabase.co from Windows.');
+    }
+    if (/does not exist|P2021/i.test(message)) {
+      console.error('Hint: run pnpm --filter @qrew/api db:migrate against this DATABASE_URL first.');
+    }
     process.exit(1);
   })
   .finally(() => prisma.$disconnect());

@@ -60,6 +60,9 @@ export async function provisionOrganization(
           Boolean(input.enabledModules?.includes(module.key)),
       })),
     });
+  }, {
+    maxWait: 15_000,
+    timeout: 60_000,
   });
 
   return organizationId;

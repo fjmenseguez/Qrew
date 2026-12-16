@@ -12,7 +12,8 @@
     "prisma:generate": "node scripts/prisma.mjs generate",
     "db:migrate": "node scripts/prisma.mjs migrate deploy",
     "db:migrate:dev": "node scripts/prisma.mjs migrate dev",
-    "db:seed": "node scripts/prisma.mjs db seed"
+    "db:seed": "node scripts/prisma.mjs db seed",
+    "bootstrap:admin": "tsx prisma/bootstrap-admin.ts"
   },
   "prisma": {
     "seed": "tsx prisma/seed.ts"

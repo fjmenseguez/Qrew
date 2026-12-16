@@ -2,6 +2,7 @@ import { FormEvent, useState } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { ApiClientError } from '@qrew/api-client';
 import { Button } from '@qrew/ui';
+import { PasswordInput } from '../components/password-input.js';
 import { api } from '../lib/api.js';
 
 export function ResetPasswordPage() {
@@ -56,26 +57,23 @@ export function ResetPasswordPage() {
 
         <label className="mt-6 block text-[13px] font-medium text-fg">
           New password
-          <input
-            type="password"
+          <PasswordInput
             value={password}
-            onChange={(event) => setPassword(event.target.value)}
-            minLength={10}
+            onChange={setPassword}
             placeholder="At least 10 characters"
-            className="mt-1 h-10 w-full rounded-[10px] border border-border bg-surface px-3 text-[14px] text-fg"
             required
+            autoComplete="new-password"
           />
         </label>
 
         <label className="mt-4 block text-[13px] font-medium text-fg">
           Confirm password
-          <input
-            type="password"
+          <PasswordInput
             value={confirm}
-            onChange={(event) => setConfirm(event.target.value)}
-            minLength={10}
-            className="mt-1 h-10 w-full rounded-[10px] border border-border bg-surface px-3 text-[14px] text-fg"
+            onChange={setConfirm}
             required
+            autoComplete="new-password"
+            aria-label="Confirm password"
           />
         </label>
 

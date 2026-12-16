@@ -3,6 +3,7 @@ import { Link, Navigate, useNavigate } from 'react-router-dom';
 import { ApiClientError } from '@qrew/api-client';
 import type { AuthProviderStatus } from '@qrew/types';
 import { Button } from '@qrew/ui';
+import { PasswordInput } from '../components/password-input.js';
 import { api } from '../lib/api.js';
 import { useSession } from '../lib/session.js';
 
@@ -150,14 +151,12 @@ export function RegisterPage() {
 
         <label className="mt-4 block text-[13px] font-medium text-fg">
           Password
-          <input
-            type="password"
+          <PasswordInput
             value={password}
-            onChange={(event) => setPassword(event.target.value)}
+            onChange={setPassword}
             placeholder="At least 10 characters"
-            minLength={10}
-            className="mt-1 h-10 w-full rounded-[10px] border border-border bg-surface px-3 text-[14px] text-fg"
             required
+            autoComplete="new-password"
           />
         </label>
 

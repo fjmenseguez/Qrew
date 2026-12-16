@@ -3,6 +3,7 @@ import { Link, Navigate, useNavigate, useSearchParams } from 'react-router-dom';
 import { ApiClientError } from '@qrew/api-client';
 import type { AuthProviderStatus } from '@qrew/types';
 import { Button } from '@qrew/ui';
+import { PasswordInput } from '../components/password-input.js';
 import { api } from '../lib/api.js';
 import { useSession } from '../lib/session.js';
 
@@ -136,13 +137,7 @@ export function LoginPage() {
                   Forgot password?
                 </Link>
               </span>
-              <input
-                type="password"
-                value={password}
-                onChange={(event) => setPassword(event.target.value)}
-                className="mt-1 h-10 w-full rounded-[10px] border border-border bg-surface px-3 text-[14px] text-fg"
-                required
-              />
+              <PasswordInput value={password} onChange={setPassword} required autoComplete="current-password" />
             </label>
           </>
         ) : null}

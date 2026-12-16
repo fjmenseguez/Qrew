@@ -6,11 +6,7 @@
   "functions": {
     "api/index.ts": {
       "maxDuration": 30,
-      "includeFiles": [
-        "apps/api/dist/**",
-        "packages/**/dist/**",
-        "packages/database/generated/**"
-      ]
+      "includeFiles": "{apps/api/dist/**,packages/**}"
     }
   },
   "rewrites": [

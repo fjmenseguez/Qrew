@@ -1,5 +1,5 @@
 import 'reflect-metadata';
-import { existsSync } from 'node:fs';
+import { existsSync, readdirSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import cookieParser from 'cookie-parser';
@@ -9,10 +9,13 @@ import { ExpressAdapter } from '@nestjs/platform-express';
 import { loadEnv } from '@qrew/config';
 
 const apiIndexDir = dirname(fileURLToPath(import.meta.url));
+const bundleApiDist = join(apiIndexDir, '_bundle', 'api-dist');
 
 function resolveApiDistRoot(): string {
   const candidates = [
-    join(process.cwd(), 'apps/api/dist'),
+    bundleApiDist,
+    join(process.cwd(), 'api', '_bundle', 'api-dist'),
+    join(process.cwd(), 'apps', 'api', 'dist'),
     join(apiIndexDir, '../apps/api/dist'),
   ];
   for (const candidate of candidates) {
@@ -21,8 +24,26 @@ function resolveApiDistRoot(): string {
     }
   }
   throw new Error(
-    `Compiled API not found (expected apps/api/dist/app.module.js). cwd=${process.cwd()}`,
+    `Compiled API not found (app.module.js). Tried: ${candidates.join(', ')}. cwd=${process.cwd()}`,
   );
+}
+
+/** Point Prisma at the Linux query engine shipped in api/_bundle (Vercel serverless). */
+function wirePrismaGeneratedPath() {
+  const roots = [
+    join(apiIndexDir, '_bundle', 'prisma-generated', 'prisma'),
+    join(apiIndexDir, '_bundle', 'prisma-generated'),
+  ];
+  for (const dir of roots) {
+    if (!existsSync(dir)) {
+      continue;
+    }
+    const engine = readdirSync(dir).find((name) => name.includes('query_engine') && name.endsWith('.node'));
+    if (engine) {
+      process.env.PRISMA_QUERY_ENGINE_LIBRARY = join(dir, engine);
+      return;
+    }
+  }
 }
 
 async function importFromApiDist<T>(relativePath: string): Promise<T> {
@@ -42,6 +63,7 @@ async function getServer(): Promise<express.Express> {
     throw bootstrapError;
   }
   try {
+    wirePrismaGeneratedPath();
     const env = loadEnv();
     const { AppModule } = await importFromApiDist<{ AppModule: new () => unknown }>('app.module.js');
     const { HttpExceptionFilter } = await importFromApiDist<{ HttpExceptionFilter: new () => unknown }>(
@@ -60,7 +82,7 @@ async function getServer(): Promise<express.Express> {
     return server;
   } catch (error) {
     bootstrapError = error instanceof Error ? error : new Error(String(error));
-    console.error('[api] bootstrap failed', bootstrapError);
+    console.error('[api] bootstrap failed', bootstrapError.stack ?? bootstrapError.message);
     throw bootstrapError;
   }
 }
@@ -70,12 +92,13 @@ export default async function handler(req: express.Request, res: express.Respons
     const server = await getServer();
     return server(req, res);
   } catch (error) {
-    console.error('[api] request failed before Nest handled it', error);
+    const message = error instanceof Error ? error.message : String(error);
+    console.error('[api] request failed before Nest handled it', message);
     if (!res.headersSent) {
       res.status(500).json({
         error: {
           code: 'FUNCTION_BOOTSTRAP_FAILED',
-          message: 'API failed to start. Check Vercel function logs (Prisma engine, DATABASE_URL, WEB_ORIGIN).',
+          message,
         },
       });
     }

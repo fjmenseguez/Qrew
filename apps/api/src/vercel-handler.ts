@@ -4,19 +4,30 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import cookieParser from 'cookie-parser';
 import express from 'express';
+import serverless from 'serverless-http';
 import { NestFactory } from '@nestjs/core';
 import { ExpressAdapter } from '@nestjs/platform-express';
 import { loadEnv } from '@qrew/config';
 
-const apiIndexDir = dirname(fileURLToPath(import.meta.url));
-const bundleApiDist = join(apiIndexDir, '_bundle', 'api-dist');
+const handlerDir = dirname(fileURLToPath(import.meta.url));
+
+function bundleRootDir(): string {
+  if (existsSync(join(handlerDir, 'api-dist'))) {
+    return handlerDir;
+  }
+  if (existsSync(join(handlerDir, 'app.module.js'))) {
+    return handlerDir;
+  }
+  return join(process.cwd(), 'api', '_bundle');
+}
 
 function resolveApiDistRoot(): string {
+  const bundleRoot = bundleRootDir();
   const candidates = [
-    bundleApiDist,
+    join(bundleRoot, 'api-dist'),
+    bundleRoot,
     join(process.cwd(), 'api', '_bundle', 'api-dist'),
     join(process.cwd(), 'apps', 'api', 'dist'),
-    join(apiIndexDir, '../apps/api/dist'),
   ];
   for (const candidate of candidates) {
     if (existsSync(join(candidate, 'app.module.js'))) {
@@ -28,11 +39,13 @@ function resolveApiDistRoot(): string {
   );
 }
 
-/** Point Prisma at the Linux query engine shipped in api/_bundle (Vercel serverless). */
 function wirePrismaGeneratedPath() {
+  const bundleRoot = bundleRootDir();
   const roots = [
-    join(apiIndexDir, '_bundle', 'prisma-generated', 'prisma'),
-    join(apiIndexDir, '_bundle', 'prisma-generated'),
+    join(bundleRoot, 'prisma-generated', 'prisma'),
+    join(bundleRoot, 'prisma-generated'),
+    join(process.cwd(), 'api', '_bundle', 'prisma-generated', 'prisma'),
+    join(process.cwd(), 'api', '_bundle', 'prisma-generated'),
   ];
   for (const dir of roots) {
     if (!existsSync(dir)) {
@@ -52,12 +65,14 @@ async function importFromApiDist<T>(relativePath: string): Promise<T> {
   return import(href) as Promise<T>;
 }
 
-let cachedServer: express.Express | null = null;
+type ServerlessHandler = ReturnType<typeof serverless>;
+
+let cachedHandler: ServerlessHandler | null = null;
 let bootstrapError: Error | null = null;
 
-async function getServer(): Promise<express.Express> {
-  if (cachedServer) {
-    return cachedServer;
+async function getHandler(): Promise<ServerlessHandler> {
+  if (cachedHandler) {
+    return cachedHandler;
   }
   if (bootstrapError) {
     throw bootstrapError;
@@ -66,9 +81,9 @@ async function getServer(): Promise<express.Express> {
     wirePrismaGeneratedPath();
     const env = loadEnv();
     const { AppModule } = await importFromApiDist<{ AppModule: new () => unknown }>('app.module.js');
-    const { HttpExceptionFilter } = await importFromApiDist<{ HttpExceptionFilter: new () => unknown }>(
-      'common/http-exception.filter.js',
-    );
+    const { HttpExceptionFilter } = await importFromApiDist<{
+      HttpExceptionFilter: new () => import('@nestjs/common').ExceptionFilter;
+    }>('common/http-exception.filter.js');
 
     const server = express();
     const app = await NestFactory.create(AppModule, new ExpressAdapter(server), {
@@ -78,8 +93,8 @@ async function getServer(): Promise<express.Express> {
     app.setGlobalPrefix('api/v1');
     app.useGlobalFilters(new HttpExceptionFilter());
     await app.init();
-    cachedServer = server;
-    return server;
+    cachedHandler = serverless(server);
+    return cachedHandler;
   } catch (error) {
     bootstrapError = error instanceof Error ? error : new Error(String(error));
     console.error('[api] bootstrap failed', bootstrapError.stack ?? bootstrapError.message);
@@ -89,16 +104,18 @@ async function getServer(): Promise<express.Express> {
 
 export default async function handler(req: express.Request, res: express.Response) {
   try {
-    const server = await getServer();
-    return server(req, res);
+    const run = await getHandler();
+    return run(req, res);
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
+    const stack = error instanceof Error ? error.stack : undefined;
     console.error('[api] request failed before Nest handled it', message);
     if (!res.headersSent) {
       res.status(500).json({
         error: {
           code: 'FUNCTION_BOOTSTRAP_FAILED',
           message,
+          stack: process.env.NODE_ENV === 'production' ? undefined : stack,
         },
       });
     }

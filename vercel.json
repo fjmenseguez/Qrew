@@ -4,15 +4,22 @@
   "buildCommand": "pnpm --filter @qrew/api prisma:generate && pnpm turbo build --filter=@qrew/api... --filter=@qrew/web... && node scripts/vercel-prepare.mjs",
   "outputDirectory": "apps/web/dist",
   "functions": {
-    "api/index.ts": {
+    "api/index.js": {
       "maxDuration": 30,
       "includeFiles": "api/_bundle/**"
+    },
+    "api/ok.js": {
+      "maxDuration": 10
     }
   },
   "rewrites": [
     {
+      "source": "/api/ok",
+      "destination": "/api/ok"
+    },
+    {
       "source": "/api/(.*)",
-      "destination": "/api/index.ts"
+      "destination": "/api/index.js"
     },
     {
       "source": "/((?!api/).*)",

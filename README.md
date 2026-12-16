@@ -132,7 +132,7 @@ Each organization can create API keys in Settings. The secret is shown once and 
 
 The web app and the API can run in a single Vercel project:
 
-- `vercel.json` builds `@qrew/api` and `@qrew/web`, serves `apps/web/dist`, and routes `/api/*` to the Serverless function in `api/index.ts`.
+- `vercel.json` builds `@qrew/api` and `@qrew/web`, serves `apps/web/dist`, and routes `/api/*` to the Serverless function in `api/index.js` (Nest bootstrap in `api/_bundle/handler.mjs`).
 - Use Supabase Postgres for `DATABASE_URL`.
 - `REDIS_URL` can stay empty. The `worker` is not deployed on Vercel. Scheduled and queued jobs need a separate worker process or Vercel Cron.
 

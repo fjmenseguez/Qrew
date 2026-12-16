@@ -40,6 +40,21 @@ export class RedisService implements OnModuleDestroy {
     }
   }
 
+  async incrementWindow(key: string, windowSeconds: number): Promise<number | null> {
+    try {
+      if (this.client.status === 'wait') {
+        await this.client.connect();
+      }
+      const count = await this.client.incr(key);
+      if (count === 1) {
+        await this.client.expire(key, windowSeconds);
+      }
+      return count;
+    } catch {
+      return null;
+    }
+  }
+
   async onModuleDestroy() {
     this.client.disconnect();
   }

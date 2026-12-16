@@ -73,4 +73,75 @@ export class MembershipService {
 
     return updated;
   }
+
+  async setRole(
+    organizationId: string,
+    actorUserId: string,
+    membershipId: string,
+    roleKey: string,
+  ) {
+    const membership = await this.findById(organizationId, membershipId);
+    if (!membership) {
+      return null;
+    }
+    const role = await this.prisma.role.findUnique({
+      where: { organizationId_key: { organizationId, key: roleKey } },
+    });
+    if (!role) {
+      throw validationError(`Unknown role: ${roleKey}`);
+    }
+    if (membership.userId === actorUserId && roleKey !== 'admin') {
+      throw validationError('You cannot remove your own admin role.');
+    }
+
+    await this.prisma.$transaction(async (tx) => {
+      await tx.membershipRole.deleteMany({ where: { membershipId: membership.id } });
+      await tx.membershipRole.create({
+        data: { membershipId: membership.id, roleId: role.id },
+      });
+      await tx.membership.update({
+        where: { id: membership.id },
+        data: { updatedBy: actorUserId },
+      });
+    });
+
+    await this.audit.record({
+      organizationId,
+      actorUserId,
+      action: 'membership.role_updated',
+      resourceType: 'membership',
+      resourceId: membership.id,
+      metadata: { roleKey },
+    });
+
+    return membership;
+  }
+
+  async remove(organizationId: string, actorUserId: string, membershipId: string) {
+    const membership = await this.findById(organizationId, membershipId);
+    if (!membership) {
+      return null;
+    }
+    if (membership.userId === actorUserId) {
+      throw validationError('You cannot remove your own membership.');
+    }
+
+    await this.prisma.$transaction(async (tx) => {
+      await tx.session.updateMany({
+        where: { userId: membership.userId, organizationId, revokedAt: null },
+        data: { revokedAt: new Date() },
+      });
+      await tx.membership.delete({ where: { id: membership.id } });
+    });
+
+    await this.audit.record({
+      organizationId,
+      actorUserId,
+      action: 'membership.removed',
+      resourceType: 'membership',
+      resourceId: membership.id,
+    });
+
+    return { removed: true };
+  }
 }

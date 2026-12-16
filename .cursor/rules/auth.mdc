@@ -1,0 +1,14 @@
+---
+description: Authentication is password or Google/Microsoft SSO
+alwaysApply: true
+---
+
+# Authentication
+
+Sign-in is email/password **or** Google SSO **or** Microsoft/Entra SSO. Do not add other IdPs without an explicit request. SAML is later.
+
+- Identity is global (`User` + `UserIdentity`). Organization access is membership/RBAC after login.
+- Link SSO to an existing user when the verified email matches.
+- OAuth redirect URI is `WEB_ORIGIN` (browser origin), never the API port, so the session cookie sticks.
+- Password hash stays optional: SSO-only users have no password.
+- Never log tokens, codes, or secrets.

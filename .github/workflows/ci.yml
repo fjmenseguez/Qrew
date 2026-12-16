@@ -1,0 +1,41 @@
+name: CI
+
+on:
+  push:
+    branches: [main, master]
+  pull_request:
+
+jobs:
+  ci:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: qrew
+          POSTGRES_PASSWORD: qrew
+          POSTGRES_DB: qrew
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U qrew -d qrew"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      DATABASE_URL: postgresql://qrew:qrew@localhost:5432/qrew?schema=public
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 9.15.0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm --filter @qrew/api prisma:generate
+      - run: pnpm --filter @qrew/api db:migrate
+      - run: pnpm lint
+      - run: pnpm test
+      - run: pnpm build

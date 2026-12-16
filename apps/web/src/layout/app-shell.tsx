@@ -1,4 +1,4 @@
-import { MODULE_KEYS, PERMISSIONS } from '@qrew/types';
+import { MODULE_KEYS, PERMISSIONS, type GlobalSearchItem } from '@qrew/types';
 import {
   Briefcase,
   Building2,
@@ -17,7 +17,7 @@ import {
   Wallet,
   Zap,
 } from 'lucide-react';
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom';
 import { Button, useTheme } from '@qrew/ui';
 import { api } from '../lib/api.js';
@@ -30,6 +30,55 @@ export function AppShell() {
   const location = useLocation();
   const [menuOpen, setMenuOpen] = useState(false);
   const [resendState, setResendState] = useState<'idle' | 'sending' | 'sent' | 'error'>('idle');
+  const [searchQuery, setSearchQuery] = useState('');
+  const [searchResults, setSearchResults] = useState<GlobalSearchItem[]>([]);
+  const [searchOpen, setSearchOpen] = useState(false);
+  const [searching, setSearching] = useState(false);
+  const searchBoxRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    const trimmed = searchQuery.trim();
+    if (trimmed.length < 2) {
+      setSearchResults([]);
+      setSearching(false);
+      return;
+    }
+    let cancelled = false;
+    setSearching(true);
+    const timer = window.setTimeout(() => {
+      api
+        .search(trimmed, 8)
+        .then((res) => {
+          if (!cancelled) {
+            setSearchResults(res.items);
+          }
+        })
+        .catch(() => {
+          if (!cancelled) {
+            setSearchResults([]);
+          }
+        })
+        .finally(() => {
+          if (!cancelled) {
+            setSearching(false);
+          }
+        });
+    }, 220);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [searchQuery]);
+
+  useEffect(() => {
+    function onPointerDown(event: MouseEvent) {
+      if (searchBoxRef.current && !searchBoxRef.current.contains(event.target as Node)) {
+        setSearchOpen(false);
+      }
+    }
+    document.addEventListener('mousedown', onPointerDown);
+    return () => document.removeEventListener('mousedown', onPointerDown);
+  }, []);
 
   if (!session) {
     return null;
@@ -42,33 +91,43 @@ export function AppShell() {
     .slice(0, 2)
     .toUpperCase();
 
+  const hasPerm = (...keys: string[]) => keys.some((key) => session.permissions.includes(key));
+
   const navItems = [
     { to: '/', label: 'Dashboard', icon: LayoutDashboard, end: true },
-    ...(session.modules.includes(MODULE_KEYS.RECRUITING)
+    ...(session.modules.includes(MODULE_KEYS.RECRUITING) &&
+    hasPerm(PERMISSIONS.CANDIDATES_READ, PERMISSIONS.JOBS_READ)
       ? [{ to: '/recruiting/candidates', label: 'Recruiting', icon: Briefcase, end: false }]
       : []),
-    ...(session.modules.includes(MODULE_KEYS.CRM)
+    ...(session.modules.includes(MODULE_KEYS.CRM) &&
+    hasPerm(
+      PERMISSIONS.ACCOUNTS_READ,
+      PERMISSIONS.CONTACTS_READ,
+      PERMISSIONS.LEADS_READ,
+      PERMISSIONS.OPPORTUNITIES_READ,
+    )
       ? [{ to: '/crm/accounts', label: 'CRM', icon: Building2, end: false }]
       : []),
-    ...(session.modules.includes(MODULE_KEYS.TALENT)
+    ...(session.modules.includes(MODULE_KEYS.TALENT) && hasPerm(PERMISSIONS.TALENT_READ)
       ? [{ to: '/talent/people', label: 'Talent', icon: UserRound, end: false }]
       : []),
-    ...(session.modules.includes(MODULE_KEYS.STAFFING)
+    ...(session.modules.includes(MODULE_KEYS.STAFFING) && hasPerm(PERMISSIONS.STAFFING_READ)
       ? [{ to: '/staffing/requests', label: 'Staffing', icon: CalendarClock, end: false }]
       : []),
-    ...(session.modules.includes(MODULE_KEYS.DELIVERY)
+    ...(session.modules.includes(MODULE_KEYS.DELIVERY) && hasPerm(PERMISSIONS.DELIVERY_READ)
       ? [{ to: '/delivery/projects', label: 'Delivery', icon: FolderKanban, end: false }]
       : []),
-    ...(session.modules.includes(MODULE_KEYS.TIMESHEETS)
+    ...(session.modules.includes(MODULE_KEYS.TIMESHEETS) &&
+    hasPerm(PERMISSIONS.TIMESHEETS_READ, PERMISSIONS.TIMESHEETS_EMPLOYEE_LOADER)
       ? [{ to: '/timesheets', label: 'Timesheets', icon: Clock, end: false }]
       : []),
-    ...(session.modules.includes(MODULE_KEYS.FINANCE)
+    ...(session.modules.includes(MODULE_KEYS.FINANCE) && hasPerm(PERMISSIONS.FINANCE_READ)
       ? [{ to: '/finance', label: 'Finance', icon: Wallet, end: false }]
       : []),
-    ...(session.modules.includes(MODULE_KEYS.AUTOMATION)
+    ...(session.modules.includes(MODULE_KEYS.AUTOMATION) && hasPerm(PERMISSIONS.AUTOMATION_READ)
       ? [{ to: '/automation', label: 'Automation', icon: Zap, end: false }]
       : []),
-    ...(session.modules.includes(MODULE_KEYS.ANALYTICS)
+    ...(session.modules.includes(MODULE_KEYS.ANALYTICS) && hasPerm(PERMISSIONS.ANALYTICS_READ)
       ? [{ to: '/analytics', label: 'Analytics', icon: BarChart3, end: false }]
       : []),
   ];
@@ -107,14 +166,62 @@ export function AppShell() {
         </div>
 
         <div className="flex flex-1 justify-center">
-          <label className="relative w-full max-w-[420px]">
+          <div ref={searchBoxRef} className="relative w-full max-w-[420px]">
             <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-fg-muted" />
             <input
-              disabled
+              type="search"
+              value={searchQuery}
+              onFocus={() => setSearchOpen(true)}
+              onChange={(event) => {
+                setSearchQuery(event.target.value);
+                setSearchOpen(true);
+              }}
+              onKeyDown={(event) => {
+                if (event.key === 'Escape') {
+                  setSearchOpen(false);
+                }
+              }}
               placeholder="Search by record, candidate name, or company…"
-              className="h-9 w-full rounded-full border border-border bg-surface pl-9 pr-4 text-[13px] text-fg placeholder:text-fg-muted disabled:cursor-not-allowed"
+              aria-label="Global search"
+              className="h-9 w-full rounded-full border border-border bg-surface pl-9 pr-4 text-[13px] text-fg placeholder:text-fg-muted focus:border-brand focus:outline-none"
             />
-          </label>
+            {searchOpen && searchQuery.trim().length >= 2 ? (
+              <div
+                role="listbox"
+                className="absolute left-0 right-0 top-11 z-50 max-h-80 overflow-y-auto rounded-[16px] border border-border bg-surface p-1.5 shadow-sm"
+              >
+                {searching ? (
+                  <p className="px-3 py-2 text-[12px] text-fg-muted">Searching…</p>
+                ) : searchResults.length === 0 ? (
+                  <p className="px-3 py-2 text-[12px] text-fg-muted">No matching records.</p>
+                ) : (
+                  searchResults.map((item) => (
+                    <button
+                      key={`${item.type}:${item.id}`}
+                      type="button"
+                      role="option"
+                      onClick={() => {
+                        setSearchOpen(false);
+                        setSearchQuery('');
+                        navigate(item.href);
+                      }}
+                      className="flex w-full items-center justify-between gap-3 rounded-[10px] px-3 py-2 text-left text-[13px] hover:bg-muted"
+                    >
+                      <span className="min-w-0">
+                        <span className="block truncate font-medium text-fg">{item.title}</span>
+                        {item.subtitle ? (
+                          <span className="block truncate text-[12px] text-fg-muted">{item.subtitle}</span>
+                        ) : null}
+                      </span>
+                      <span className="shrink-0 rounded-full border border-border px-2 py-0.5 text-[11px] uppercase tracking-wide text-fg-muted">
+                        {item.type}
+                      </span>
+                    </button>
+                  ))
+                )}
+              </div>
+            ) : null}
+          </div>
         </div>
 
         <div className="relative flex items-center gap-2">

@@ -23,6 +23,7 @@ import { DomainEventService } from '../events/domain-event.service.js';
 
 const STATUSES = ['ACTIVE', 'BENCH', 'LEAVE', 'TERMINATED'] as const;
 const EMPLOYMENT = ['FULL_TIME', 'CONTRACT'] as const;
+const SALARY_PERIODS = ['MONTHLY', 'HOURLY', 'WEEKLY'] as const;
 const LEVELS = ['BEGINNER', 'INTERMEDIATE', 'ADVANCED', 'EXPERT'] as const;
 const GOAL_STATUSES = ['OPEN', 'IN_PROGRESS', 'ACHIEVED', 'DROPPED'] as const;
 const EVENT_TYPES = ['PROMOTION', 'ROLE_CHANGE', 'PLAN'] as const;
@@ -779,6 +780,36 @@ export class TalentService implements OnModuleInit {
       ...(this.optionalEnum(body.status, STATUSES, 'status')
         ? { status: this.optionalEnum(body.status, STATUSES, 'status') }
         : {}),
+      ...(body.monthlyHoursCapacity !== undefined
+        ? {
+            monthlyHoursCapacity: Math.max(
+              1,
+              Math.min(744, Math.round(Number(body.monthlyHoursCapacity) || 160)),
+            ),
+          }
+        : {}),
+      ...(body.clientBillRate !== undefined
+        ? {
+            clientBillRate:
+              body.clientBillRate === '' || body.clientBillRate === null
+                ? null
+                : Number(body.clientBillRate),
+          }
+        : {}),
+      ...(body.currency !== undefined
+        ? { currency: (this.optionalString(body.currency) ?? 'USD').toUpperCase().slice(0, 6) }
+        : {}),
+      ...(body.salaryAmount !== undefined
+        ? {
+            salaryAmount:
+              body.salaryAmount === '' || body.salaryAmount === null
+                ? null
+                : Number(body.salaryAmount),
+          }
+        : {}),
+      ...(this.optionalEnum(body.salaryPeriod, SALARY_PERIODS, 'salaryPeriod')
+        ? { salaryPeriod: this.optionalEnum(body.salaryPeriod, SALARY_PERIODS, 'salaryPeriod') }
+        : {}),
       ...(body.notes !== undefined ? { notes: this.optionalString(body.notes) ?? null } : {}),
     };
   }
@@ -826,6 +857,11 @@ export class TalentService implements OnModuleInit {
     employmentType: string;
     hireDate: Date | null;
     status: string;
+    monthlyHoursCapacity: number;
+    clientBillRate: { toNumber(): number } | number | null;
+    currency: string;
+    salaryAmount: { toNumber(): number } | number | null;
+    salaryPeriod: string;
     notes: string | null;
     updatedAt: Date;
     skills: Array<{
@@ -895,6 +931,21 @@ export class TalentService implements OnModuleInit {
       managerUserId: row.managerUserId,
       location: row.location,
       timezone: row.timezone,
+      monthlyHoursCapacity: row.monthlyHoursCapacity,
+      clientBillRate:
+        row.clientBillRate === null
+          ? null
+          : typeof row.clientBillRate === 'number'
+            ? row.clientBillRate
+            : row.clientBillRate.toNumber(),
+      currency: row.currency,
+      salaryAmount:
+        row.salaryAmount === null
+          ? null
+          : typeof row.salaryAmount === 'number'
+            ? row.salaryAmount
+            : row.salaryAmount.toNumber(),
+      salaryPeriod: (row.salaryPeriod as 'MONTHLY' | 'HOURLY' | 'WEEKLY') || 'MONTHLY',
       notes: row.notes,
       skills: row.skills.map((item) => this.toSkill(item)),
       certifications: row.certifications.map((item) => this.toCert(item)),

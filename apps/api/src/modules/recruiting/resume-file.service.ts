@@ -123,6 +123,38 @@ export class ResumeFileService {
     return { stream, fileName: resume.fileName, mimeType: resume.mimeType, sizeBytes: resume.sizeBytes };
   }
 
+  async remove(organizationId: string, actorUserId: string, candidateId: string, resumeId: string) {
+    const resume = await this.prisma.candidateResume.findFirst({
+      where: {
+        id: resumeId,
+        candidateId,
+        candidate: { organizationId, deletedAt: null },
+      },
+      select: { id: true, storageProvider: true, storageKey: true },
+    });
+    if (!resume) {
+      throw notFound('Resume not found.');
+    }
+
+    if (resume.storageProvider && resume.storageKey) {
+      try {
+        const adapter = await this.storage.resolveForProvider(organizationId, resume.storageProvider);
+        await adapter.remove(resume.storageKey);
+      } catch {
+        // Proceed with deleting the metadata record even if remote object is already absent.
+      }
+    }
+
+    await this.prisma.candidateResume.delete({ where: { id: resume.id } });
+    await this.audit.record({
+      organizationId,
+      actorUserId,
+      action: 'CandidateResumeDeleted',
+      resourceType: 'candidate_resume',
+      resourceId: resume.id,
+    });
+  }
+
   private async requireCandidate(organizationId: string, candidateId: string) {
     const candidate = await this.prisma.candidate.findFirst({
       where: { id: candidateId, organizationId, deletedAt: null },

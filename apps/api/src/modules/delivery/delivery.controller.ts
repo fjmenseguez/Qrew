@@ -99,6 +99,40 @@ export class DeliveryController {
     return { data: await this.delivery.removeMember(context.organizationId, id, memberId, context.modules) };
   }
 
+  @Post('projects/:id/tasks')
+  @RequirePermission(PERMISSIONS.DELIVERY_WRITE)
+  @ApiOperation({ summary: 'Add a task to a delivery project' })
+  async addTask(
+    @CurrentContext() context: RequestContext,
+    @Param('id') id: string,
+    @Body() body: { name?: unknown; billable?: unknown; billRate?: unknown; payRate?: unknown },
+  ) {
+    return { data: await this.delivery.addTask(context.organizationId, id, body, context.modules) };
+  }
+
+  @Patch('projects/:id/tasks/:taskId')
+  @RequirePermission(PERMISSIONS.DELIVERY_WRITE)
+  @ApiOperation({ summary: 'Update a task on a delivery project' })
+  async updateTask(
+    @CurrentContext() context: RequestContext,
+    @Param('id') id: string,
+    @Param('taskId') taskId: string,
+    @Body() body: { name?: unknown; billable?: unknown; billRate?: unknown; payRate?: unknown },
+  ) {
+    return { data: await this.delivery.updateTask(context.organizationId, id, taskId, body, context.modules) };
+  }
+
+  @Delete('projects/:id/tasks/:taskId')
+  @RequirePermission(PERMISSIONS.DELIVERY_WRITE)
+  @ApiOperation({ summary: 'Remove a task from a delivery project' })
+  async removeTask(
+    @CurrentContext() context: RequestContext,
+    @Param('id') id: string,
+    @Param('taskId') taskId: string,
+  ) {
+    return { data: await this.delivery.removeTask(context.organizationId, id, taskId, context.modules) };
+  }
+
   @Post('projects/:id/milestones')
   @RequirePermission(PERMISSIONS.DELIVERY_WRITE)
   @RequireFeature(FEATURE_KEYS.DELIVERY_MILESTONES)

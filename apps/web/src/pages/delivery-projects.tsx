@@ -1,20 +1,26 @@
 import { FormEvent, useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
-import type { DeliveryProjectListItem } from '@qrew/types';
+import type { AccountRecord, DeliveryProjectListItem } from '@qrew/types';
 import { ApiClientError } from '@qrew/api-client';
 import { Button } from '@qrew/ui';
 import { api } from '../lib/api.js';
 
 export function DeliveryProjectsPage() {
   const [rows, setRows] = useState<DeliveryProjectListItem[] | null>(null);
+  const [accounts, setAccounts] = useState<AccountRecord[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [creating, setCreating] = useState(false);
   const [q, setQ] = useState('');
-  const [form, setForm] = useState({ name: '', billingModel: 'TIME_AND_MATERIAL', startDate: '' });
+  const [form, setForm] = useState({ name: '', accountId: '', billingModel: 'TIME_AND_MATERIAL', startDate: '' });
 
   async function load() {
     try {
-      setRows((await api.listDeliveryProjects({ q: q || undefined })).data);
+      const [projRes, accRes] = await Promise.all([
+        api.listDeliveryProjects({ q: q || undefined }),
+        api.listAccounts().catch(() => ({ data: [] as AccountRecord[] })),
+      ]);
+      setRows(projRes.data);
+      setAccounts(accRes.data);
       setError(null);
     } catch (cause) {
       setError(cause instanceof ApiClientError ? cause.message : 'Unable to load projects.');
@@ -32,11 +38,12 @@ export function DeliveryProjectsPage() {
     try {
       await api.createDeliveryProject({
         name: form.name,
+        accountId: form.accountId || undefined,
         billingModel: form.billingModel,
         status: 'ACTIVE',
         startDate: form.startDate || undefined,
       });
-      setForm({ name: '', billingModel: 'TIME_AND_MATERIAL', startDate: '' });
+      setForm({ name: '', accountId: '', billingModel: 'TIME_AND_MATERIAL', startDate: '' });
       setCreating(false);
       await load();
     } catch (cause) {
@@ -66,18 +73,30 @@ export function DeliveryProjectsPage() {
       </div>
       {error ? <p className="mt-3 text-[13px] text-danger">{error}</p> : null}
       {creating ? (
-        <form onSubmit={onCreate} className="mt-4 grid gap-2 rounded-[16px] border border-border bg-surface p-5 md:grid-cols-3">
+        <form onSubmit={onCreate} className="mt-4 grid gap-2 rounded-[16px] border border-border bg-surface p-5 md:grid-cols-4">
           <input
             required
-            placeholder="Name"
+            placeholder="Project name"
             value={form.name}
             onChange={(event) => setForm((current) => ({ ...current, name: event.target.value }))}
-            className="h-10 rounded-[10px] border border-border px-3 text-[14px]"
+            className="h-10 rounded-[10px] border border-border bg-surface px-3 text-[14px] text-fg"
           />
+          <select
+            value={form.accountId}
+            onChange={(event) => setForm((current) => ({ ...current, accountId: event.target.value }))}
+            className="h-10 rounded-[10px] border border-border bg-surface px-3 text-[14px] text-fg"
+          >
+            <option value="">Client (Account)…</option>
+            {accounts.map((acc) => (
+              <option key={acc.id} value={acc.id}>
+                {acc.name}
+              </option>
+            ))}
+          </select>
           <select
             value={form.billingModel}
             onChange={(event) => setForm((current) => ({ ...current, billingModel: event.target.value }))}
-            className="h-10 rounded-[10px] border border-border px-3 text-[14px]"
+            className="h-10 rounded-[10px] border border-border bg-surface px-3 text-[14px] text-fg"
           >
             <option value="TIME_AND_MATERIAL">Time and material</option>
             <option value="FIXED_PRICE">Fixed price</option>

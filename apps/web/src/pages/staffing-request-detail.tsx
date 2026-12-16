@@ -43,7 +43,7 @@ export function StaffingRequestDetailPage() {
       return;
     }
     try {
-      setRequest(await api.updateStaffingRequest(request.id, request));
+      setRequest(await api.updateStaffingRequest(request.id, { ...request }));
     } catch (cause) {
       setError(cause instanceof ApiClientError ? cause.message : 'Unable to save.');
     }

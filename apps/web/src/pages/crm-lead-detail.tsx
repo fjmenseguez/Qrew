@@ -52,7 +52,7 @@ export function CrmLeadDetailPage() {
       return;
     }
     try {
-      setLead(await api.updateLead(lead.id, lead));
+      setLead(await api.updateLead(lead.id, { ...lead }));
     } catch (cause) {
       setError(cause instanceof ApiClientError ? cause.message : 'Unable to save.');
     }

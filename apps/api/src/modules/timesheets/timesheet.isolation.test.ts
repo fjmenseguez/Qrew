@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { MODULE_KEYS } from '@qrew/types';
+import { MODULE_KEYS, PERMISSIONS } from '@qrew/types';
 import { applyEnvFiles } from '@qrew/config';
 import argon2 from 'argon2';
 import { newId } from '../../common/ids.js';
@@ -72,7 +72,16 @@ describe.skipIf(!(await databaseAvailable()))('timesheet tenant isolation', () =
       lastName: 'Chen',
       email: `maya-time-${Date.now()}@acme.test`,
     });
-    const sheet = await timesheets.create(acmeId, alice.id, { talentProfileId: person.id, periodStart: '2026-09-14' }, modules);
+    const acmeCtx = {
+      organizationId: acmeId,
+      userId: alice.id,
+      membershipId: newId(),
+      roles: ['admin'],
+      permissions: [PERMISSIONS.TIMESHEETS_READ, PERMISSIONS.TIMESHEETS_WRITE],
+      modules,
+      features: [],
+    };
+    const sheet = await timesheets.create(acmeCtx, { talentProfileId: person.id, periodStart: '2026-09-14' });
     sheetId = sheet.id;
   });
 
@@ -82,6 +91,15 @@ describe.skipIf(!(await databaseAvailable()))('timesheet tenant isolation', () =
   });
 
   it('does not return another organization timesheet even with a known id', async () => {
-    await expect(timesheets.get(northstarId, sheetId)).rejects.toMatchObject({ code: 'NOT_FOUND' });
+    const northstarCtx = {
+      organizationId: northstarId,
+      userId: newId(),
+      membershipId: newId(),
+      roles: ['admin'],
+      permissions: [PERMISSIONS.TIMESHEETS_READ],
+      modules,
+      features: [],
+    };
+    await expect(timesheets.get(northstarCtx, sheetId)).rejects.toMatchObject({ code: 'NOT_FOUND' });
   });
 });

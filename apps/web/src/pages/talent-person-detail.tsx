@@ -1,6 +1,6 @@
 import { FormEvent, useEffect, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
-import type { TalentRecord } from '@qrew/types';
+import type { MemberRecord, TalentRecord } from '@qrew/types';
 import { FEATURE_KEYS } from '@qrew/types';
 import { ApiClientError } from '@qrew/api-client';
 import { Button } from '@qrew/ui';
@@ -17,6 +17,7 @@ export function TalentPersonDetailPage() {
   const canCareer = features.includes(FEATURE_KEYS.TALENT_CAREER);
   const canPerformance = features.includes(FEATURE_KEYS.TALENT_PERFORMANCE);
   const [person, setPerson] = useState<TalentRecord | null>(null);
+  const [members, setMembers] = useState<MemberRecord[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [skillName, setSkillName] = useState('');
   const [certName, setCertName] = useState('');
@@ -36,6 +37,10 @@ export function TalentPersonDetailPage() {
 
   useEffect(() => {
     void load();
+    void api
+      .members()
+      .then(setMembers)
+      .catch(() => undefined);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [id]);
 
@@ -45,7 +50,7 @@ export function TalentPersonDetailPage() {
       return;
     }
     try {
-      setPerson(await api.updateTalent(person.id, person));
+      setPerson(await api.updateTalent(person.id, { ...person }));
     } catch (cause) {
       setError(cause instanceof ApiClientError ? cause.message : 'Unable to save.');
     }
@@ -134,6 +139,105 @@ export function TalentPersonDetailPage() {
           onChange={(event) => setPerson({ ...person, hireDate: event.target.value })}
           className="h-10 rounded-[10px] border border-border px-3 text-[14px]"
         />
+        <label className="text-[12px] text-fg-secondary">
+          Manager
+          <select
+            value={person.managerUserId ?? ''}
+            onChange={(event) =>
+              setPerson({ ...person, managerUserId: event.target.value || null })
+            }
+            className="mt-1 h-10 w-full rounded-[10px] border border-border px-3 text-[14px] text-fg"
+          >
+            <option value="">No manager assigned</option>
+            {members.map((m) => (
+              <option key={m.userId} value={m.userId}>
+                {m.name} ({m.email})
+              </option>
+            ))}
+          </select>
+        </label>
+        <label className="text-[12px] text-fg-secondary">
+          Monthly hours capacity
+          <input
+            type="number"
+            min={1}
+            max={744}
+            value={person.monthlyHoursCapacity ?? 160}
+            onChange={(event) =>
+              setPerson({ ...person, monthlyHoursCapacity: Number(event.target.value) || 160 })
+            }
+            className="mt-1 h-10 w-full rounded-[10px] border border-border px-3 text-[14px] text-fg"
+          />
+        </label>
+        <div className="grid grid-cols-3 gap-2">
+          <label className="col-span-2 text-[12px] text-fg-secondary">
+            Client bill rate (/hr)
+            <input
+              type="number"
+              step="0.01"
+              min={0}
+              placeholder="e.g. 85"
+              value={person.clientBillRate ?? ''}
+              onChange={(event) =>
+                setPerson({
+                  ...person,
+                  clientBillRate: event.target.value === '' ? null : Number(event.target.value),
+                })
+              }
+              className="mt-1 h-10 w-full rounded-[10px] border border-border px-3 text-[14px] text-fg"
+            />
+          </label>
+          <label className="text-[12px] text-fg-secondary">
+            Currency
+            <select
+              value={person.currency ?? 'USD'}
+              onChange={(event) => setPerson({ ...person, currency: event.target.value })}
+              className="mt-1 h-10 w-full rounded-[10px] border border-border px-2 text-[14px] text-fg"
+            >
+              <option value="USD">USD</option>
+              <option value="EUR">EUR</option>
+              <option value="ARS">ARS</option>
+              <option value="MXN">MXN</option>
+              <option value="GBP">GBP</option>
+            </select>
+          </label>
+        </div>
+        <div className="grid grid-cols-3 gap-2">
+          <label className="col-span-2 text-[12px] text-fg-secondary">
+            Employee salary
+            <input
+              type="number"
+              step="0.01"
+              min={0}
+              placeholder="e.g. 5000"
+              value={person.salaryAmount ?? ''}
+              onChange={(event) =>
+                setPerson({
+                  ...person,
+                  salaryAmount: event.target.value === '' ? null : Number(event.target.value),
+                })
+              }
+              className="mt-1 h-10 w-full rounded-[10px] border border-border px-3 text-[14px] text-fg"
+            />
+          </label>
+          <label className="text-[12px] text-fg-secondary">
+            Period
+            <select
+              value={person.salaryPeriod ?? 'MONTHLY'}
+              onChange={(event) =>
+                setPerson({
+                  ...person,
+                  salaryPeriod: event.target.value as 'MONTHLY' | 'HOURLY' | 'WEEKLY',
+                })
+              }
+              className="mt-1 h-10 w-full rounded-[10px] border border-border px-2 text-[14px] text-fg"
+            >
+              <option value="MONTHLY">Monthly</option>
+              <option value="WEEKLY">Weekly</option>
+              <option value="HOURLY">Hourly</option>
+            </select>
+          </label>
+        </div>
         <textarea
           placeholder="Notes"
           value={person.notes ?? ''}
@@ -144,6 +248,66 @@ export function TalentPersonDetailPage() {
           Save
         </Button>
       </form>
+
+      {(() => {
+        const cap = person.monthlyHoursCapacity || 160;
+        const cur = person.currency || 'USD';
+        const billRate = person.clientBillRate ?? 0;
+        const monthlyBilling = billRate * cap;
+        const rawSalary = person.salaryAmount ?? 0;
+        const monthlyCost =
+          person.salaryPeriod === 'HOURLY'
+            ? rawSalary * cap
+            : person.salaryPeriod === 'WEEKLY'
+              ? rawSalary * 4.3333
+              : rawSalary;
+        const hourlyCost = cap > 0 ? monthlyCost / cap : 0;
+        const monthlyMargin = monthlyBilling - monthlyCost;
+        const marginPct = monthlyBilling > 0 ? (monthlyMargin / monthlyBilling) * 100 : 0;
+
+        if (!billRate && !rawSalary) {
+          return null;
+        }
+        return (
+          <article className="mt-4 grid gap-4 rounded-[16px] border border-border bg-surface p-5 sm:grid-cols-4">
+            <div>
+              <p className="text-[12px] text-fg-muted">Monthly billing ({cap}h)</p>
+              <p className="mt-1 text-[18px] font-semibold text-fg">
+                {cur} {monthlyBilling.toLocaleString('en-US', { maximumFractionDigits: 0 })}
+              </p>
+            </div>
+            <div>
+              <p className="text-[12px] text-fg-muted">Monthly cost</p>
+              <p className="mt-1 text-[18px] font-semibold text-fg">
+                {cur} {monthlyCost.toLocaleString('en-US', { maximumFractionDigits: 0 })}
+              </p>
+              <p className="text-[11px] text-fg-muted">
+                ≈ {cur} {hourlyCost.toFixed(2)}/hr
+              </p>
+            </div>
+            <div>
+              <p className="text-[12px] text-fg-muted">Monthly gross profit</p>
+              <p
+                className={`mt-1 text-[18px] font-semibold ${
+                  monthlyMargin >= 0 ? 'text-success' : 'text-danger'
+                }`}
+              >
+                {cur} {monthlyMargin.toLocaleString('en-US', { maximumFractionDigits: 0 })}
+              </p>
+            </div>
+            <div>
+              <p className="text-[12px] text-fg-muted">Margin</p>
+              <p
+                className={`mt-1 text-[18px] font-semibold ${
+                  marginPct >= 0 ? 'text-brand' : 'text-danger'
+                }`}
+              >
+                {marginPct.toFixed(1)}%
+              </p>
+            </div>
+          </article>
+        );
+      })()}
 
       {canSkills ? (
         <article className="mt-4 rounded-[16px] border border-border bg-surface">

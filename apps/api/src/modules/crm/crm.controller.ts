@@ -62,6 +62,19 @@ export class CrmController {
     return { data: await this.crm.getAccount(context.organizationId, id) };
   }
 
+  @Get('accounts/:id/summary')
+  @RequirePermission(PERMISSIONS.ACCOUNTS_READ)
+  async getAccountSummary(@CurrentContext() context: RequestContext, @Param('id') id: string) {
+    return {
+      data: await this.crm.getAccountSummary(
+        context.organizationId,
+        id,
+        context.modules,
+        context.permissions,
+      ),
+    };
+  }
+
   @Patch('accounts/:id')
   @RequirePermission(PERMISSIONS.ACCOUNTS_WRITE)
   async updateAccount(

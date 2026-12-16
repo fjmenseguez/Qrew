@@ -2,19 +2,36 @@ import { Inject, Injectable } from '@nestjs/common';
 import {
   FEATURE_KEYS,
   MODULE_KEYS,
+  PERMISSIONS,
+  type HumandImportResult,
+  type OrganizationHolidayRecord,
   type TimesheetEntryRecord,
   type TimesheetListItem,
+  type TimesheetMonthGrid,
+  type TimesheetMonthSummary,
+  type TimesheetOptions,
+  type TimesheetProjectOption,
+  type TimesheetQuickWeekResult,
   type TimesheetRecord,
   type TimesheetSnapshot,
 } from '@qrew/types';
+import type { Prisma } from '@qrew/database';
 import { conflict, featureNotEnabled, forbidden, notFound, validationError } from '../../common/app.exception.js';
 import { newId } from '../../common/ids.js';
 import { paginationMeta, parsePage } from '../../common/pagination.js';
+import type { RequestContext } from '../../common/request-context.js';
 import { PrismaService } from '../../infrastructure/prisma.service.js';
 import { DomainEventService } from '../events/domain-event.service.js';
 
 const STATUSES = ['DRAFT', 'SUBMITTED', 'APPROVED', 'REJECTED'] as const;
 const MAX_MINUTES_PER_DAY = 12 * 60;
+const DEFAULT_BASIC_ITEMS = [
+  'PTO / Vacation',
+  'Holiday',
+  'Sick Leave',
+  'Internal / Admin',
+  'Training',
+];
 
 @Injectable()
 export class TimesheetService {
@@ -33,11 +50,768 @@ export class TimesheetService {
     return { draftCount, submittedCount, approvedCount, rejectedCount };
   }
 
-  async list(organizationId: string, query: { status?: string; page?: string; pageSize?: string }) {
+  private isEmployeeOnlyRead(context: RequestContext): boolean {
+    return (
+      !context.permissions.includes(PERMISSIONS.TIMESHEETS_READ) &&
+      context.permissions.includes(PERMISSIONS.TIMESHEETS_EMPLOYEE_LOADER)
+    );
+  }
+
+  private isEmployeeOnlyWrite(context: RequestContext): boolean {
+    return (
+      !context.permissions.includes(PERMISSIONS.TIMESHEETS_WRITE) &&
+      context.permissions.includes(PERMISSIONS.TIMESHEETS_EMPLOYEE_LOADER)
+    );
+  }
+
+  private canAdminEdit(context: RequestContext): boolean {
+    return (
+      context.permissions.includes(PERMISSIONS.TIMESHEETS_APPROVE) &&
+      context.permissions.includes(PERMISSIONS.TIMESHEETS_WRITE)
+    );
+  }
+
+  private async resolveOwnTalentProfileId(
+    organizationId: string,
+    userId: string,
+    autoCreate: boolean,
+  ): Promise<string | null> {
+    const byUser = await this.prisma.talentProfile.findFirst({
+      where: { organizationId, userId, deletedAt: null },
+      select: { id: true },
+    });
+    if (byUser) {
+      return byUser.id;
+    }
+    const user = await this.prisma.user.findUnique({
+      where: { id: userId },
+      select: { id: true, email: true, name: true },
+    });
+    if (!user) {
+      return null;
+    }
+    const byEmail = await this.prisma.talentProfile.findFirst({
+      where: { organizationId, email: user.email, deletedAt: null },
+      select: { id: true, userId: true },
+    });
+    if (byEmail) {
+      if (!byEmail.userId) {
+        await this.prisma.talentProfile.update({
+          where: { id: byEmail.id },
+          data: { userId: user.id },
+        });
+      }
+      return byEmail.id;
+    }
+    if (!autoCreate) {
+      return null;
+    }
+    const parts = user.name.trim().split(/\s+/);
+    const firstName = parts[0] || user.email.split('@')[0] || 'Employee';
+    const lastName = parts.slice(1).join(' ') || 'User';
+    const created = await this.prisma.talentProfile.create({
+      data: {
+        id: newId(),
+        organizationId,
+        userId: user.id,
+        firstName,
+        lastName,
+        email: user.email,
+        createdBy: user.id,
+        updatedBy: user.id,
+      },
+      select: { id: true },
+    });
+    return created.id;
+  }
+
+  async getBasicItems(organizationId: string): Promise<string[]> {
+    const org = await this.prisma.organization.findUnique({
+      where: { id: organizationId },
+      select: { timesheetBasicItems: true },
+    });
+    const raw = org?.timesheetBasicItems;
+    if (Array.isArray(raw)) {
+      const cleaned = raw
+        .filter((item): item is string => typeof item === 'string')
+        .map((item) => item.trim())
+        .filter(Boolean);
+      if (cleaned.length > 0) {
+        return cleaned;
+      }
+    }
+    return [...DEFAULT_BASIC_ITEMS];
+  }
+
+  async saveBasicItems(organizationId: string, actorUserId: string, rawItems: unknown): Promise<string[]> {
+    if (!Array.isArray(rawItems)) {
+      throw validationError('items must be an array of strings.');
+    }
+    const cleaned = [
+      ...new Set(
+        rawItems
+          .filter((item): item is string => typeof item === 'string')
+          .map((item) => item.trim())
+          .filter((item) => item.length > 0 && item.length <= 80),
+      ),
+    ];
+    if (cleaned.length === 0) {
+      throw validationError('Provide at least one basic item.');
+    }
+    if (cleaned.length > 30) {
+      throw validationError('Maximum 30 basic items allowed.');
+    }
+    await this.prisma.organization.update({
+      where: { id: organizationId },
+      data: {
+        timesheetBasicItems: cleaned as unknown as Prisma.InputJsonValue,
+        updatedBy: actorUserId,
+      },
+    });
+    return cleaned;
+  }
+
+  async options(
+    context: RequestContext,
+    requestedTalentProfileId?: string,
+    rawPeriodStart?: string,
+  ): Promise<TimesheetOptions> {
+    const ownTalentProfileId = await this.resolveOwnTalentProfileId(
+      context.organizationId,
+      context.userId,
+      false,
+    );
+    const targetTalentId = this.isEmployeeOnlyRead(context)
+      ? ownTalentProfileId
+      : (requestedTalentProfileId?.trim() || ownTalentProfileId);
+
+    const rangeStart = rawPeriodStart?.trim()
+      ? this.startOfWeek(this.requireDate(rawPeriodStart, 'periodStart'))
+      : null;
+    const rangeEnd = rangeStart ? new Date(rangeStart.getTime() + 6 * 86_400_000) : null;
+
+    const [basicItems, activeAllocations, assignedMemberships] = await Promise.all([
+      this.getBasicItems(context.organizationId),
+      targetTalentId && context.modules.includes(MODULE_KEYS.DELIVERY)
+        ? this.prisma.allocation.findMany({
+            where: {
+              organizationId: context.organizationId,
+              talentProfileId: targetTalentId,
+              status: 'ACTIVE',
+              projectId: { not: null },
+              ...(rangeStart && rangeEnd
+                ? {
+                    startDate: { lte: rangeEnd },
+                    OR: [{ endDate: null }, { endDate: { gte: rangeStart } }],
+                  }
+                : {}),
+              project: { organizationId: context.organizationId, deletedAt: null },
+            },
+            include: {
+              project: {
+                select: {
+                  id: true,
+                  name: true,
+                  account: { select: { name: true } },
+                  tasks: {
+                    orderBy: { sortOrder: 'asc' },
+                    select: { id: true, name: true, billable: true },
+                  },
+                },
+              },
+            },
+          })
+        : Promise.resolve([]),
+      targetTalentId && context.modules.includes(MODULE_KEYS.DELIVERY)
+        ? this.prisma.deliveryProjectMember.findMany({
+            where: {
+              talentProfileId: targetTalentId,
+              project: { organizationId: context.organizationId, deletedAt: null },
+            },
+            select: {
+              project: {
+                select: {
+                  id: true,
+                  name: true,
+                  account: { select: { name: true } },
+                  tasks: {
+                    orderBy: { sortOrder: 'asc' },
+                    select: { id: true, name: true, billable: true },
+                  },
+                },
+              },
+            },
+          })
+        : Promise.resolve([]),
+    ]);
+
+    const defaultTasks = [
+      { id: 'default-1', name: '1.Regular', billable: true },
+      { id: 'default-2', name: '2.Overtime', billable: true },
+      { id: 'default-3', name: '3.Internal Projects', billable: false },
+      { id: 'default-4', name: '4.PTO', billable: false },
+      { id: 'default-5', name: '5.Candidate Interview', billable: false },
+      { id: 'default-6', name: '6.Bench', billable: false },
+      { id: 'default-7', name: '7.Holiday', billable: false },
+      { id: 'default-8', name: 'Unpaid Time Off', billable: false },
+    ];
+
+    const byProject = new Map<string, TimesheetProjectOption>();
+    for (const alloc of activeAllocations) {
+      if (!alloc.project) continue;
+      const existing = byProject.get(alloc.project.id);
+      const nextPercent = (existing?.allocationPercent ?? 0) + alloc.percent;
+      byProject.set(alloc.project.id, {
+        id: alloc.project.id,
+        name: alloc.project.name,
+        accountName: alloc.project.account?.name ?? null,
+        allocationPercent: nextPercent,
+        startDate: alloc.startDate.toISOString().slice(0, 10),
+        endDate: alloc.endDate ? alloc.endDate.toISOString().slice(0, 10) : null,
+        tasks: alloc.project.tasks.length > 0 ? alloc.project.tasks : defaultTasks,
+      });
+    }
+    for (const row of assignedMemberships) {
+      if (!byProject.has(row.project.id)) {
+        byProject.set(row.project.id, {
+          id: row.project.id,
+          name: row.project.name,
+          accountName: row.project.account?.name ?? null,
+          allocationPercent: null,
+          startDate: null,
+          endDate: null,
+          tasks: row.project.tasks.length > 0 ? row.project.tasks : defaultTasks,
+        });
+      }
+    }
+    const projects = [...byProject.values()].sort((a, b) => a.name.localeCompare(b.name));
+
+    return { projects, basicItems, ownTalentProfileId };
+  }
+
+  private async isProjectAvailableOnDate(
+    organizationId: string,
+    talentProfileId: string,
+    projectId: string,
+    workDate: Date,
+  ): Promise<boolean> {
+    const [activeAlloc, member] = await Promise.all([
+      this.prisma.allocation.findFirst({
+        where: {
+          organizationId,
+          talentProfileId,
+          projectId,
+          status: 'ACTIVE',
+          startDate: { lte: workDate },
+          OR: [{ endDate: null }, { endDate: { gte: workDate } }],
+        },
+        select: { id: true },
+      }),
+      this.prisma.deliveryProjectMember.findFirst({
+        where: { projectId, talentProfileId },
+        select: { id: true },
+      }),
+    ]);
+    return Boolean(activeAlloc || member);
+  }
+
+  async openMyWeek(context: RequestContext, rawPeriodStart?: unknown): Promise<TimesheetRecord> {
+    const talentProfileId = await this.resolveOwnTalentProfileId(
+      context.organizationId,
+      context.userId,
+      true,
+    );
+    if (!talentProfileId) {
+      throw notFound('Unable to resolve employee profile.');
+    }
+    const targetDate =
+      typeof rawPeriodStart === 'string' && rawPeriodStart.trim()
+        ? this.requireDate(rawPeriodStart, 'periodStart')
+        : new Date();
+    const periodStart = this.startOfWeek(targetDate);
+    const existing = await this.prisma.timesheet.findFirst({
+      where: { organizationId: context.organizationId, talentProfileId, periodStart },
+      include: this.include(),
+    });
+    if (existing) {
+      return this.toRecord(existing);
+    }
+    const periodEnd = new Date(periodStart);
+    periodEnd.setUTCDate(periodEnd.getUTCDate() + 6);
+    const created = await this.prisma.timesheet.create({
+      data: {
+        id: newId(),
+        organizationId: context.organizationId,
+        talentProfileId,
+        periodStart,
+        periodEnd,
+        createdBy: context.userId,
+        updatedBy: context.userId,
+      },
+      include: this.include(),
+    });
+    await this.autoPopulateHolidays(context.organizationId, created.id, periodStart, periodEnd);
+    return this.get(context, created.id);
+  }
+
+  private async autoPopulateHolidays(
+    organizationId: string,
+    timesheetId: string,
+    periodStart: Date,
+    periodEnd: Date,
+  ) {
+    const holidays = await this.prisma.organizationHoliday.findMany({
+      where: { organizationId, date: { gte: periodStart, lte: periodEnd } },
+      orderBy: { date: 'asc' },
+    });
+    for (const h of holidays) {
+      const dow = h.date.getUTCDay();
+      if (dow === 0 || dow === 6) continue;
+      await this.prisma.timesheetEntry.create({
+        data: {
+          id: newId(),
+          timesheetId,
+          workDate: h.date,
+          projectId: null,
+          minutes: 480,
+          description: 'Holiday',
+          billable: false,
+        },
+      });
+    }
+  }
+
+  async monthSummary(
+    context: RequestContext,
+    talentProfileId: string,
+    month: string,
+  ): Promise<TimesheetMonthSummary> {
+    if (!talentProfileId.trim()) {
+      throw validationError('talentProfileId is required.');
+    }
+    if (this.isEmployeeOnlyRead(context)) {
+      const ownId = await this.resolveOwnTalentProfileId(context.organizationId, context.userId, false);
+      if (!ownId || ownId !== talentProfileId) {
+        throw forbidden('You can only view your own timesheet summary.');
+      }
+    }
+    const match = /^(\d{4})-(\d{2})$/.exec(month.trim());
+    if (!match) {
+      throw validationError('month must use YYYY-MM format.');
+    }
+    const year = Number(match[1]);
+    const monthIndex = Number(match[2]) - 1;
+    if (monthIndex < 0 || monthIndex > 11) {
+      throw validationError('Invalid month.');
+    }
+    const monthStart = new Date(Date.UTC(year, monthIndex, 1));
+    const monthEnd = new Date(Date.UTC(year, monthIndex + 1, 0));
+
+    let workingDays = 0;
+    for (let day = 1; day <= monthEnd.getUTCDate(); day++) {
+      const dow = new Date(Date.UTC(year, monthIndex, day)).getUTCDay();
+      if (dow >= 1 && dow <= 5) {
+        workingDays += 1;
+      }
+    }
+
+    const [agg, profile] = await Promise.all([
+      this.prisma.timesheetEntry.aggregate({
+        where: {
+          workDate: { gte: monthStart, lte: monthEnd },
+          timesheet: { organizationId: context.organizationId, talentProfileId },
+        },
+        _sum: { minutes: true },
+      }),
+      this.prisma.talentProfile.findFirst({
+        where: { id: talentProfileId, organizationId: context.organizationId, deletedAt: null },
+        select: { monthlyHoursCapacity: true },
+      }),
+    ]);
+
+    const targetHours = profile?.monthlyHoursCapacity ?? 160;
+    const targetMinutes = targetHours * 60;
+    const loggedMinutes = agg._sum?.minutes ?? 0;
+    return {
+      month: month.trim(),
+      talentProfileId,
+      workingDays,
+      targetMinutes,
+      loggedMinutes,
+      remainingMinutes: Math.max(0, targetMinutes - loggedMinutes),
+    };
+  }
+
+  async monthGrid(
+    context: RequestContext,
+    talentProfileId: string,
+    month: string,
+  ): Promise<TimesheetMonthGrid> {
+    if (!talentProfileId.trim()) {
+      throw validationError('talentProfileId is required.');
+    }
+    if (this.isEmployeeOnlyRead(context)) {
+      const ownId = await this.resolveOwnTalentProfileId(context.organizationId, context.userId, false);
+      if (!ownId || ownId !== talentProfileId) {
+        throw forbidden('You can only view your own timesheet calendar.');
+      }
+    }
+    const match = /^(\d{4})-(\d{2})$/.exec(month.trim());
+    if (!match) {
+      throw validationError('month must use YYYY-MM format.');
+    }
+    const year = Number(match[1]);
+    const monthIndex = Number(match[2]) - 1;
+    const monthStart = new Date(Date.UTC(year, monthIndex, 1));
+    const monthEnd = new Date(Date.UTC(year, monthIndex + 1, 0));
+
+    const [entries, holidays, sheets] = await Promise.all([
+      this.prisma.timesheetEntry.findMany({
+        where: {
+          workDate: { gte: monthStart, lte: monthEnd },
+          timesheet: { organizationId: context.organizationId, talentProfileId },
+        },
+        select: { workDate: true, minutes: true, description: true, timesheetId: true },
+      }),
+      this.prisma.organizationHoliday.findMany({
+        where: { organizationId: context.organizationId, date: { gte: monthStart, lte: monthEnd } },
+        select: { date: true, name: true },
+      }),
+      this.prisma.timesheet.findMany({
+        where: {
+          organizationId: context.organizationId,
+          talentProfileId,
+          periodEnd: { gte: monthStart },
+          periodStart: { lte: monthEnd },
+        },
+        select: { id: true, periodStart: true, periodEnd: true },
+      }),
+    ]);
+
+    const holidayByDate = new Map(holidays.map((h) => [h.date.toISOString().slice(0, 10), h.name]));
+    const minutesByDate = new Map<string, number>();
+    const ptoDates = new Set<string>();
+    for (const e of entries) {
+      const iso = e.workDate.toISOString().slice(0, 10);
+      minutesByDate.set(iso, (minutesByDate.get(iso) ?? 0) + e.minutes);
+      if (e.description && /pto|vacation|sick|leave/i.test(e.description)) {
+        ptoDates.add(iso);
+      }
+    }
+
+    const days: TimesheetMonthGrid['days'] = [];
+    for (let day = 1; day <= monthEnd.getUTCDate(); day++) {
+      const d = new Date(Date.UTC(year, monthIndex, day));
+      const iso = d.toISOString().slice(0, 10);
+      const matchingSheet = sheets.find((s) => d >= s.periodStart && d <= s.periodEnd);
+      days.push({
+        date: iso,
+        minutes: minutesByDate.get(iso) ?? 0,
+        holidayName: holidayByDate.get(iso) ?? null,
+        hasPto: ptoDates.has(iso),
+        timesheetId: matchingSheet?.id ?? null,
+      });
+    }
+
+    return { month: month.trim(), talentProfileId, days };
+  }
+
+  async listHolidays(
+    organizationId: string,
+    year?: number,
+    country?: string,
+  ): Promise<OrganizationHolidayRecord[]> {
+    const start = year ? new Date(Date.UTC(year, 0, 1)) : undefined;
+    const end = year ? new Date(Date.UTC(year, 11, 31)) : undefined;
+    const rows = await this.prisma.organizationHoliday.findMany({
+      where: {
+        organizationId,
+        ...(start && end ? { date: { gte: start, lte: end } } : {}),
+        ...(country?.trim() ? { country: country.trim().toUpperCase() } : {}),
+      },
+      orderBy: { date: 'asc' },
+    });
+    return rows.map((r) => ({
+      id: r.id,
+      date: r.date.toISOString().slice(0, 10),
+      name: r.name,
+      country: r.country,
+    }));
+  }
+
+  async preloadHolidays(
+    organizationId: string,
+    actorUserId: string,
+    body: { holidays?: Array<{ date: string; name: string; country?: string }>; preset?: string; year?: number },
+  ): Promise<OrganizationHolidayRecord[]> {
+    const year = body.year && Number.isFinite(body.year) ? Math.round(body.year) : new Date().getUTCFullYear();
+    const toInsert: Array<{ date: string; name: string; country: string | null }> = [];
+
+    if (body.preset) {
+      const preset = body.preset.trim().toUpperCase();
+      const presets: Record<string, Array<{ md: string; name: string }>> = {
+        US: [
+          { md: '01-01', name: "New Year's Day" },
+          { md: '05-25', name: 'Memorial Day' },
+          { md: '07-04', name: 'Independence Day' },
+          { md: '09-07', name: 'Labor Day' },
+          { md: '11-26', name: 'Thanksgiving Day' },
+          { md: '12-25', name: 'Christmas Day' },
+        ],
+        AR: [
+          { md: '01-01', name: 'Año Nuevo' },
+          { md: '03-24', name: 'Día de la Memoria' },
+          { md: '04-02', name: 'Día del Veterano y de los Caídos en Malvinas' },
+          { md: '05-01', name: 'Día del Trabajador' },
+          { md: '05-25', name: 'Revolución de Mayo' },
+          { md: '06-20', name: 'Día de la Bandera' },
+          { md: '07-09', name: 'Día de la Independencia' },
+          { md: '12-08', name: 'Inmaculada Concepción' },
+          { md: '12-25', name: 'Navidad' },
+        ],
+        MX: [
+          { md: '01-01', name: 'Año Nuevo' },
+          { md: '02-02', name: 'Día de la Constitución' },
+          { md: '03-16', name: 'Natalicio de Benito Juárez' },
+          { md: '05-01', name: 'Día del Trabajo' },
+          { md: '09-16', name: 'Día de la Independencia' },
+          { md: '11-16', name: 'Revolución Mexicana' },
+          { md: '12-25', name: 'Navidad' },
+        ],
+      };
+      const rows = presets[preset];
+      if (!rows) {
+        throw validationError('Unsupported holiday preset. Use US, AR, or MX.');
+      }
+      for (const r of rows) {
+        toInsert.push({ date: `${year}-${r.md}`, name: r.name, country: preset });
+      }
+    }
+
+    if (Array.isArray(body.holidays)) {
+      for (const h of body.holidays) {
+        const name = h.name?.trim();
+        if (!name || !h.date?.trim()) continue;
+        toInsert.push({
+          date: h.date.trim(),
+          name,
+          country: h.country?.trim().toUpperCase() || null,
+        });
+      }
+    }
+
+    if (toInsert.length === 0) {
+      throw validationError('Provide a preset (US, AR, MX) or at least one holiday.');
+    }
+
+    for (const item of toInsert) {
+      const date = this.requireDate(item.date, 'date');
+      await this.prisma.organizationHoliday.upsert({
+        where: {
+          organizationId_date_name: {
+            organizationId,
+            date,
+            name: item.name,
+          },
+        },
+        update: { country: item.country },
+        create: {
+          id: newId(),
+          organizationId,
+          date,
+          name: item.name,
+          country: item.country,
+          createdBy: actorUserId,
+        },
+      });
+    }
+
+    return this.listHolidays(organizationId, year);
+  }
+
+  async deleteHoliday(organizationId: string, holidayId: string) {
+    const existing = await this.prisma.organizationHoliday.findFirst({
+      where: { id: holidayId, organizationId },
+      select: { id: true },
+    });
+    if (!existing) {
+      throw notFound('Holiday not found.');
+    }
+    await this.prisma.organizationHoliday.delete({ where: { id: holidayId } });
+    return { ok: true };
+  }
+
+  async applyHolidays(context: RequestContext, id: string) {
+    const sheet = await this.requireEditable(context, id);
+    if (this.isEmployeeOnlyWrite(context)) {
+      const ownId = await this.resolveOwnTalentProfileId(context.organizationId, context.userId, false);
+      if (!ownId || sheet.talentProfileId !== ownId) {
+        throw forbidden('You can only edit your own timesheets.');
+      }
+    }
+    const holidays = await this.prisma.organizationHoliday.findMany({
+      where: {
+        organizationId: context.organizationId,
+        date: { gte: sheet.periodStart, lte: sheet.periodEnd },
+      },
+      orderBy: { date: 'asc' },
+    });
+
+    let addedCount = 0;
+    for (const h of holidays) {
+      const dow = h.date.getUTCDay();
+      if (dow === 0 || dow === 6) continue;
+      const already = sheet.entries.some(
+        (e) =>
+          e.workDate.toISOString().slice(0, 10) === h.date.toISOString().slice(0, 10) &&
+          !e.projectId &&
+          (e.description === 'Holiday' || e.description === h.name),
+      );
+      if (already) continue;
+      const dayTotal = sheet.entries
+        .filter((e) => e.workDate.toISOString().slice(0, 10) === h.date.toISOString().slice(0, 10))
+        .reduce((sum, e) => sum + e.minutes, 0);
+      if (dayTotal + 480 > MAX_MINUTES_PER_DAY) continue;
+
+      await this.prisma.timesheetEntry.create({
+        data: {
+          id: newId(),
+          timesheetId: id,
+          workDate: h.date,
+          projectId: null,
+          minutes: 480,
+          description: 'Holiday',
+          billable: false,
+        },
+      });
+      addedCount += 1;
+    }
+
+    if (addedCount > 0) {
+      await this.prisma.timesheet.update({ where: { id }, data: { updatedBy: context.userId } });
+    }
+    return { timesheet: await this.get(context, id), addedCount };
+  }
+
+  async importHumandVacations(
+    organizationId: string,
+    actorUserId: string,
+    entries: Array<{ email: string; startDate: string; endDate: string; type?: string }>,
+  ): Promise<HumandImportResult> {
+    if (!Array.isArray(entries) || entries.length === 0) {
+      throw validationError('Provide at least one Humand time-off entry.');
+    }
+
+    const holidays = await this.prisma.organizationHoliday.findMany({
+      where: { organizationId },
+      select: { date: true },
+    });
+    const holidaySet = new Set(holidays.map((h) => h.date.toISOString().slice(0, 10)));
+
+    let importedDays = 0;
+    const touchedSheets = new Set<string>();
+    const skipped: HumandImportResult['skipped'] = [];
+
+    for (const row of entries) {
+      const email = row.email?.trim().toLowerCase();
+      if (!email || !row.startDate || !row.endDate) {
+        skipped.push({ email: email || '(missing)', reason: 'Missing email, startDate, or endDate.' });
+        continue;
+      }
+      const profile = await this.prisma.talentProfile.findFirst({
+        where: { organizationId, email, deletedAt: null },
+        select: { id: true },
+      });
+      if (!profile) {
+        skipped.push({ email, reason: 'Employee email not found in Talent.' });
+        continue;
+      }
+
+      const start = this.requireDate(row.startDate, 'startDate');
+      const end = this.requireDate(row.endDate, 'endDate');
+      if (end < start) {
+        skipped.push({ email, reason: 'endDate is before startDate.' });
+        continue;
+      }
+
+      const label = row.type?.trim() && /sick/i.test(row.type) ? 'Sick Leave' : 'PTO / Vacation';
+
+      for (let d = new Date(start); d <= end; d.setUTCDate(d.getUTCDate() + 1)) {
+        const dow = d.getUTCDay();
+        if (dow === 0 || dow === 6) continue;
+        const iso = d.toISOString().slice(0, 10);
+        if (holidaySet.has(iso)) continue;
+
+        const workDate = new Date(`${iso}T00:00:00.000Z`);
+        const periodStart = this.startOfWeek(workDate);
+        const periodEnd = new Date(periodStart);
+        periodEnd.setUTCDate(periodEnd.getUTCDate() + 6);
+
+        let sheet = await this.prisma.timesheet.findFirst({
+          where: { organizationId, talentProfileId: profile.id, periodStart },
+          select: { id: true, status: true },
+        });
+        if (!sheet) {
+          sheet = await this.prisma.timesheet.create({
+            data: {
+              id: newId(),
+              organizationId,
+              talentProfileId: profile.id,
+              periodStart,
+              periodEnd,
+              createdBy: actorUserId,
+              updatedBy: actorUserId,
+            },
+            select: { id: true, status: true },
+          });
+        }
+        if (sheet.status === 'APPROVED') {
+          skipped.push({ email, reason: `Week ${periodStart.toISOString().slice(0, 10)} is already APPROVED.` });
+          continue;
+        }
+
+        const existingEntry = await this.prisma.timesheetEntry.findFirst({
+          where: { timesheetId: sheet.id, workDate, projectId: null, description: label },
+          select: { id: true },
+        });
+        if (existingEntry) continue;
+
+        await this.prisma.timesheetEntry.create({
+          data: {
+            id: newId(),
+            timesheetId: sheet.id,
+            workDate,
+            projectId: null,
+            minutes: 480,
+            description: label,
+            billable: false,
+          },
+        });
+        importedDays += 1;
+        touchedSheets.add(sheet.id);
+      }
+    }
+
+    return { importedDays, affectedTimesheets: touchedSheets.size, skipped };
+  }
+
+  async list(
+    context: RequestContext,
+    query: { status?: string; talentProfileId?: string; page?: string; pageSize?: string },
+  ) {
     const { page, pageSize, skip } = parsePage(query.page, query.pageSize);
+    let scopedTalentId = query.talentProfileId;
+    if (this.isEmployeeOnlyRead(context)) {
+      const ownId = await this.resolveOwnTalentProfileId(context.organizationId, context.userId, false);
+      if (!ownId) {
+        return { data: [], meta: { pagination: paginationMeta(page, pageSize, 0) } };
+      }
+      scopedTalentId = ownId;
+    }
     const where = {
-      organizationId,
+      organizationId: context.organizationId,
       ...(query.status ? { status: this.requireEnum(query.status, STATUSES, 'status') } : {}),
+      ...(scopedTalentId ? { talentProfileId: scopedTalentId } : {}),
     };
     const [total, rows] = await this.prisma.$transaction([
       this.prisma.timesheet.count({ where }),
@@ -55,13 +829,19 @@ export class TimesheetService {
     };
   }
 
-  async create(organizationId: string, actorUserId: string, body: Record<string, unknown>, modules: string[]) {
-    if (!modules.includes(MODULE_KEYS.TALENT)) {
+  async create(context: RequestContext, body: Record<string, unknown>) {
+    if (!context.modules.includes(MODULE_KEYS.TALENT)) {
       throw validationError('Timesheets require the Talent module.');
     }
     const talentProfileId = this.requiredString(body.talentProfileId, 'talentProfileId');
+    if (this.isEmployeeOnlyWrite(context)) {
+      const ownId = await this.resolveOwnTalentProfileId(context.organizationId, context.userId, true);
+      if (!ownId || ownId !== talentProfileId) {
+        throw forbidden('You can only create timesheets for yourself.');
+      }
+    }
     const talent = await this.prisma.talentProfile.findFirst({
-      where: { id: talentProfileId, organizationId, deletedAt: null },
+      where: { id: talentProfileId, organizationId: context.organizationId, deletedAt: null },
     });
     if (!talent) {
       throw notFound('Talent profile not found.');
@@ -73,34 +853,47 @@ export class TimesheetService {
       const row = await this.prisma.timesheet.create({
         data: {
           id: newId(),
-          organizationId,
+          organizationId: context.organizationId,
           talentProfileId,
           periodStart,
           periodEnd,
-          createdBy: actorUserId,
-          updatedBy: actorUserId,
+          createdBy: context.userId,
+          updatedBy: context.userId,
         },
         include: this.include(),
       });
-      return this.toRecord(row);
+      await this.autoPopulateHolidays(context.organizationId, row.id, periodStart, periodEnd);
+      return this.get(context, row.id);
     } catch {
       throw conflict('A timesheet already exists for this person and week.');
     }
   }
 
-  async get(organizationId: string, id: string) {
+  async get(context: RequestContext, id: string) {
     const row = await this.prisma.timesheet.findFirst({
-      where: { id, organizationId },
+      where: { id, organizationId: context.organizationId },
       include: this.include(),
     });
     if (!row) {
       throw notFound('Timesheet not found.');
     }
+    if (this.isEmployeeOnlyRead(context)) {
+      const ownId = await this.resolveOwnTalentProfileId(context.organizationId, context.userId, false);
+      if (!ownId || row.talentProfileId !== ownId) {
+        throw forbidden('You can only view your own timesheets.');
+      }
+    }
     return this.toRecord(row);
   }
 
-  async addEntry(organizationId: string, actorUserId: string, id: string, body: Record<string, unknown>, modules: string[]) {
-    const sheet = await this.requireEditable(organizationId, id);
+  async addEntry(context: RequestContext, id: string, body: Record<string, unknown>) {
+    const sheet = await this.requireEditable(context, id);
+    if (this.isEmployeeOnlyWrite(context)) {
+      const ownId = await this.resolveOwnTalentProfileId(context.organizationId, context.userId, false);
+      if (!ownId || sheet.talentProfileId !== ownId) {
+        throw forbidden('You can only edit your own timesheets.');
+      }
+    }
     const minutes = this.requireMinutes(body.minutes);
     const workDate = this.requireDate(body.workDate, 'workDate');
     if (workDate < sheet.periodStart || workDate > sheet.periodEnd) {
@@ -110,7 +903,18 @@ export class TimesheetService {
     if (!description) {
       throw validationError('description is required.');
     }
-    const projectId = await this.resolveProject(organizationId, body.projectId, modules);
+    const projectId = await this.resolveProject(context.organizationId, body.projectId, context.modules);
+    if (projectId && !this.canAdminEdit(context)) {
+      const available = await this.isProjectAvailableOnDate(
+        context.organizationId,
+        sheet.talentProfileId,
+        projectId,
+        workDate,
+      );
+      if (!available) {
+        throw forbidden('You do not have an active allocation to this project for that date.');
+      }
+    }
     const existing = await this.prisma.timesheetEntry.aggregate({
       where: { timesheetId: id, workDate },
       _sum: { minutes: true },
@@ -129,34 +933,220 @@ export class TimesheetService {
         billable: body.billable === undefined ? true : Boolean(body.billable),
       },
     });
-    await this.prisma.timesheet.update({ where: { id }, data: { updatedBy: actorUserId } });
-    return this.get(organizationId, id);
+    await this.prisma.timesheet.update({ where: { id }, data: { updatedBy: context.userId } });
+    if (sheet.status === 'SUBMITTED' || sheet.status === 'APPROVED') {
+      await this.prisma.timesheetDecision.create({
+        data: {
+          id: newId(),
+          timesheetId: id,
+          action: 'ADMIN_EDITED',
+          note: `Admin added ${minutes}m on ${workDate.toISOString().slice(0, 10)}`,
+          actorUserId: context.userId,
+        },
+      });
+    }
+    return this.get(context, id);
   }
 
-  async removeEntry(organizationId: string, id: string, entryId: string) {
-    await this.requireEditable(organizationId, id);
+  async removeEntry(context: RequestContext, id: string, entryId: string) {
+    const sheet = await this.requireEditable(context, id);
+    if (this.isEmployeeOnlyWrite(context)) {
+      const ownId = await this.resolveOwnTalentProfileId(context.organizationId, context.userId, false);
+      if (!ownId || sheet.talentProfileId !== ownId) {
+        throw forbidden('You can only edit your own timesheets.');
+      }
+    }
     const entry = await this.prisma.timesheetEntry.findFirst({ where: { id: entryId, timesheetId: id } });
     if (!entry) {
       throw notFound('Entry not found.');
     }
     await this.prisma.timesheetEntry.delete({ where: { id: entryId } });
-    return this.get(organizationId, id);
+    if (sheet.status === 'SUBMITTED' || sheet.status === 'APPROVED') {
+      await this.prisma.timesheetDecision.create({
+        data: {
+          id: newId(),
+          timesheetId: id,
+          action: 'ADMIN_EDITED',
+          note: `Admin removed ${entry.minutes}m on ${entry.workDate.toISOString().slice(0, 10)}`,
+          actorUserId: context.userId,
+        },
+      });
+    }
+    return this.get(context, id);
   }
 
-  async submit(organizationId: string, actorUserId: string, id: string) {
-    const sheet = await this.requireEditable(organizationId, id);
+  async submit(context: RequestContext, id: string) {
+    const sheet = await this.requireEditable(context, id);
+    if (this.isEmployeeOnlyWrite(context)) {
+      const ownId = await this.resolveOwnTalentProfileId(context.organizationId, context.userId, false);
+      if (!ownId || sheet.talentProfileId !== ownId) {
+        throw forbidden('You can only submit your own timesheets.');
+      }
+    }
     if (sheet.entries.length === 0) {
       throw validationError('Add at least one entry before submitting.');
     }
-    await this.transition(organizationId, actorUserId, id, 'SUBMITTED', 'SUBMITTED', null);
+    await this.transition(context.organizationId, context.userId, id, 'SUBMITTED', 'SUBMITTED', null);
     await this.events.emit({
-      organizationId,
-      actorUserId,
+      organizationId: context.organizationId,
+      actorUserId: context.userId,
       name: 'TimesheetSubmitted',
       resourceType: 'timesheet',
       resourceId: id,
     });
-    return this.get(organizationId, id);
+    return this.get(context, id);
+  }
+
+  async unsubmit(context: RequestContext, id: string) {
+    const sheet = await this.prisma.timesheet.findFirst({
+      where: { id, organizationId: context.organizationId },
+      select: { id: true, talentProfileId: true, status: true },
+    });
+    if (!sheet) {
+      throw notFound('Timesheet not found.');
+    }
+    if (this.isEmployeeOnlyWrite(context)) {
+      const ownId = await this.resolveOwnTalentProfileId(context.organizationId, context.userId, false);
+      if (!ownId || sheet.talentProfileId !== ownId) {
+        throw forbidden('You can only unsubmit your own timesheets.');
+      }
+    }
+    if (sheet.status === 'APPROVED') {
+      throw forbidden('Approved timesheets cannot be unsubmitted.');
+    }
+    if (sheet.status !== 'SUBMITTED') {
+      throw validationError('Only submitted timesheets can be unsubmitted.');
+    }
+    await this.prisma.$transaction([
+      this.prisma.timesheet.update({
+        where: { id },
+        data: { status: 'DRAFT', updatedBy: context.userId },
+      }),
+      this.prisma.timesheetDecision.create({
+        data: {
+          id: newId(),
+          timesheetId: id,
+          action: 'UNSUBMITTED',
+          note: null,
+          actorUserId: context.userId,
+        },
+      }),
+    ]);
+    return this.get(context, id);
+  }
+
+  async quickWeek(context: RequestContext, id: string): Promise<TimesheetQuickWeekResult> {
+    const sheet = await this.requireEditable(context, id);
+    if (this.isEmployeeOnlyWrite(context)) {
+      const ownId = await this.resolveOwnTalentProfileId(context.organizationId, context.userId, false);
+      if (!ownId || sheet.talentProfileId !== ownId) {
+        throw forbidden('You can only edit your own timesheets.');
+      }
+    }
+
+    const prevPeriodStart = new Date(sheet.periodStart);
+    prevPeriodStart.setUTCDate(prevPeriodStart.getUTCDate() - 7);
+
+    const prevSheet = await this.prisma.timesheet.findFirst({
+      where: {
+        organizationId: context.organizationId,
+        talentProfileId: sheet.talentProfileId,
+        periodStart: prevPeriodStart,
+      },
+      include: { entries: { include: { project: { select: { name: true } } } } },
+    });
+
+    if (!prevSheet || prevSheet.entries.length === 0) {
+      throw validationError('No entries found in the previous week to copy.');
+    }
+
+    const basicItems = await this.getBasicItems(context.organizationId);
+    const basicSet = new Set(basicItems);
+    const skipped: TimesheetQuickWeekResult['skipped'] = [];
+    let copiedCount = 0;
+
+    const currentDayMinutes = new Map<string, number>();
+    const existingKeys = new Set<string>();
+    for (const e of sheet.entries) {
+      const iso = e.workDate.toISOString().slice(0, 10);
+      currentDayMinutes.set(iso, (currentDayMinutes.get(iso) ?? 0) + e.minutes);
+      existingKeys.add(`${iso}|${e.projectId ?? ''}|${e.description ?? ''}`);
+    }
+
+    for (const prevEntry of prevSheet.entries) {
+      const targetDate = new Date(prevEntry.workDate);
+      targetDate.setUTCDate(targetDate.getUTCDate() + 7);
+      const targetIso = targetDate.toISOString().slice(0, 10);
+      const label = prevEntry.project?.name ?? prevEntry.description ?? 'Entry';
+
+      if (targetDate < sheet.periodStart || targetDate > sheet.periodEnd) {
+        continue;
+      }
+
+      if (prevEntry.projectId) {
+        const available = await this.isProjectAvailableOnDate(
+          context.organizationId,
+          sheet.talentProfileId,
+          prevEntry.projectId,
+          targetDate,
+        );
+        if (!available) {
+          skipped.push({
+            workDate: targetIso,
+            label,
+            reason: 'Project allocation is no longer active for this week.',
+          });
+          continue;
+        }
+      } else if (prevEntry.description && !basicSet.has(prevEntry.description)) {
+        skipped.push({
+          workDate: targetIso,
+          label,
+          reason: 'Basic item is no longer enabled in organization settings.',
+        });
+        continue;
+      }
+
+      const dupKey = `${targetIso}|${prevEntry.projectId ?? ''}|${prevEntry.description ?? ''}`;
+      if (existingKeys.has(dupKey)) {
+        continue;
+      }
+
+      const dayUsed = currentDayMinutes.get(targetIso) ?? 0;
+      if (dayUsed + prevEntry.minutes > MAX_MINUTES_PER_DAY) {
+        skipped.push({
+          workDate: targetIso,
+          label,
+          reason: 'Would exceed 12 hours/day limit.',
+        });
+        continue;
+      }
+
+      await this.prisma.timesheetEntry.create({
+        data: {
+          id: newId(),
+          timesheetId: id,
+          workDate: targetDate,
+          projectId: prevEntry.projectId,
+          minutes: prevEntry.minutes,
+          description: prevEntry.description,
+          billable: prevEntry.billable,
+        },
+      });
+      currentDayMinutes.set(targetIso, dayUsed + prevEntry.minutes);
+      existingKeys.add(dupKey);
+      copiedCount += 1;
+    }
+
+    if (copiedCount > 0) {
+      await this.prisma.timesheet.update({ where: { id }, data: { updatedBy: context.userId } });
+    }
+
+    return {
+      timesheet: await this.get(context, id),
+      copiedCount,
+      skipped,
+    };
   }
 
   async decide(
@@ -185,7 +1175,14 @@ export class TimesheetService {
       resourceType: 'timesheet',
       resourceId: id,
     });
-    return this.get(organizationId, id);
+    const updated = await this.prisma.timesheet.findFirst({
+      where: { id, organizationId },
+      include: this.include(),
+    });
+    if (!updated) {
+      throw notFound('Timesheet not found.');
+    }
+    return this.toRecord(updated);
   }
 
   private async transition(
@@ -208,16 +1205,19 @@ export class TimesheetService {
     void organizationId;
   }
 
-  private async requireEditable(organizationId: string, id: string) {
+  private async requireEditable(context: RequestContext, id: string) {
     const row = await this.prisma.timesheet.findFirst({
-      where: { id, organizationId },
+      where: { id, organizationId: context.organizationId },
       include: this.include(),
     });
     if (!row) {
       throw notFound('Timesheet not found.');
     }
     if (row.status !== 'DRAFT' && row.status !== 'REJECTED') {
-      throw forbidden('Only draft or rejected timesheets can be edited.');
+      if (!this.canAdminEdit(context)) {
+        throw forbidden('Only draft or rejected timesheets can be edited.');
+      }
+      return row;
     }
     if (row.status === 'REJECTED') {
       await this.prisma.timesheet.update({ where: { id }, data: { status: 'DRAFT' } });

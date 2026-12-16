@@ -65,21 +65,46 @@ export class OrganizationController {
   async updateMember(
     @CurrentContext() context: RequestContext,
     @Param('id') id: string,
-    @Body() body: { status?: 'ACTIVE' | 'DISABLED' },
+    @Body() body: { status?: 'ACTIVE' | 'DISABLED'; roleKey?: string },
   ) {
-    if (!body.status) {
-      throw validationError('status is required.');
+    if (!body.status && !body.roleKey) {
+      throw validationError('status or roleKey is required.');
     }
-    const updated = await this.memberships.setStatus(
-      context.organizationId,
-      context.userId,
-      id,
-      body.status,
-    );
-    if (!updated) {
+    if (body.roleKey) {
+      const roleUpdated = await this.memberships.setRole(
+        context.organizationId,
+        context.userId,
+        id,
+        body.roleKey,
+      );
+      if (!roleUpdated) {
+        throw notFound();
+      }
+    }
+    if (body.status) {
+      const updated = await this.memberships.setStatus(
+        context.organizationId,
+        context.userId,
+        id,
+        body.status,
+      );
+      if (!updated) {
+        throw notFound();
+      }
+    }
+    const members = await this.memberships.list(context.organizationId);
+    const current = members.find((m) => m.id === id);
+    return { data: current ?? { id } };
+  }
+
+  @Delete('members/:id')
+  @RequirePermission(PERMISSIONS.MEMBERSHIP_UPDATE)
+  async removeMember(@CurrentContext() context: RequestContext, @Param('id') id: string) {
+    const result = await this.memberships.remove(context.organizationId, context.userId, id);
+    if (!result) {
       throw notFound();
     }
-    return { data: { id: updated.id, status: updated.status } };
+    return { data: result };
   }
 
   @Post('invitations')

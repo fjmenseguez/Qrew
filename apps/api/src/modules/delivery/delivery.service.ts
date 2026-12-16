@@ -21,10 +21,22 @@ const BILLING = ['TIME_AND_MATERIAL', 'FIXED_PRICE', 'RETAINER', 'INTERNAL'] as 
 const MILESTONES = ['UPCOMING', 'IN_PROGRESS', 'DONE', 'AT_RISK', 'MISSED'] as const;
 const HEALTH = ['GREEN', 'YELLOW', 'RED'] as const;
 const MEMBER_ROLES = ['MANAGER', 'MEMBER'] as const;
+const BILL_RATE_PERIODS = ['HOURLY', 'MONTHLY'] as const;
+const DEFAULT_PROJECT_TASKS: Array<{ name: string; billable: boolean; multiplier: number; sortOrder: number }> = [
+  { name: '1.Regular', billable: true, multiplier: 1, sortOrder: 1 },
+  { name: '2.Overtime', billable: true, multiplier: 1.5, sortOrder: 2 },
+  { name: '3.Internal Projects', billable: false, multiplier: 0, sortOrder: 3 },
+  { name: '4.PTO', billable: false, multiplier: 0, sortOrder: 4 },
+  { name: '5.Candidate Interview', billable: false, multiplier: 0, sortOrder: 5 },
+  { name: '6.Bench', billable: false, multiplier: 0, sortOrder: 6 },
+  { name: '7.Holiday', billable: false, multiplier: 0, sortOrder: 7 },
+  { name: 'Unpaid Time Off', billable: false, multiplier: 0, sortOrder: 8 },
+];
 
 const projectInclude = {
   account: true,
   members: { include: { talent: true } },
+  tasks: { orderBy: [{ sortOrder: 'asc' as const }, { createdAt: 'asc' as const }] },
   milestones: { orderBy: { dueDate: 'asc' as const } },
   health: { orderBy: { capturedAt: 'desc' as const } },
   allocations: { include: { talent: true, request: true } },
@@ -102,9 +114,13 @@ export class DeliveryService {
   ) {
     const name = this.requiredString(body.name, 'name');
     const accountId = await this.resolveAccount(organizationId, body.accountId, modules);
-    const row = await this.prisma.deliveryProject.create({
+    const billRate = this.parseOptNumber(body.billRate);
+    const billRatePeriod = this.optionalEnum(body.billRatePeriod, BILL_RATE_PERIODS, 'billRatePeriod') ?? 'HOURLY';
+    const currency = this.optionalString(body.currency)?.toUpperCase() || 'USD';
+    const projectId = newId();
+    await this.prisma.deliveryProject.create({
       data: {
-        id: newId(),
+        id: projectId,
         organizationId,
         name,
         accountId,
@@ -112,12 +128,19 @@ export class DeliveryService {
         status: this.optionalEnum(body.status, STATUSES, 'status') ?? 'PLANNED',
         billingModel: this.optionalEnum(body.billingModel, BILLING, 'billingModel') ?? 'TIME_AND_MATERIAL',
         managerName: this.optionalString(body.managerName) ?? null,
+        billRate,
+        billRatePeriod,
+        currency,
         startDate: this.parseDate(body.startDate),
         endDate: this.parseDate(body.endDate),
         notes: this.optionalString(body.notes) ?? null,
         createdBy: actorUserId,
         updatedBy: actorUserId,
       },
+    });
+    await this.seedDefaultTasks(projectId, billRate);
+    const row = await this.prisma.deliveryProject.findUniqueOrThrow({
+      where: { id: projectId },
       include: projectInclude,
     });
     await this.events.emit({
@@ -130,15 +153,124 @@ export class DeliveryService {
     return this.toProject(row, modules);
   }
 
+  private async seedDefaultTasks(projectId: string, baseBillRate: number | null) {
+    await this.prisma.deliveryProjectTask.createMany({
+      data: DEFAULT_PROJECT_TASKS.map((t) => ({
+        id: newId(),
+        projectId,
+        name: t.name,
+        billable: t.billable,
+        billRate:
+          t.billable && baseBillRate != null
+            ? Math.round(baseBillRate * t.multiplier * 100) / 100
+            : 0,
+        payRate: 0,
+        sortOrder: t.sortOrder,
+      })),
+    });
+  }
+
+  private parseOptNumber(value: unknown): number | null {
+    if (value === undefined || value === null || value === '') {
+      return null;
+    }
+    const n = Number(value);
+    if (!Number.isFinite(n) || n < 0) {
+      throw validationError('Rate must be a non-negative number.');
+    }
+    return n;
+  }
+
   async getProject(organizationId: string, id: string, modules: string[]) {
-    const row = await this.prisma.deliveryProject.findFirst({
+    let row = await this.prisma.deliveryProject.findFirst({
       where: { id, organizationId, deletedAt: null },
       include: projectInclude,
     });
     if (!row) {
       throw notFound('Project not found.');
     }
+    if (row.tasks.length === 0) {
+      await this.seedDefaultTasks(row.id, row.billRate != null ? Number(row.billRate) : null);
+      row = await this.prisma.deliveryProject.findFirstOrThrow({
+        where: { id, organizationId, deletedAt: null },
+        include: projectInclude,
+      });
+    }
     return this.toProject(row, modules);
+  }
+
+  async addTask(
+    organizationId: string,
+    projectId: string,
+    body: { name?: unknown; billable?: unknown; billRate?: unknown; payRate?: unknown },
+    modules: string[],
+  ) {
+    const project = await this.prisma.deliveryProject.findFirst({
+      where: { id: projectId, organizationId, deletedAt: null },
+      select: { id: true },
+    });
+    if (!project) {
+      throw notFound('Project not found.');
+    }
+    const name = this.requiredString(body.name, 'name');
+    const count = await this.prisma.deliveryProjectTask.count({ where: { projectId } });
+    await this.prisma.deliveryProjectTask.create({
+      data: {
+        id: newId(),
+        projectId,
+        name,
+        billable: body.billable === undefined ? true : Boolean(body.billable),
+        billRate: this.parseOptNumber(body.billRate) ?? 0,
+        payRate: this.parseOptNumber(body.payRate) ?? 0,
+        sortOrder: count + 1,
+      },
+    });
+    return this.getProject(organizationId, projectId, modules);
+  }
+
+  async removeTask(organizationId: string, projectId: string, taskId: string, modules: string[]) {
+    const task = await this.prisma.deliveryProjectTask.findFirst({
+      where: { id: taskId, projectId, project: { organizationId, deletedAt: null } },
+      select: { id: true },
+    });
+    if (!task) {
+      throw notFound('Task not found.');
+    }
+    await this.prisma.deliveryProjectTask.delete({ where: { id: taskId } });
+    return this.getProject(organizationId, projectId, modules);
+  }
+
+  async updateTask(
+    organizationId: string,
+    projectId: string,
+    taskId: string,
+    body: { name?: unknown; billable?: unknown; billRate?: unknown; payRate?: unknown },
+    modules: string[],
+  ) {
+    const task = await this.prisma.deliveryProjectTask.findFirst({
+      where: { id: taskId, projectId, project: { organizationId, deletedAt: null } },
+      select: { id: true },
+    });
+    if (!task) {
+      throw notFound('Task not found.');
+    }
+    const data: Record<string, unknown> = {};
+    if (body.name !== undefined) {
+      const name = typeof body.name === 'string' ? body.name.trim() : '';
+      if (!name) throw validationError('Task name cannot be empty.');
+      data.name = name;
+    }
+    if (body.billable !== undefined) {
+      data.billable = Boolean(body.billable);
+    }
+    if (body.billRate !== undefined) {
+      data.billRate = this.parseOptNumber(body.billRate) ?? 0;
+    }
+    if (body.payRate !== undefined) {
+      data.payRate = this.parseOptNumber(body.payRate) ?? 0;
+    }
+    await this.prisma.deliveryProjectTask.update({ where: { id: taskId }, data });
+    return this.getProject(organizationId, projectId, modules);
   }
 
   async updateProject(
@@ -168,6 +300,13 @@ export class DeliveryService {
           ? { billingModel: this.optionalEnum(body.billingModel, BILLING, 'billingModel') }
           : {}),
         ...(body.managerName !== undefined ? { managerName: this.optionalString(body.managerName) ?? null } : {}),
+        ...(body.billRate !== undefined ? { billRate: this.parseOptNumber(body.billRate) } : {}),
+        ...(body.billRatePeriod !== undefined
+          ? { billRatePeriod: this.optionalEnum(body.billRatePeriod, BILL_RATE_PERIODS, 'billRatePeriod') ?? 'HOURLY' }
+          : {}),
+        ...(body.currency !== undefined
+          ? { currency: this.optionalString(body.currency)?.toUpperCase() || 'USD' }
+          : {}),
         ...(body.startDate !== undefined ? { startDate: this.parseDate(body.startDate) } : {}),
         ...(body.endDate !== undefined ? { endDate: this.parseDate(body.endDate) } : {}),
         ...(body.notes !== undefined ? { notes: this.optionalString(body.notes) ?? null } : {}),
@@ -403,11 +542,22 @@ export class DeliveryService {
       billingModel: string;
       accountId: string | null;
       managerName: string | null;
+      billRate?: unknown;
+      billRatePeriod?: string;
+      currency?: string;
       notes: string | null;
       startDate: Date | null;
       endDate: Date | null;
       updatedAt: Date;
       account: { name: string } | null;
+      tasks?: Array<{
+        id: string;
+        name: string;
+        billable: boolean;
+        billRate: unknown;
+        payRate: unknown;
+        sortOrder: number;
+      }>;
       members: Array<{
         id: string;
         talentProfileId: string | null;
@@ -462,6 +612,9 @@ export class DeliveryService {
             talentProfileId: item.talentProfileId,
             talentName: `${item.talent.firstName} ${item.talent.lastName}`,
             role: 'MEMBER',
+            allocationPercent: item.percent,
+            startDate: item.startDate.toISOString().slice(0, 10),
+            endDate: item.endDate ? item.endDate.toISOString().slice(0, 10) : null,
             source: 'ALLOCATION' as const,
           }))
       : [];
@@ -482,7 +635,18 @@ export class DeliveryService {
       description: row.description,
       accountId: row.accountId,
       managerName: row.managerName,
+      billRate: row.billRate != null ? Number(row.billRate) : null,
+      billRatePeriod: (row.billRatePeriod === 'MONTHLY' ? 'MONTHLY' : 'HOURLY') as 'HOURLY' | 'MONTHLY',
+      currency: row.currency ?? 'USD',
       notes: row.notes,
+      tasks: (row.tasks ?? []).map((t) => ({
+        id: t.id,
+        name: t.name,
+        billable: t.billable,
+        billRate: t.billRate != null ? Number(t.billRate) : null,
+        payRate: t.payRate != null ? Number(t.payRate) : null,
+        sortOrder: t.sortOrder,
+      })),
       members,
       milestones: row.milestones.map((item) => this.toMilestone(item)),
       health: row.health.map((item) => this.toHealth(item)),

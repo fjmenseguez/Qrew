@@ -25,6 +25,9 @@ export const envSchema = z.object({
   MAIL_WEBHOOK_URL: z.string().default(''),
   // Base64-encoded 32-byte key (openssl rand -base64 32). Seals organization storage credentials.
   STORAGE_ENCRYPTION_KEY: z.string().default(''),
+  // AI Gateway (disabled by default in v1; prepared for future LLM providers).
+  AI_GATEWAY_ENABLED: z.coerce.boolean().default(false),
+  AI_PROVIDER: z.string().default(''),
 });
 
 export type AppEnv = z.infer<typeof envSchema>;

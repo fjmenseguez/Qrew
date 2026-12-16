@@ -1,6 +1,6 @@
 import { Inject, Injectable } from '@nestjs/common';
 import { FEATURE_KEYS, MODULE_KEYS, PERMISSIONS, type FinanceForecastBucket, type FinanceRateRecord, type FinanceSnapshot } from '@qrew/types';
-import { featureNotEnabled, notFound, validationError } from '../../common/app.exception.js';
+import { featureNotEnabled, validationError } from '../../common/app.exception.js';
 import { newId } from '../../common/ids.js';
 import { PrismaService } from '../../infrastructure/prisma.service.js';
 import { AuditService } from '../audit/audit.service.js';

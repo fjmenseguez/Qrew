@@ -4,6 +4,7 @@ import { AuthGuard } from './common/auth.guard.js';
 import { FeatureGuard } from './common/feature.guard.js';
 import { ModuleGuard } from './common/module.guard.js';
 import { PermissionGuard } from './common/permission.guard.js';
+import { RateLimitGuard } from './common/rate-limit.guard.js';
 import { PrismaService } from './infrastructure/prisma.service.js';
 import { EmailQueueService } from './infrastructure/email-queue.service.js';
 import { RedisService } from './infrastructure/redis.service.js';
@@ -20,6 +21,7 @@ import { DomainEventService } from './modules/events/domain-event.service.js';
 import { HiringService } from './modules/recruiting/hiring.service.js';
 import { ResumeFileService } from './modules/recruiting/resume-file.service.js';
 import { RecruitingController } from './modules/recruiting/recruiting.controller.js';
+import { PublicCareersController } from './modules/recruiting/public-careers.controller.js';
 import { RecruitingService } from './modules/recruiting/recruiting.service.js';
 import { TalentController } from './modules/talent/talent.controller.js';
 import { TalentService } from './modules/talent/talent.service.js';
@@ -44,6 +46,10 @@ import { createObjectStorageAdapter } from './modules/storage/object-storage.js'
 import { SecretBox } from './modules/storage/secret-box.js';
 import { OBJECT_STORAGE_FACTORY, StorageService } from './modules/storage/storage.service.js';
 import { StorageController } from './modules/storage/storage.controller.js';
+import { SearchController } from './modules/search/search.controller.js';
+import { SearchService } from './modules/search/search.service.js';
+import { AiController } from './modules/ai/ai.controller.js';
+import { AiGatewayService } from './modules/ai/ai-gateway.service.js';
 
 @Module({
   controllers: [
@@ -51,6 +57,7 @@ import { StorageController } from './modules/storage/storage.controller.js';
     AuthController,
     OrganizationController,
     RecruitingController,
+    PublicCareersController,
     CrmController,
     TalentController,
     StaffingController,
@@ -60,6 +67,8 @@ import { StorageController } from './modules/storage/storage.controller.js';
     AutomationController,
     AnalyticsController,
     StorageController,
+    SearchController,
+    AiController,
   ],
   providers: [
     PrismaService,
@@ -87,12 +96,15 @@ import { StorageController } from './modules/storage/storage.controller.js';
     ApiKeyService,
     ResumeFileService,
     StorageService,
+    SearchService,
+    AiGatewayService,
     { provide: SecretBox, useFactory: () => new SecretBox(() => loadEnv().STORAGE_ENCRYPTION_KEY) },
     { provide: OBJECT_STORAGE_FACTORY, useValue: createObjectStorageAdapter },
     AuthGuard,
     PermissionGuard,
     ModuleGuard,
     FeatureGuard,
+    RateLimitGuard,
   ],
 })
 export class AppModule {}

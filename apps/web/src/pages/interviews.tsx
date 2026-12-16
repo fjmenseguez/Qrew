@@ -252,7 +252,7 @@ export function InterviewsPage() {
                           Complete
                         </Button>
                       </div>
-                    ) : row.feedback.length ? (
+                    ) : row.feedback[0] ? (
                       <span className="text-fg-muted">{row.feedback[0].recommendation}</span>
                     ) : null}
                   </td>

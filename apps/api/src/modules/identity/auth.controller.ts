@@ -5,6 +5,7 @@ import { SESSION_COOKIE } from '@qrew/types';
 import type { Request, Response } from 'express';
 import { AppException, unauthenticated, validationError } from '../../common/app.exception.js';
 import { AuthGuard } from '../../common/auth.guard.js';
+import { RateLimit, RateLimitGuard } from '../../common/rate-limit.guard.js';
 import { getRequestContext } from '../../common/request-context.js';
 import { AuthService } from './auth.service.js';
 import { OauthService } from './oauth.service.js';
@@ -66,6 +67,8 @@ export class AuthController {
   }
 
   @Post('register')
+  @UseGuards(RateLimitGuard)
+  @RateLimit({ limit: 5, windowSeconds: 60, keyPrefix: 'auth:register' })
   @ApiOperation({ summary: 'Self-service registration. Creates a user and provisions a new organization.' })
   @ApiBody({
     schema: {
@@ -106,6 +109,8 @@ export class AuthController {
   }
 
   @Post('login')
+  @UseGuards(RateLimitGuard)
+  @RateLimit({ limit: 10, windowSeconds: 60, keyPrefix: 'auth:login' })
   @ApiOperation({ summary: 'Email/password login. Sets the qrew_session cookie for Swagger Try it out.' })
   @ApiBody({
     schema: {
@@ -178,6 +183,8 @@ export class AuthController {
   }
 
   @Post('forgot-password')
+  @UseGuards(RateLimitGuard)
+  @RateLimit({ limit: 5, windowSeconds: 60, keyPrefix: 'auth:forgot' })
   @ApiOperation({ summary: 'Request a password reset email. Always returns ok to prevent account enumeration.' })
   async forgotPassword(@Body() body: { email?: string }) {
     if (!body.email) {
@@ -187,6 +194,8 @@ export class AuthController {
   }
 
   @Post('reset-password')
+  @UseGuards(RateLimitGuard)
+  @RateLimit({ limit: 5, windowSeconds: 60, keyPrefix: 'auth:reset' })
   @ApiOperation({ summary: 'Set a new password using a one-time reset token and revoke existing sessions.' })
   async resetPassword(@Body() body: { token?: string; password?: string }) {
     if (!body.token || !body.password) {

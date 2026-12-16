@@ -27,7 +27,7 @@ export function AnalyticsReportsPage() {
   const [reports, setReports] = useState<AnalyticsSavedReportRecord[] | null>(null);
   const [exports, setExports] = useState<AnalyticsExportRecord[]>([]);
   const [error, setError] = useState<string | null>(null);
-  const [form, setForm] = useState({ name: 'Weekly recruiting', source: ANALYTICS_SOURCES.RECRUITING });
+  const [form, setForm] = useState<{ name: string; source: string }>({ name: 'Weekly recruiting', source: ANALYTICS_SOURCES.RECRUITING });
 
   async function load() {
     try {

@@ -249,15 +249,35 @@ export function CandidateDetailPage() {
                 {item.isPrimary ? ' · primary' : ''}
                 {item.textContent ? <p className="mt-1 text-fg-secondary">{item.textContent}</p> : null}
               </div>
-              {item.hasFile ? (
-                <a
-                  className="text-[13px] font-medium text-brand hover:underline"
-                  href={api.resumeFileUrl(candidate.id, item.id)}
-                  download
+              <div className="flex items-center gap-3">
+                {item.hasFile ? (
+                  <a
+                    className="text-[13px] font-medium text-brand hover:underline"
+                    href={api.resumeFileUrl(candidate.id, item.id)}
+                    download
+                  >
+                    {item.sizeBytes ? `Download · ${Math.max(1, Math.round(item.sizeBytes / 1024))} KB` : 'Download'}
+                  </a>
+                ) : null}
+                <button
+                  type="button"
+                  className="text-[13px] text-danger hover:underline"
+                  onClick={async () => {
+                    setResumeError(null);
+                    try {
+                      setCandidate(await api.deleteResume(candidate.id, item.id));
+                    } catch (cause) {
+                      setResumeError(
+                        cause instanceof ApiClientError
+                          ? { code: cause.code, message: cause.message }
+                          : { message: 'Unable to delete resume.' },
+                      );
+                    }
+                  }}
                 >
-                  {item.sizeBytes ? `Download · ${Math.max(1, Math.round(item.sizeBytes / 1024))} KB` : 'Download'}
-                </a>
-              ) : null}
+                  Delete
+                </button>
+              </div>
             </li>
           ))}
         </ul>

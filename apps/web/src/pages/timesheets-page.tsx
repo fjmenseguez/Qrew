@@ -1,13 +1,19 @@
 import { FormEvent, useEffect, useState } from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useNavigate } from 'react-router-dom';
 import type { TimesheetListItem } from '@qrew/types';
+import { PERMISSIONS } from '@qrew/types';
 import { ApiClientError } from '@qrew/api-client';
 import { Button } from '@qrew/ui';
 import { api } from '../lib/api.js';
+import { useSession } from '../lib/session.js';
 
 export function TimesheetsPage() {
+  const navigate = useNavigate();
+  const { session } = useSession();
+  const canManageAll = session?.permissions.includes(PERMISSIONS.TIMESHEETS_WRITE) ?? false;
   const [rows, setRows] = useState<TimesheetListItem[] | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [openingMine, setOpeningMine] = useState(false);
   const [creating, setCreating] = useState(false);
   const [people, setPeople] = useState<Array<{ id: string; firstName: string; lastName: string }>>([]);
   const [form, setForm] = useState({ talentProfileId: '', periodStart: '' });
@@ -24,11 +30,26 @@ export function TimesheetsPage() {
 
   useEffect(() => {
     void load();
-    void api
-      .listTalent()
-      .then((result) => setPeople(result.data))
-      .catch(() => undefined);
-  }, []);
+    if (canManageAll) {
+      void api
+        .listTalent()
+        .then((result) => setPeople(result.data))
+        .catch(() => undefined);
+    }
+  }, [canManageAll]);
+
+  async function onOpenMyWeek() {
+    setOpeningMine(true);
+    setError(null);
+    try {
+      const sheet = await api.openMyTimesheetWeek();
+      navigate(`/timesheets/${sheet.id}`);
+    } catch (cause) {
+      setError(cause instanceof ApiClientError ? cause.message : 'Unable to open your timesheet.');
+    } finally {
+      setOpeningMine(false);
+    }
+  }
 
   async function onCreate(event: FormEvent) {
     event.preventDefault();
@@ -43,15 +64,26 @@ export function TimesheetsPage() {
 
   return (
     <div>
-      <div className="flex items-start justify-between gap-4">
+      <div className="flex flex-wrap items-start justify-between gap-4">
         <div>
           <h1 className="text-[22px] font-semibold text-fg">Timesheets</h1>
-          <p className="mt-1 text-[13px] text-fg-secondary">Weekly draft → submit → approve or reject. Hours are stored as minutes.</p>
+          <p className="mt-1 text-[13px] text-fg-secondary">
+            Log hours by week or day, track remaining monthly capacity, and submit for approval.
+          </p>
         </div>
-        <Button onClick={() => setCreating(true)}>+ Add timesheet</Button>
+        <div className="flex items-center gap-2">
+          {canManageAll ? (
+            <Button variant="secondary" onClick={() => setCreating(true)}>
+              + Add for person
+            </Button>
+          ) : null}
+          <Button disabled={openingMine} onClick={() => void onOpenMyWeek()}>
+            {openingMine ? 'Opening…' : 'My timesheet (this week)'}
+          </Button>
+        </div>
       </div>
       {error ? <p className="mt-3 text-[13px] text-danger">{error}</p> : null}
-      {creating ? (
+      {creating && canManageAll ? (
         <form onSubmit={onCreate} className="mt-4 grid gap-2 rounded-[16px] border border-border bg-surface p-5 md:grid-cols-2">
           <select
             required
@@ -83,15 +115,15 @@ export function TimesheetsPage() {
       ) : null}
       <article className="mt-4 rounded-[16px] border border-border bg-surface">
         <div className="border-b border-border px-5 py-3 text-[14px] font-semibold">
-          All timesheets {rows ? `(${rows.length})` : ''}
+          {canManageAll ? 'All timesheets' : 'My timesheets'} {rows ? `(${rows.length})` : ''}
         </div>
         {!rows ? (
           <div className="h-24 animate-pulse bg-muted" />
         ) : rows.length === 0 ? (
           <div className="px-5 py-10 text-center">
             <p className="text-[13px] text-fg-secondary">No timesheets yet.</p>
-            <Button className="mt-3" onClick={() => setCreating(true)}>
-              + Add timesheet
+            <Button className="mt-3" disabled={openingMine} onClick={() => void onOpenMyWeek()}>
+              Open my timesheet
             </Button>
           </div>
         ) : (

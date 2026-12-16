@@ -47,6 +47,9 @@ export function CrmPipelinePage() {
         return next;
       }
       const [row] = next.splice(index, 1);
+      if (!row) {
+        return next;
+      }
       next.splice(target, 0, row);
       return next.map((stage, sortOrder) => ({ ...stage, sortOrder }));
     });

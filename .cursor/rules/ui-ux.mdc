@@ -1,0 +1,19 @@
+---
+description: Pulse-derived UI/UX — light/dark tokens, shell, and component patterns
+globs: **/*.{tsx,css}
+alwaysApply: true
+---
+
+# UI / UX
+
+Follow `workforce-platform-starter-pack/07-ui-ux.md`. Light = Distillery Pulse. Dark = same anatomy, inverted navy-slate surfaces.
+
+- Themes via CSS variables on `:root` / `.dark`. Feature code uses semantic Tailwind classes, never raw hex.
+- Shell: 56px header with centered search, 232px sidebar, page title + helper + **one** primary cyan CTA.
+- Cards: white/surface, 16px radius, hairline `--border`, almost no shadow.
+- Brand cyan (`--brand`) is the only accent. Tutorials nav may be orange. Delete is `--danger` text, not a solid red button in tables.
+- Metric numbers carry color; card chrome stays neutral.
+- Kanban: semantic left rail (info / purple / success / danger / muted).
+- States required: loading skeleton, empty + CTA, inline error.
+- Do not add gradients, glass, neon dark, extra layout shells per module, or fonts other than Inter.
+- Hiding UI is not authorization.

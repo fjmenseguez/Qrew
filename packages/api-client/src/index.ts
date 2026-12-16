@@ -1,15 +1,26 @@
 import type {
+  AiGatewayStatus,
   ApiErrorBody,
   ApiSuccess,
   AuditRecord,
   AuthProviderStatus,
   AuthSession,
+  GlobalSearchResult,
   InvitationPreview,
+  PublicCareersJob,
+  PublicCareersResponse,
+  HumandImportResult,
+  OrganizationHolidayRecord,
+  TimesheetMonthGrid,
+  TimesheetMonthSummary,
+  TimesheetOptions,
+  TimesheetQuickWeekResult,
   RegisterInput,
   StorageConfigInput,
   StorageConfigRecord,
   StorageTestResult,
   AccountRecord,
+  AccountSummaryResponse,
   CandidateListItem,
   CandidateRecord,
   ContactRecord,
@@ -367,6 +378,7 @@ export function createApiClient(baseUrl: string) {
     createAccount: (body: Record<string, unknown>) =>
       request<AccountRecord>('/crm/accounts', { method: 'POST', body: JSON.stringify(body) }),
     getAccount: (id: string) => request<AccountRecord>(`/crm/accounts/${id}`),
+    getAccountSummary: (id: string) => request<AccountSummaryResponse>(`/crm/accounts/${id}/summary`),
     updateAccount: (id: string, body: Record<string, unknown>) =>
       request<AccountRecord>(`/crm/accounts/${id}`, { method: 'PATCH', body: JSON.stringify(body) }),
     archiveAccount: (id: string) => request<{ ok: boolean }>(`/crm/accounts/${id}`, { method: 'DELETE' }),
@@ -527,6 +539,25 @@ export function createApiClient(baseUrl: string) {
       }),
     removeDeliveryMember: (id: string, memberId: string) =>
       request<DeliveryProjectRecord>(`/delivery/projects/${id}/members/${memberId}`, { method: 'DELETE' }),
+    addDeliveryTask: (
+      id: string,
+      body: { name: string; billable?: boolean; billRate?: number | null; payRate?: number | null },
+    ) =>
+      request<DeliveryProjectRecord>(`/delivery/projects/${id}/tasks`, {
+        method: 'POST',
+        body: JSON.stringify(body),
+      }),
+    updateDeliveryTask: (
+      id: string,
+      taskId: string,
+      body: { name?: string; billable?: boolean; billRate?: number; payRate?: number },
+    ) =>
+      request<DeliveryProjectRecord>(`/delivery/projects/${id}/tasks/${taskId}`, {
+        method: 'PATCH',
+        body: JSON.stringify(body),
+      }),
+    removeDeliveryTask: (id: string, taskId: string) =>
+      request<DeliveryProjectRecord>(`/delivery/projects/${id}/tasks/${taskId}`, { method: 'DELETE' }),
     addDeliveryMilestone: (id: string, body: Record<string, unknown>) =>
       request<DeliveryProjectRecord>(`/delivery/projects/${id}/milestones`, {
         method: 'POST',
@@ -543,7 +574,7 @@ export function createApiClient(baseUrl: string) {
         body: JSON.stringify(body),
       }),
     timesheetSnapshot: () => request<TimesheetSnapshot>('/timesheets/snapshot'),
-    listTimesheets: (params: { status?: string; page?: string } = {}) =>
+    listTimesheets: (params: { status?: string; talentProfileId?: string; page?: string; pageSize?: string } = {}) =>
       requestEnvelope<TimesheetListItem[]>(`/timesheets${query(params)}`),
     createTimesheet: (body: Record<string, unknown>) =>
       request<TimesheetRecord>('/timesheets', { method: 'POST', body: JSON.stringify(body) }),
@@ -553,6 +584,13 @@ export function createApiClient(baseUrl: string) {
     removeTimesheetEntry: (id: string, entryId: string) =>
       request<TimesheetRecord>(`/timesheets/${id}/entries/${entryId}`, { method: 'DELETE' }),
     submitTimesheet: (id: string) => request<TimesheetRecord>(`/timesheets/${id}/submit`, { method: 'POST' }),
+    unsubmitTimesheet: (id: string) => request<TimesheetRecord>(`/timesheets/${id}/unsubmit`, { method: 'POST' }),
+    quickWeekTimesheet: (id: string) =>
+      request<TimesheetQuickWeekResult>(`/timesheets/${id}/quick-week`, { method: 'POST' }),
+    applyTimesheetHolidays: (id: string) =>
+      request<{ timesheet: TimesheetRecord; addedCount: number }>(`/timesheets/${id}/apply-holidays`, {
+        method: 'POST',
+      }),
     approveTimesheet: (id: string, note?: string) =>
       request<TimesheetRecord>(`/timesheets/${id}/approve`, { method: 'POST', body: JSON.stringify({ note }) }),
     rejectTimesheet: (id: string, note?: string) =>
@@ -595,6 +633,86 @@ export function createApiClient(baseUrl: string) {
     getAnalyticsExport: (id: string) => request<AnalyticsExportRecord>(`/analytics/exports/${id}`),
     downloadAnalyticsExport: (id: string) =>
       request<AnalyticsExportDownload>(`/analytics/exports/${id}/download`),
+    search: (q: string, limit = 8) =>
+      request<GlobalSearchResult>(`/search?q=${encodeURIComponent(q)}&limit=${limit}`),
+    aiStatus: () => request<AiGatewayStatus>('/ai/status'),
+    getTimesheetMonthSummary: (talentProfileId: string, month: string) =>
+      request<TimesheetMonthSummary>(
+        `/timesheets/month-summary?talentProfileId=${encodeURIComponent(talentProfileId)}&month=${encodeURIComponent(month)}`,
+      ),
+    getTimesheetMonthGrid: (talentProfileId: string, month: string) =>
+      request<TimesheetMonthGrid>(
+        `/timesheets/month-grid?talentProfileId=${encodeURIComponent(talentProfileId)}&month=${encodeURIComponent(month)}`,
+      ),
+    getTimesheetOptions: (talentProfileId?: string, periodStart?: string) => {
+      const qs = new URLSearchParams();
+      if (talentProfileId) qs.set('talentProfileId', talentProfileId);
+      if (periodStart) qs.set('periodStart', periodStart);
+      const s = qs.toString();
+      return request<TimesheetOptions>(s ? `/timesheets/options?${s}` : '/timesheets/options');
+    },
+    listHolidays: (year?: number, country?: string) => {
+      const qs = new URLSearchParams();
+      if (year) qs.set('year', String(year));
+      if (country) qs.set('country', country);
+      const s = qs.toString();
+      return request<OrganizationHolidayRecord[]>(s ? `/timesheets/holidays?${s}` : '/timesheets/holidays');
+    },
+    preloadHolidays: (body: { holidays?: Array<{ date: string; name: string; country?: string }>; preset?: string; year?: number }) =>
+      request<OrganizationHolidayRecord[]>('/timesheets/holidays', {
+        method: 'POST',
+        body: JSON.stringify(body),
+      }),
+    deleteHoliday: (holidayId: string) =>
+      request<{ ok: boolean }>(`/timesheets/holidays/${holidayId}`, { method: 'DELETE' }),
+    importHumandVacations: (body: {
+      entries: Array<{ email: string; startDate: string; endDate: string; type?: string }>;
+    }) =>
+      request<HumandImportResult>('/timesheets/import-humand', {
+        method: 'POST',
+        body: JSON.stringify(body),
+      }),
+    getTimesheetBasicItems: () => request<string[]>('/timesheets/basic-items'),
+    saveTimesheetBasicItems: (items: string[]) =>
+      request<string[]>('/timesheets/basic-items', { method: 'PUT', body: JSON.stringify({ items }) }),
+    openMyTimesheetWeek: (periodStart?: string) =>
+      request<TimesheetRecord>('/timesheets/my-week', {
+        method: 'POST',
+        body: JSON.stringify(periodStart ? { periodStart } : {}),
+      }),
+    updateMember: (id: string, body: { status?: 'ACTIVE' | 'DISABLED'; roleKey?: string }) =>
+      request<MemberRecord>(`/organization/members/${id}`, {
+        method: 'PATCH',
+        body: JSON.stringify(body),
+      }),
+    removeMember: (id: string) =>
+      request<{ removed: boolean }>(`/organization/members/${id}`, { method: 'DELETE' }),
+    deleteResume: (candidateId: string, resumeId: string) =>
+      request<CandidateRecord>(`/recruiting/candidates/${candidateId}/resumes/${resumeId}`, {
+        method: 'DELETE',
+      }),
+    getPublicCareers: (slug: string) =>
+      request<PublicCareersResponse>(`/public/careers/${encodeURIComponent(slug)}`),
+    getPublicJob: (slug: string, jobId: string) =>
+      request<{ organization: { name: string; slug: string }; job: PublicCareersJob }>(
+        `/public/careers/${encodeURIComponent(slug)}/jobs/${encodeURIComponent(jobId)}`,
+      ),
+    applyPublicJob: (
+      slug: string,
+      jobId: string,
+      body: {
+        firstName: string;
+        lastName: string;
+        email: string;
+        phone?: string;
+        linkedinUrl?: string;
+        notes?: string;
+      },
+    ) =>
+      request<{ applied: boolean; submissionId: string }>(
+        `/public/careers/${encodeURIComponent(slug)}/jobs/${encodeURIComponent(jobId)}/apply`,
+        { method: 'POST', body: JSON.stringify(body) },
+      ),
   };
 }
 

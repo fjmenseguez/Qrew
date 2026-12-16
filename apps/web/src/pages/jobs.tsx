@@ -3,9 +3,12 @@ import { Link } from 'react-router-dom';
 import type { JobListItem } from '@qrew/types';
 import { ApiClientError } from '@qrew/api-client';
 import { Button } from '@qrew/ui';
+import { ExternalLink, Globe, Lock } from 'lucide-react';
 import { api } from '../lib/api.js';
+import { useSession } from '../lib/session.js';
 
 export function JobsPage() {
+  const { session } = useSession();
   const [rows, setRows] = useState<JobListItem[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [creating, setCreating] = useState(false);
@@ -42,12 +45,24 @@ export function JobsPage() {
 
   return (
     <div>
-      <div className="flex items-start justify-between gap-4">
+      <div className="flex flex-wrap items-start justify-between gap-4">
         <div>
           <h1 className="text-[22px] font-semibold text-fg">Jobs</h1>
           <p className="mt-1 text-[13px] text-fg-secondary">Openings and skill requirements.</p>
         </div>
-        <Button onClick={() => setCreating(true)}>+ Add job</Button>
+        <div className="flex items-center gap-2">
+          {session?.organization.slug ? (
+            <a
+              href={`/careers/${session.organization.slug}`}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="inline-flex h-9 items-center gap-1.5 rounded-[10px] border border-border bg-surface px-3 text-[13px] text-fg hover:bg-muted"
+            >
+              <ExternalLink className="h-3.5 w-3.5" /> Public careers page
+            </a>
+          ) : null}
+          <Button onClick={() => setCreating(true)}>+ Add job</Button>
+        </div>
       </div>
       <div className="mt-4 flex gap-2">
         <input
@@ -95,6 +110,7 @@ export function JobsPage() {
               <tr className="text-[12px] font-medium text-fg-secondary">
                 <th className="px-5 py-2">Title</th>
                 <th className="px-5 py-2">Status</th>
+                <th className="px-5 py-2">Visibility</th>
                 <th className="px-5 py-2">Location</th>
               </tr>
             </thead>
@@ -102,11 +118,30 @@ export function JobsPage() {
               {rows.map((row) => (
                 <tr key={row.id} className="border-t border-border">
                   <td className="px-5 py-3">
-                    <Link to={`/recruiting/jobs/${row.id}`} className="font-medium">
+                    <Link to={`/recruiting/jobs/${row.id}`} className="font-medium hover:text-brand">
                       {row.title}
                     </Link>
                   </td>
                   <td className="px-5 py-3 text-fg-secondary">{row.status}</td>
+                  <td className="px-5 py-3">
+                    <span
+                      className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-medium ${
+                        row.isPublished && row.status === 'OPEN'
+                          ? 'bg-brand/15 text-brand'
+                          : 'border border-border bg-muted text-fg-muted'
+                      }`}
+                    >
+                      {row.isPublished && row.status === 'OPEN' ? (
+                        <>
+                          <Globe className="h-3 w-3" /> Published
+                        </>
+                      ) : (
+                        <>
+                          <Lock className="h-3 w-3" /> Internal
+                        </>
+                      )}
+                    </span>
+                  </td>
                   <td className="px-5 py-3 text-fg-muted">{row.location ?? '—'}</td>
                 </tr>
               ))}

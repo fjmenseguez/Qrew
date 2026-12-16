@@ -21,6 +21,7 @@ import { MODULE_KEYS, PERMISSIONS } from '@qrew/types';
 import type { Response } from 'express';
 import { validationError } from '../../common/app.exception.js';
 import { AuthGuard } from '../../common/auth.guard.js';
+import { RateLimit, RateLimitGuard } from '../../common/rate-limit.guard.js';
 import { CurrentContext } from '../../common/current-context.js';
 import { ModuleGuard, RequireModule } from '../../common/module.guard.js';
 import { PermissionGuard, RequirePermission } from '../../common/permission.guard.js';
@@ -229,6 +230,8 @@ export class RecruitingController {
   }
 
   @Post('candidates/:id/resumes/file')
+  @UseGuards(RateLimitGuard)
+  @RateLimit({ limit: 20, windowSeconds: 60, keyPrefix: 'recruiting:resume-upload' })
   @RequirePermission(PERMISSIONS.CANDIDATES_WRITE)
   @UseInterceptors(FileInterceptor('file', { limits: { fileSize: MAX_RESUME_BYTES, files: 1 } }))
   @ApiConsumes('multipart/form-data')
@@ -278,6 +281,18 @@ export class RecruitingController {
       disposition: contentDisposition(file.fileName),
       length: file.sizeBytes ?? undefined,
     });
+  }
+
+  @Delete('candidates/:id/resumes/:resumeId')
+  @RequirePermission(PERMISSIONS.CANDIDATES_WRITE)
+  @ApiOperation({ summary: 'Delete a candidate resume (and its stored file if any)' })
+  async deleteResume(
+    @CurrentContext() context: RequestContext,
+    @Param('id') id: string,
+    @Param('resumeId') resumeId: string,
+  ) {
+    await this.resumeFiles.remove(context.organizationId, context.userId, id, resumeId);
+    return { data: await this.recruiting.getCandidate(context.organizationId, id) };
   }
 
   @Get('jobs')

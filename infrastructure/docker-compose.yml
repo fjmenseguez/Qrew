@@ -1,0 +1,115 @@
+name: qrew
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: qrew-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: qrew
+      POSTGRES_PASSWORD: qrew
+      POSTGRES_DB: qrew
+    ports:
+      # Host 5433 avoids a local PostgreSQL already bound to 5432 on Windows.
+      - "5433:5432"
+    volumes:
+      - qrew_pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U qrew -d qrew"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  redis:
+    image: redis:7-alpine
+    container_name: qrew-redis
+    restart: unless-stopped
+    ports:
+      - "6379:6379"
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  migrate:
+    build:
+      context: ..
+      dockerfile: infrastructure/docker/api.Dockerfile
+    container_name: qrew-migrate
+    restart: "no"
+    environment:
+      NODE_ENV: production
+      DATABASE_URL: postgresql://qrew:qrew@postgres:5432/qrew?schema=public
+      REDIS_URL: redis://redis:6379
+    command: ["sh", "-c", "pnpm --filter @qrew/api db:migrate && pnpm --filter @qrew/api db:seed"]
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+
+  api:
+    build:
+      context: ..
+      dockerfile: infrastructure/docker/api.Dockerfile
+    container_name: qrew-api
+    restart: unless-stopped
+    ports:
+      - "3001:3001"
+    environment:
+      NODE_ENV: development
+      API_PORT: 3001
+      WEB_ORIGIN: http://localhost:8080
+      DATABASE_URL: postgresql://qrew:qrew@postgres:5432/qrew?schema=public
+      REDIS_URL: redis://redis:6379
+      MAIL_PROVIDER: ${MAIL_PROVIDER:-console}
+      MAIL_FROM: ${MAIL_FROM:-Qrew <no-reply@qrew.local>}
+      STORAGE_ENCRYPTION_KEY: ${STORAGE_ENCRYPTION_KEY:-MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY=}
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://localhost:3001/api/v1/health"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+
+  worker:
+    build:
+      context: ..
+      dockerfile: infrastructure/docker/worker.Dockerfile
+    container_name: qrew-worker
+    restart: unless-stopped
+    environment:
+      NODE_ENV: production
+      DATABASE_URL: postgresql://qrew:qrew@postgres:5432/qrew?schema=public
+      REDIS_URL: redis://redis:6379
+      MAIL_PROVIDER: ${MAIL_PROVIDER:-console}
+      MAIL_FROM: ${MAIL_FROM:-Qrew <no-reply@qrew.local>}
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
+
+  web:
+    build:
+      context: ..
+      dockerfile: infrastructure/docker/web.Dockerfile
+    container_name: qrew-web
+    restart: unless-stopped
+    ports:
+      - "8080:80"
+    depends_on:
+      api:
+        condition: service_healthy
+
+volumes:
+  qrew_pgdata:

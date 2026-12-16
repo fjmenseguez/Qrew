@@ -3,7 +3,9 @@ import {
   DEFAULT_OPPORTUNITY_STAGES,
   LEAD_STATUSES,
   PERMISSIONS,
+  type AccountContractAdmin,
   type AccountRecord,
+  type AccountSummaryResponse,
   type ContactRecord,
   type CrmActivityRecord,
   type ForecastRecord,
@@ -158,6 +160,259 @@ export class CrmService {
       throw notFound('Account not found.');
     }
     return this.toAccount(row);
+  }
+
+  async getAccountSummary(
+    organizationId: string,
+    id: string,
+    enabledModules: string[],
+    permissions: string[] = [],
+  ): Promise<AccountSummaryResponse> {
+    await this.getAccount(organizationId, id);
+
+    const hasPerm = (p: string) => permissions.includes(p);
+    const canReadOpps = hasPerm(PERMISSIONS.OPPORTUNITIES_READ);
+    const canReadContacts = hasPerm(PERMISSIONS.CONTACTS_READ);
+    const canReadDelivery = enabledModules.includes('delivery') && hasPerm(PERMISSIONS.DELIVERY_READ);
+    const hasRecruiting = enabledModules.includes('recruiting');
+    const canReadJobs = hasRecruiting && hasPerm(PERMISSIONS.JOBS_READ);
+    const canReadApplicants =
+      hasRecruiting && hasPerm(PERMISSIONS.SUBMISSIONS_READ) && hasPerm(PERMISSIONS.CANDIDATES_READ);
+    const canReadInterviews =
+      hasRecruiting && hasPerm(PERMISSIONS.INTERVIEWS_READ) && hasPerm(PERMISSIONS.CANDIDATES_READ);
+    const canReadPlacements =
+      hasRecruiting && hasPerm(PERMISSIONS.OFFERS_READ) && hasPerm(PERMISSIONS.CANDIDATES_READ);
+    const canReadSensitivePay = hasPerm(PERMISSIONS.OFFERS_SENSITIVE);
+
+    const yearStart = new Date(Date.UTC(new Date().getUTCFullYear(), 0, 1));
+    const [opportunities, contactsCount, historyRows, projects] = await Promise.all([
+      canReadOpps
+        ? this.prisma.opportunity.findMany({
+            where: { organizationId, accountId: id, deletedAt: null },
+            select: { amount: true, stageKey: true, expectedCloseDate: true, updatedAt: true },
+          })
+        : Promise.resolve([]),
+      canReadContacts
+        ? this.prisma.contact.count({ where: { organizationId, accountId: id, deletedAt: null } })
+        : Promise.resolve(0),
+      this.prisma.auditLog.findMany({
+        where: { organizationId, resourceType: 'account', resourceId: id },
+        orderBy: { createdAt: 'desc' },
+        take: 20,
+        select: { id: true, action: true, actorUserId: true, createdAt: true },
+      }),
+      canReadDelivery
+        ? this.prisma.deliveryProject.findMany({
+            where: { organizationId, accountId: id, deletedAt: null },
+            orderBy: { updatedAt: 'desc' },
+            select: { id: true, name: true, status: true, startDate: true, endDate: true },
+          })
+        : Promise.resolve([]),
+    ]);
+
+    const wonStages = await this.prisma.opportunityPipelineStage.findMany({
+      where: { organizationId, outcome: 'WON' },
+      select: { key: true },
+    });
+    const wonKeys = new Set(wonStages.map((s) => s.key));
+
+    let combinedAmount = 0;
+    let wonCount = 0;
+    let combinedWonAmount = 0;
+    let wonThisYearAmount = 0;
+    let firstClosedWonAt: Date | null = null;
+
+    for (const opp of opportunities) {
+      const amount = opp.amount ? Number(opp.amount) : 0;
+      combinedAmount += amount;
+      if (wonKeys.has(opp.stageKey)) {
+        wonCount += 1;
+        combinedWonAmount += amount;
+        const closedAt = opp.expectedCloseDate ?? opp.updatedAt;
+        if (closedAt >= yearStart) {
+          wonThisYearAmount += amount;
+        }
+        if (!firstClosedWonAt || closedAt < firstClosedWonAt) {
+          firstClosedWonAt = closedAt;
+        }
+      }
+    }
+
+    let openJobsCount = 0;
+    let closedJobsCount = 0;
+    let submissions: AccountSummaryResponse['submissions'] = [];
+    let interviews: AccountSummaryResponse['interviews'] = [];
+    let placements: AccountSummaryResponse['placements'] = [];
+
+    if (canReadJobs || canReadApplicants || canReadInterviews || canReadPlacements) {
+      const accountJobs = await this.prisma.job.findMany({
+        where: { organizationId, accountId: id, deletedAt: null },
+        select: { id: true, title: true, status: true },
+      });
+      const jobIds = accountJobs.map((j) => j.id);
+      const jobTitleById = new Map(accountJobs.map((j) => [j.id, j.title]));
+      if (canReadJobs) {
+        openJobsCount = accountJobs.filter(
+          (j) => j.status === 'OPEN' || j.status === 'DRAFT' || j.status === 'ON_HOLD',
+        ).length;
+        closedJobsCount = accountJobs.filter((j) => j.status === 'CLOSED').length;
+      }
+
+      if (jobIds.length > 0) {
+        const [subRows, intRows, placementRows] = await Promise.all([
+          canReadApplicants
+            ? this.prisma.submission.findMany({
+                where: { organizationId, jobId: { in: jobIds } },
+                orderBy: { createdAt: 'desc' },
+                take: 100,
+                include: {
+                  candidate: { select: { firstName: true, lastName: true } },
+                  job: { select: { title: true } },
+                },
+              })
+            : Promise.resolve([]),
+          canReadInterviews
+            ? this.prisma.interview.findMany({
+                where: { organizationId, submission: { jobId: { in: jobIds } } },
+                orderBy: { scheduledAt: 'desc' },
+                take: 100,
+                include: {
+                  submission: {
+                    select: {
+                      candidateId: true,
+                      jobId: true,
+                      candidate: { select: { firstName: true, lastName: true } },
+                      job: { select: { title: true } },
+                    },
+                  },
+                },
+              })
+            : Promise.resolve([]),
+          canReadPlacements
+            ? this.prisma.placement.findMany({
+                where: { organizationId, jobId: { in: jobIds } },
+                orderBy: { startDate: 'desc' },
+                take: 100,
+                select: {
+                  id: true,
+                  candidateId: true,
+                  jobId: true,
+                  offerId: true,
+                  startDate: true,
+                  endDate: true,
+                },
+              })
+            : Promise.resolve([]),
+        ]);
+
+        const offerIds = [...new Set(placementRows.map((p) => p.offerId).filter((v): v is string => Boolean(v)))];
+        const placementCandidateIds = [...new Set(placementRows.map((p) => p.candidateId))];
+        const [offerRows, placementCandidates] = await Promise.all([
+          offerIds.length > 0
+            ? this.prisma.offer.findMany({
+                where: { id: { in: offerIds } },
+                select: { id: true, compensationAmount: true, compensationCurrency: true },
+              })
+            : Promise.resolve([]),
+          placementCandidateIds.length > 0
+            ? this.prisma.candidate.findMany({
+                where: { id: { in: placementCandidateIds } },
+                select: { id: true, firstName: true, lastName: true },
+              })
+            : Promise.resolve([]),
+        ]);
+        const offerById = new Map(offerRows.map((o) => [o.id, o]));
+        const candidateNameById = new Map(
+          placementCandidates.map((c) => [c.id, `${c.firstName} ${c.lastName}`.trim()]),
+        );
+        const today = new Date();
+
+        submissions = subRows.map((s) => ({
+          id: s.id,
+          candidateId: s.candidateId,
+          candidateName: `${s.candidate.firstName} ${s.candidate.lastName}`.trim(),
+          jobId: s.jobId,
+          jobTitle: s.job.title,
+          stageKey: s.stageKey,
+          createdAt: s.createdAt.toISOString(),
+        }));
+
+        interviews = intRows.map((iv) => ({
+          id: iv.id,
+          candidateId: iv.submission.candidateId,
+          candidateName: `${iv.submission.candidate.firstName} ${iv.submission.candidate.lastName}`.trim(),
+          jobId: iv.submission.jobId,
+          jobTitle: iv.submission.job.title,
+          scheduledAt: iv.scheduledAt.toISOString(),
+          status: iv.status,
+        }));
+
+        placements = placementRows.map((p) => {
+          const offer = p.offerId ? offerById.get(p.offerId) : undefined;
+          const isActive = !p.endDate || p.endDate >= today;
+          return {
+            id: p.id,
+            candidateId: p.candidateId,
+            candidateName: candidateNameById.get(p.candidateId) ?? 'Candidate',
+            jobId: p.jobId,
+            jobTitle: jobTitleById.get(p.jobId) ?? 'Job',
+            startDate: p.startDate ? p.startDate.toISOString().slice(0, 10) : null,
+            endDate: p.endDate ? p.endDate.toISOString().slice(0, 10) : null,
+            status: isActive ? 'ACTIVE' : 'ENDED',
+            billRate: canReadSensitivePay && offer?.compensationAmount ? Number(offer.compensationAmount) : null,
+            currency: canReadSensitivePay ? (offer?.compensationCurrency ?? null) : null,
+          };
+        });
+      }
+    }
+
+    const activePlacements = placements.filter((p) => p.status === 'ACTIVE').length;
+    const actorIds = [...new Set(historyRows.map((h) => h.actorUserId).filter((v): v is string => Boolean(v)))];
+    const actorUsers =
+      actorIds.length > 0
+        ? await this.prisma.user.findMany({
+            where: { id: { in: actorIds } },
+            select: { id: true, name: true },
+          })
+        : [];
+    const actorNameById = new Map(actorUsers.map((u) => [u.id, u.name]));
+
+    return {
+      opportunitySummary: {
+        opportunityCount: opportunities.length,
+        combinedAmount,
+        wonCount,
+        combinedWonAmount,
+        wonThisYearAmount,
+        firstClosedWonAt: firstClosedWonAt ? firstClosedWonAt.toISOString().slice(0, 10) : null,
+      },
+      counts: {
+        contacts: contactsCount,
+        openJobs: openJobsCount,
+        closedJobs: closedJobsCount,
+        applicants: submissions.length,
+        interviews: interviews.length,
+        activePlacements,
+        totalPlacements: placements.length,
+        projects: projects.length,
+      },
+      history: historyRows.map((h) => ({
+        id: h.id,
+        action: h.action,
+        actorName: h.actorUserId ? (actorNameById.get(h.actorUserId) ?? null) : null,
+        createdAt: h.createdAt.toISOString(),
+      })),
+      submissions,
+      interviews,
+      placements,
+      projects: projects.map((p) => ({
+        id: p.id,
+        name: p.name,
+        status: p.status,
+        startDate: p.startDate ? p.startDate.toISOString().slice(0, 10) : null,
+        endDate: p.endDate ? p.endDate.toISOString().slice(0, 10) : null,
+      })),
+    };
   }
 
   async createAccount(organizationId: string, actorUserId: string, body: Record<string, unknown>) {
@@ -788,15 +1043,54 @@ export class CrmService {
   }
 
   private parseAccountInput(body: Record<string, unknown>) {
+    const parseOptNum = (v: unknown) => {
+      if (v === null || v === '') {
+        return null;
+      }
+      const n = Number(v);
+      return Number.isFinite(n) ? n : null;
+    };
+    const parseOptInt = (v: unknown) => {
+      const n = parseOptNum(v);
+      return n === null ? null : Math.round(n);
+    };
     return {
+      ...(body.shortName !== undefined ? { shortName: this.optionalString(body.shortName) ?? null } : {}),
+      ...(body.accountCode !== undefined ? { accountCode: this.optionalString(body.accountCode) ?? null } : {}),
+      ...(body.parentAccountId !== undefined ? { parentAccountId: this.optionalString(body.parentAccountId) ?? null } : {}),
       ...(body.website !== undefined ? { website: this.optionalString(body.website) ?? null } : {}),
+      ...(body.domainName !== undefined ? { domainName: this.optionalString(body.domainName) ?? null } : {}),
+      ...(body.phone !== undefined ? { phone: this.optionalString(body.phone) ?? null } : {}),
       ...(body.industry !== undefined ? { industry: this.optionalString(body.industry) ?? null } : {}),
       ...(body.size !== undefined ? { size: this.optionalString(body.size) ?? null } : {}),
       ...(body.country !== undefined ? { country: this.optionalString(body.country) ?? null } : {}),
+      ...(body.salesRegion !== undefined ? { salesRegion: this.optionalString(body.salesRegion) ?? null } : {}),
+      ...(body.accountType !== undefined ? { accountType: this.optionalString(body.accountType) ?? null } : {}),
+      ...(body.clientStatus !== undefined ? { clientStatus: this.optionalString(body.clientStatus) ?? null } : {}),
+      ...(body.billingAddress !== undefined ? { billingAddress: this.optionalString(body.billingAddress) ?? null } : {}),
+      ...(body.annualRevenue !== undefined ? { annualRevenue: parseOptNum(body.annualRevenue) } : {}),
+      ...(body.employeeCount !== undefined ? { employeeCount: parseOptInt(body.employeeCount) } : {}),
+      ...(body.competitor !== undefined ? { competitor: this.optionalString(body.competitor) ?? null } : {}),
+      ...(body.resourceTableLink !== undefined ? { resourceTableLink: this.optionalString(body.resourceTableLink) ?? null } : {}),
+      ...(body.ownerUserId !== undefined ? { ownerUserId: this.optionalString(body.ownerUserId) ?? null } : {}),
+      ...(body.accountManagerUserId !== undefined
+        ? { accountManagerUserId: this.optionalString(body.accountManagerUserId) ?? null }
+        : {}),
       ...(this.optionalEnum(body.status, ACCOUNT_STATUSES, 'status')
         ? { status: this.optionalEnum(body.status, ACCOUNT_STATUSES, 'status') }
         : {}),
       ...(body.source !== undefined ? { source: this.optionalString(body.source) ?? null } : {}),
+      ...(body.leadChannel !== undefined ? { leadChannel: this.optionalString(body.leadChannel) ?? null } : {}),
+      ...(body.sdrUserId !== undefined ? { sdrUserId: this.optionalString(body.sdrUserId) ?? null } : {}),
+      ...(body.prospectingCampaign !== undefined
+        ? { prospectingCampaign: this.optionalString(body.prospectingCampaign) ?? null }
+        : {}),
+      ...(body.referringEmployee !== undefined
+        ? { referringEmployee: this.optionalString(body.referringEmployee) ?? null }
+        : {}),
+      ...(body.contractAdmin !== undefined
+        ? { contractAdmin: (body.contractAdmin ?? null) as never }
+        : {}),
       ...(body.notes !== undefined ? { notes: this.optionalString(body.notes) ?? null } : {}),
     };
   }
@@ -848,26 +1142,64 @@ export class CrmService {
   private toAccount(row: {
     id: string;
     name: string;
+    shortName?: string | null;
+    accountCode?: string | null;
+    parentAccountId?: string | null;
     website: string | null;
+    domainName?: string | null;
+    phone?: string | null;
     industry: string | null;
     size: string | null;
     country: string | null;
+    salesRegion?: string | null;
+    accountType?: string | null;
+    clientStatus?: string | null;
+    billingAddress?: string | null;
+    annualRevenue?: unknown;
+    employeeCount?: number | null;
+    competitor?: string | null;
+    resourceTableLink?: string | null;
     status: string;
     ownerUserId: string | null;
+    accountManagerUserId?: string | null;
     source: string | null;
+    leadChannel?: string | null;
+    sdrUserId?: string | null;
+    prospectingCampaign?: string | null;
+    referringEmployee?: string | null;
+    contractAdmin?: unknown;
     notes: string | null;
     updatedAt: Date;
   }): AccountRecord {
     return {
       id: row.id,
       name: row.name,
+      shortName: row.shortName ?? null,
+      accountCode: row.accountCode ?? null,
+      parentAccountId: row.parentAccountId ?? null,
       website: row.website,
+      domainName: row.domainName ?? null,
+      phone: row.phone ?? null,
       industry: row.industry,
       size: row.size,
       country: row.country,
+      salesRegion: row.salesRegion ?? null,
+      accountType: row.accountType ?? null,
+      clientStatus: row.clientStatus ?? null,
+      billingAddress: row.billingAddress ?? null,
+      annualRevenue: row.annualRevenue != null ? Number(row.annualRevenue) : null,
+      employeeCount: row.employeeCount ?? null,
+      competitor: row.competitor ?? null,
+      resourceTableLink: row.resourceTableLink ?? null,
       status: row.status,
       ownerUserId: row.ownerUserId,
+      accountManagerUserId: row.accountManagerUserId ?? null,
       source: row.source,
+      leadChannel: row.leadChannel ?? null,
+      sdrUserId: row.sdrUserId ?? null,
+      prospectingCampaign: row.prospectingCampaign ?? null,
+      referringEmployee: row.referringEmployee ?? null,
+      contractAdmin: (row.contractAdmin as AccountContractAdmin | null) ?? null,
       notes: row.notes,
       updatedAt: row.updatedAt.toISOString(),
     };

@@ -5,6 +5,8 @@ import { ApiClientError } from '@qrew/api-client';
 import { Button } from '@qrew/ui';
 import { api } from '../lib/api.js';
 import { StorageSettingsCard } from './storage-settings-card.js';
+import { TimesheetBasicItemsCard } from './timesheet-basic-items-card.js';
+import { TimesheetHolidaysCard } from './timesheet-holidays-card.js';
 import { useSession } from '../lib/session.js';
 
 export function SettingsPage() {
@@ -15,7 +17,7 @@ export function SettingsPage() {
   const [keys, setKeys] = useState<ApiKeyRecord[] | null>(null);
   const [createdToken, setCreatedToken] = useState<string | null>(null);
   const [keyName, setKeyName] = useState('CI integration');
-  const [keyRole, setKeyRole] = useState(ROLE_KEYS.RECRUITER);
+  const [keyRole, setKeyRole] = useState<string>(ROLE_KEYS.RECRUITER);
   const [error, setError] = useState<string | null>(null);
 
   async function load() {
@@ -155,6 +157,8 @@ export function SettingsPage() {
       </article>
 
       <StorageSettingsCard />
+      <TimesheetBasicItemsCard />
+      <TimesheetHolidaysCard />
 
       {canKeys ? (
         <article className="mt-4 rounded-[16px] border border-border bg-surface px-5 py-4">

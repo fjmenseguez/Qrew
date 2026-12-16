@@ -153,6 +153,7 @@ export const PERMISSIONS = {
   TIMESHEETS_READ: 'timesheets.read',
   TIMESHEETS_WRITE: 'timesheets.write',
   TIMESHEETS_APPROVE: 'timesheets.approve',
+  TIMESHEETS_EMPLOYEE_LOADER: 'timesheets.employee_loader',
   FINANCE_READ: 'finance.read',
   FINANCE_WRITE: 'finance.write',
   FINANCE_MARGIN_READ: 'finance.margin.read',
@@ -168,6 +169,7 @@ export const ROLE_KEYS = {
   RECRUITER: 'recruiter',
   SALES: 'sales',
   MANAGER: 'manager',
+  EMPLOYEE: 'employee',
 } as const;
 
 export const ADMIN_PERMISSIONS = Object.values(PERMISSIONS);
@@ -199,6 +201,7 @@ export const RECRUITER_PERMISSIONS = [
   PERMISSIONS.STAFFING_READ,
   PERMISSIONS.DELIVERY_READ,
   PERMISSIONS.TIMESHEETS_READ,
+  PERMISSIONS.TIMESHEETS_EMPLOYEE_LOADER,
   PERMISSIONS.ANALYTICS_READ,
   PERMISSIONS.ANALYTICS_EXPORT,
 ];
@@ -216,6 +219,7 @@ export const SALES_PERMISSIONS = [
   PERMISSIONS.OPPORTUNITIES_WRITE,
   PERMISSIONS.FORECAST_SENSITIVE,
   PERMISSIONS.DELIVERY_READ,
+  PERMISSIONS.TIMESHEETS_EMPLOYEE_LOADER,
   PERMISSIONS.ANALYTICS_READ,
 ];
 
@@ -233,12 +237,17 @@ export const MANAGER_PERMISSIONS = [
   PERMISSIONS.TIMESHEETS_READ,
   PERMISSIONS.TIMESHEETS_WRITE,
   PERMISSIONS.TIMESHEETS_APPROVE,
+  PERMISSIONS.TIMESHEETS_EMPLOYEE_LOADER,
   PERMISSIONS.FINANCE_READ,
   PERMISSIONS.FINANCE_MARGIN_READ,
   PERMISSIONS.AUTOMATION_READ,
   PERMISSIONS.ANALYTICS_READ,
   PERMISSIONS.ANALYTICS_EXPORT,
   PERMISSIONS.ANALYTICS_REPORTS_WRITE,
+];
+
+export const EMPLOYEE_PERMISSIONS = [
+  PERMISSIONS.TIMESHEETS_EMPLOYEE_LOADER,
 ];
 
 export const SUBMISSION_RAILS = {
@@ -473,7 +482,32 @@ export interface JobListItem {
   openings: number;
   ownerUserId: string | null;
   accountId: string | null;
+  isPublished: boolean;
+  publishedAt: string | null;
   updatedAt: string;
+}
+
+export interface PublicCareersJob {
+  id: string;
+  title: string;
+  description: string | null;
+  employmentType: string;
+  location: string | null;
+  remoteType: string;
+  openings: number;
+  compensationMin: number | null;
+  compensationMax: number | null;
+  currency: string | null;
+  publishedAt: string | null;
+  requirements: Array<{ name: string; priority: string }>;
+}
+
+export interface PublicCareersResponse {
+  organization: {
+    name: string;
+    slug: string;
+  };
+  jobs: PublicCareersJob[];
 }
 
 export interface JobRequirementRecord {
@@ -595,21 +629,123 @@ export interface OpportunityStageRecord {
   outcome: OpportunityOutcome;
 }
 
+export interface AccountContractAdmin {
+  ndaType?: string | null;
+  msaType?: string | null;
+  contractType?: string | null;
+  autoRenewal?: boolean | null;
+  contractEffectiveDate?: string | null;
+  contractTerminationDate?: string | null;
+  contractSigner?: string | null;
+  signatureDate?: string | null;
+  terminationNoticeDays?: number | null;
+  conversionAgreementPct?: number | null;
+  deviationClauses?: string | null;
+  contractNotes?: string | null;
+  paymentTerms?: string | null;
+  otherPaymentTerms?: string | null;
+  accountsPayableContact?: string | null;
+  discountTerms?: string | null;
+}
+
 export interface AccountListItem {
   id: string;
   name: string;
+  shortName?: string | null;
+  accountCode?: string | null;
   industry: string | null;
   country: string | null;
   status: string;
+  clientStatus?: string | null;
   ownerUserId: string | null;
+  accountManagerUserId?: string | null;
   updatedAt: string;
 }
 
 export interface AccountRecord extends AccountListItem {
+  parentAccountId?: string | null;
   website: string | null;
+  domainName?: string | null;
+  phone?: string | null;
   size: string | null;
+  salesRegion?: string | null;
+  accountType?: string | null;
+  billingAddress?: string | null;
+  annualRevenue?: number | null;
+  employeeCount?: number | null;
+  competitor?: string | null;
+  resourceTableLink?: string | null;
   source: string | null;
+  leadChannel?: string | null;
+  sdrUserId?: string | null;
+  prospectingCampaign?: string | null;
+  referringEmployee?: string | null;
+  contractAdmin?: AccountContractAdmin | null;
   notes: string | null;
+}
+
+export interface AccountSummaryResponse {
+  opportunitySummary: {
+    opportunityCount: number;
+    combinedAmount: number;
+    wonCount: number;
+    combinedWonAmount: number;
+    wonThisYearAmount: number;
+    firstClosedWonAt: string | null;
+  };
+  counts: {
+    contacts: number;
+    openJobs: number;
+    closedJobs: number;
+    applicants: number;
+    interviews: number;
+    activePlacements: number;
+    totalPlacements: number;
+    projects: number;
+  };
+  history: Array<{
+    id: string;
+    action: string;
+    actorName: string | null;
+    createdAt: string;
+  }>;
+  submissions: Array<{
+    id: string;
+    candidateId: string;
+    candidateName: string;
+    jobId: string;
+    jobTitle: string;
+    stageKey: string;
+    createdAt: string;
+  }>;
+  interviews: Array<{
+    id: string;
+    candidateId: string;
+    candidateName: string;
+    jobId: string;
+    jobTitle: string;
+    scheduledAt: string;
+    status: string;
+  }>;
+  placements: Array<{
+    id: string;
+    candidateId: string;
+    candidateName: string;
+    jobId: string;
+    jobTitle: string;
+    startDate: string | null;
+    endDate: string | null;
+    status: string;
+    billRate: number | null;
+    currency: string | null;
+  }>;
+  projects: Array<{
+    id: string;
+    name: string;
+    status: string;
+    startDate: string | null;
+    endDate: string | null;
+  }>;
 }
 
 export interface ContactListItem {
@@ -799,6 +935,8 @@ export interface PerformanceCycleRecord {
   updatedAt: string;
 }
 
+export type SalaryPeriod = 'MONTHLY' | 'HOURLY' | 'WEEKLY';
+
 export interface TalentRecord extends TalentListItem {
   userId: string | null;
   candidateId: string | null;
@@ -807,6 +945,11 @@ export interface TalentRecord extends TalentListItem {
   managerUserId: string | null;
   location: string | null;
   timezone: string | null;
+  monthlyHoursCapacity: number;
+  clientBillRate: number | null;
+  currency: string;
+  salaryAmount: number | null;
+  salaryPeriod: SalaryPeriod;
   notes: string | null;
   skills: TalentSkillRecord[];
   certifications: CertificationRecord[];
@@ -924,6 +1067,9 @@ export interface DeliveryMemberRecord {
   talentProfileId: string | null;
   talentName: string;
   role: string;
+  allocationPercent?: number | null;
+  startDate?: string | null;
+  endDate?: string | null;
   source: 'MANUAL' | 'ALLOCATION';
 }
 
@@ -948,12 +1094,25 @@ export interface DeliveryHealthSnapshotRecord {
   notes: string | null;
 }
 
+export interface DeliveryProjectTaskRecord {
+  id: string;
+  name: string;
+  billable: boolean;
+  billRate: number | null;
+  payRate: number | null;
+  sortOrder: number;
+}
+
 export interface DeliveryProjectRecord extends DeliveryProjectListItem {
   description: string | null;
   accountId: string | null;
   managerName: string | null;
+  billRate?: number | null;
+  billRatePeriod?: 'HOURLY' | 'MONTHLY';
+  currency?: string;
   notes: string | null;
   members: DeliveryMemberRecord[];
+  tasks?: DeliveryProjectTaskRecord[];
   milestones: DeliveryMilestoneRecord[];
   health: DeliveryHealthSnapshotRecord[];
   allocations: AllocationRecord[];
@@ -1193,6 +1352,11 @@ export const ROLE_TEMPLATES = [
     name: 'Manager',
     permissions: MANAGER_PERMISSIONS,
   },
+  {
+    key: ROLE_KEYS.EMPLOYEE,
+    name: 'Employee',
+    permissions: EMPLOYEE_PERMISSIONS,
+  },
 ] as const;
 
 export type ServiceHealth = 'up' | 'down' | 'unknown';
@@ -1313,4 +1477,88 @@ export interface AuditRecord {
   resourceId: string | null;
   createdAt: string;
   actorUserId: string | null;
+}
+
+export type GlobalSearchEntityType =
+  | 'candidate'
+  | 'job'
+  | 'account'
+  | 'contact'
+  | 'talent'
+  | 'project';
+
+export interface GlobalSearchItem {
+  id: string;
+  type: GlobalSearchEntityType;
+  title: string;
+  subtitle: string | null;
+  href: string;
+}
+
+export interface GlobalSearchResult {
+  query: string;
+  items: GlobalSearchItem[];
+}
+
+export interface AiGatewayStatus {
+  enabled: boolean;
+  provider: string | null;
+}
+
+export interface TimesheetMonthSummary {
+  month: string;
+  talentProfileId: string;
+  workingDays: number;
+  targetMinutes: number;
+  loggedMinutes: number;
+  remainingMinutes: number;
+}
+
+export interface TimesheetProjectOption {
+  id: string;
+  name: string;
+  accountName?: string | null;
+  allocationPercent?: number | null;
+  startDate?: string | null;
+  endDate?: string | null;
+  tasks?: Array<{ id: string; name: string; billable: boolean }>;
+}
+
+export interface TimesheetOptions {
+  projects: TimesheetProjectOption[];
+  basicItems: string[];
+  ownTalentProfileId: string | null;
+}
+
+export interface TimesheetQuickWeekResult {
+  timesheet: TimesheetRecord;
+  copiedCount: number;
+  skipped: Array<{ workDate: string; label: string; reason: string }>;
+}
+
+export interface TimesheetMonthGridDay {
+  date: string;
+  minutes: number;
+  holidayName: string | null;
+  hasPto: boolean;
+  timesheetId: string | null;
+}
+
+export interface TimesheetMonthGrid {
+  month: string;
+  talentProfileId: string;
+  days: TimesheetMonthGridDay[];
+}
+
+export interface OrganizationHolidayRecord {
+  id: string;
+  date: string;
+  name: string;
+  country: string | null;
+}
+
+export interface HumandImportResult {
+  importedDays: number;
+  affectedTimesheets: number;
+  skipped: Array<{ email: string; reason: string }>;
 }

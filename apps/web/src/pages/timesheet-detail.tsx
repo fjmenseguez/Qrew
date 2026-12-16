@@ -1,29 +1,143 @@
-import { FormEvent, useEffect, useState } from 'react';
-import { Link, useParams } from 'react-router-dom';
-import type { TimesheetRecord } from '@qrew/types';
+import { FormEvent, useEffect, useMemo, useState } from 'react';
+import { Link, useNavigate, useParams } from 'react-router-dom';
+import type {
+  TimesheetMonthGrid,
+  TimesheetMonthSummary,
+  TimesheetProjectOption,
+  TimesheetQuickWeekResult,
+  TimesheetRecord,
+} from '@qrew/types';
 import { FEATURE_KEYS, PERMISSIONS } from '@qrew/types';
 import { ApiClientError } from '@qrew/api-client';
 import { Button } from '@qrew/ui';
+import { ChevronLeft, ChevronRight } from 'lucide-react';
 import { api } from '../lib/api.js';
 import { useSession } from '../lib/session.js';
 
+const DAY_LABELS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
+const GENERAL_KEY = '__general__';
+const BASIC_PREFIX = 'basic:';
+const TASK_SEP = '::task::';
+
+function parseProjectRowKey(rowKey: string): { projectId: string; taskName: string | null } {
+  const idx = rowKey.indexOf(TASK_SEP);
+  if (idx >= 0) {
+    return { projectId: rowKey.slice(0, idx), taskName: rowKey.slice(idx + TASK_SEP.length) };
+  }
+  return { projectId: rowKey, taskName: null };
+}
+
+function entryRowKey(entry: { projectId: string | null; description: string | null }, basicItems: string[]): string {
+  if (entry.projectId) {
+    if (entry.description && entry.description.trim()) {
+      return `${entry.projectId}${TASK_SEP}${entry.description.trim()}`;
+    }
+    return entry.projectId;
+  }
+  if (entry.description && basicItems.includes(entry.description)) {
+    return `${BASIC_PREFIX}${entry.description}`;
+  }
+  return GENERAL_KEY;
+}
+
+function addDays(isoDate: string, days: number): string {
+  const date = new Date(`${isoDate}T00:00:00Z`);
+  date.setUTCDate(date.getUTCDate() + days);
+  return date.toISOString().slice(0, 10);
+}
+
+function startOfCurrentWeekIso(): string {
+  const now = new Date();
+  const utc = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate()));
+  const day = utc.getUTCDay();
+  const diff = day === 0 ? -6 : 1 - day;
+  utc.setUTCDate(utc.getUTCDate() + diff);
+  return utc.toISOString().slice(0, 10);
+}
+
+function formatHours(minutes: number): string {
+  const hours = minutes / 60;
+  return Number.isInteger(hours) ? `${hours}h` : `${hours.toFixed(1)}h`;
+}
+
+function formatMonthLabel(ym: string): string {
+  const [y, m] = ym.split('-').map(Number);
+  if (!y || !m) {
+    return ym;
+  }
+  return new Date(Date.UTC(y, m - 1, 1)).toLocaleString('en-US', {
+    month: 'long',
+    year: 'numeric',
+    timeZone: 'UTC',
+  });
+}
+
 export function TimesheetDetailPage() {
   const { id } = useParams<{ id: string }>();
+  const navigate = useNavigate();
   const { session } = useSession();
   const canApprove =
     (session?.permissions.includes(PERMISSIONS.TIMESHEETS_APPROVE) ?? false) &&
     (session?.features.includes(FEATURE_KEYS.TIMESHEETS_APPROVAL) ?? false);
+  const canAdminEdit =
+    (session?.permissions.includes(PERMISSIONS.TIMESHEETS_APPROVE) ?? false) &&
+    (session?.permissions.includes(PERMISSIONS.TIMESHEETS_WRITE) ?? false);
   const [sheet, setSheet] = useState<TimesheetRecord | null>(null);
+  const [monthSummary, setMonthSummary] = useState<TimesheetMonthSummary | null>(null);
+  const [monthGrid, setMonthGrid] = useState<TimesheetMonthGrid | null>(null);
+  const [projects, setProjects] = useState<TimesheetProjectOption[]>([]);
+  const [basicItems, setBasicItems] = useState<string[]>([]);
   const [error, setError] = useState<string | null>(null);
-  const [entry, setEntry] = useState({ workDate: '', minutes: '480', description: '' });
+  const [notice, setNotice] = useState<string | null>(null);
+  const [quickSkipped, setQuickSkipped] = useState<TimesheetQuickWeekResult['skipped']>([]);
+  const [switchingWeek, setSwitchingWeek] = useState(false);
+  const [runningAction, setRunningAction] = useState(false);
+
+  const [viewMode, setViewMode] = useState<'day' | 'week' | 'month'>('week');
+  const [selectedDay, setSelectedDay] = useState<string>('');
+  const [extraRows, setExtraRows] = useState<string[]>([]);
+  const [addProjectId, setAddProjectId] = useState<string>('');
+  const [addTaskName, setAddTaskName] = useState<string>('');
+  const [savingCell, setSavingCell] = useState<string | null>(null);
+  const [cellDrafts, setCellDrafts] = useState<Record<string, string>>({});
+
+  const [dayForm, setDayForm] = useState({ projectId: '', hours: '8', description: '' });
+
+  async function refreshMonth(nextSheet: TimesheetRecord) {
+    const ym = nextSheet.periodStart.slice(0, 7);
+    try {
+      const [summary, grid] = await Promise.all([
+        api.getTimesheetMonthSummary(nextSheet.talentProfileId, ym),
+        api.getTimesheetMonthGrid(nextSheet.talentProfileId, ym),
+      ]);
+      setMonthSummary(summary);
+      setMonthGrid(grid);
+    } catch {
+      setMonthSummary(null);
+      setMonthGrid(null);
+    }
+  }
 
   async function load() {
     if (!id) {
       return;
     }
     try {
-      setSheet(await api.getTimesheet(id));
+      const loaded = await api.getTimesheet(id);
+      setSheet(loaded);
+      setSelectedDay((prev) =>
+        prev && prev >= loaded.periodStart && prev <= loaded.periodEnd ? prev : loaded.periodStart,
+      );
+      setCellDrafts({});
       setError(null);
+      void refreshMonth(loaded);
+      void api
+        .getTimesheetOptions(loaded.talentProfileId, loaded.periodStart)
+        .then((opts) => {
+          setProjects(opts.projects);
+          setBasicItems(opts.basicItems);
+        })
+        .catch(() => undefined);
     } catch (cause) {
       setError(cause instanceof ApiClientError ? cause.message : 'Unable to load timesheet.');
     }
@@ -34,22 +148,203 @@ export function TimesheetDetailPage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [id]);
 
-  async function onAdd(event: FormEvent) {
+  useEffect(() => {
+    void api
+      .getTimesheetOptions()
+      .then((opts) => {
+        setProjects(opts.projects);
+        setBasicItems(opts.basicItems);
+      })
+      .catch(() => undefined);
+  }, []);
+
+  const weekDays = useMemo(() => {
+    if (!sheet) {
+      return [];
+    }
+    return DAY_LABELS.map((label, index) => {
+      const date = addDays(sheet.periodStart, index);
+      return { label, date, dayNum: date.slice(8, 10) };
+    });
+  }, [sheet]);
+
+  const projectMap = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const p of projects) {
+      const clientPrefix = p.accountName ? `${p.accountName} · ` : '';
+      const pctSuffix = p.allocationPercent != null ? ` (${p.allocationPercent}%)` : '';
+      map.set(p.id, `${clientPrefix}${p.name}${pctSuffix}`);
+    }
+    return map;
+  }, [projects]);
+
+  const rowKeys = useMemo(() => {
+    const keys = new Set<string>();
+    // Show assigned projects by default
+    for (const p of projects) {
+      keys.add(p.id);
+    }
+    if (sheet) {
+      for (const e of sheet.entries) {
+        keys.add(entryRowKey(e, basicItems));
+      }
+    }
+    for (const k of extraRows) {
+      keys.add(k);
+    }
+    // If no projects are assigned and no entries exist, default to the first basic item
+    if (keys.size === 0) {
+      keys.add(basicItems[0] ? `${BASIC_PREFIX}${basicItems[0]}` : GENERAL_KEY);
+    }
+    return Array.from(keys);
+  }, [sheet, extraRows, projects, basicItems]);
+
+  async function goToWeek(targetPeriodStart: string) {
+    if (!sheet || switchingWeek) {
+      return;
+    }
+    setSwitchingWeek(true);
+    setError(null);
+    try {
+      const list = await api.listTimesheets({ talentProfileId: sheet.talentProfileId, pageSize: '50' });
+      const existing = list.data.find((row) => row.periodStart === targetPeriodStart);
+      if (existing) {
+        navigate(`/timesheets/${existing.id}`);
+        return;
+      }
+      const created = await api.createTimesheet({
+        talentProfileId: sheet.talentProfileId,
+        periodStart: targetPeriodStart,
+      });
+      navigate(`/timesheets/${created.id}`);
+    } catch (cause) {
+      setError(cause instanceof ApiClientError ? cause.message : 'Unable to switch week.');
+    } finally {
+      setSwitchingWeek(false);
+    }
+  }
+
+  async function commitCell(rowKey: string, workDate: string, rawHours: string) {
+    if (!sheet) {
+      return;
+    }
+    const cellId = `${rowKey}:${workDate}`;
+    const trimmed = rawHours.trim();
+    const parsedHours = trimmed === '' ? 0 : Number(trimmed);
+    if (Number.isNaN(parsedHours) || parsedHours < 0 || parsedHours > 12) {
+      setError('Hours must be between 0 and 12.');
+      return;
+    }
+    const targetMinutes = Math.round(parsedHours * 60);
+    const matchingEntries = sheet.entries.filter(
+      (e) => entryRowKey(e, basicItems) === rowKey && e.workDate === workDate,
+    );
+    const currentMinutes = matchingEntries.reduce((sum, e) => sum + e.minutes, 0);
+    if (targetMinutes === currentMinutes) {
+      setCellDrafts((prev) => {
+        const next = { ...prev };
+        delete next[cellId];
+        return next;
+      });
+      return;
+    }
+
+    setSavingCell(cellId);
+    setError(null);
+    try {
+      let updated = sheet;
+      for (const existing of matchingEntries) {
+        updated = await api.removeTimesheetEntry(updated.id, existing.id);
+      }
+      if (targetMinutes > 0) {
+        const isBasic = rowKey.startsWith(BASIC_PREFIX);
+        const parsed = !isBasic && rowKey !== GENERAL_KEY ? parseProjectRowKey(rowKey) : null;
+        const description = isBasic
+          ? rowKey.slice(BASIC_PREFIX.length)
+          : rowKey === GENERAL_KEY
+            ? 'General work'
+            : (parsed?.taskName ?? projectMap.get(parsed?.projectId ?? rowKey) ?? 'Project work');
+        updated = await api.addTimesheetEntry(updated.id, {
+          workDate,
+          minutes: targetMinutes,
+          description,
+          ...(parsed ? { projectId: parsed.projectId } : {}),
+        });
+      }
+      setSheet(updated);
+      setCellDrafts((prev) => {
+        const next = { ...prev };
+        delete next[cellId];
+        return next;
+      });
+      void refreshMonth(updated);
+    } catch (cause) {
+      setError(cause instanceof ApiClientError ? cause.message : 'Unable to save hours.');
+    } finally {
+      setSavingCell(null);
+    }
+  }
+
+  async function onDeleteRow(rowKey: string) {
+    if (!sheet || !editable) return;
+    setError(null);
+    try {
+      const matchingEntries = sheet.entries.filter((e) => entryRowKey(e, basicItems) === rowKey);
+      let updated = sheet;
+      for (const existing of matchingEntries) {
+        updated = await api.removeTimesheetEntry(updated.id, existing.id);
+      }
+      setSheet(updated);
+      setExtraRows((prev) => prev.filter((k) => k !== rowKey));
+      setCellDrafts((prev) => {
+        const next = { ...prev };
+        for (const k of Object.keys(next)) {
+          if (k.startsWith(`${rowKey}:`)) delete next[k];
+        }
+        return next;
+      });
+      void refreshMonth(updated);
+    } catch (cause) {
+      setError(cause instanceof ApiClientError ? cause.message : 'Unable to delete row.');
+    }
+  }
+
+  async function onAddDayEntry(event: FormEvent) {
     event.preventDefault();
+    if (!sheet || !selectedDay) {
+      return;
+    }
+    const hours = Number(dayForm.hours);
+    if (Number.isNaN(hours) || hours <= 0 || hours > 12) {
+      setError('Hours must be between 0.1 and 12.');
+      return;
+    }
+    setError(null);
+    try {
+      const updated = await api.addTimesheetEntry(sheet.id, {
+        workDate: selectedDay,
+        minutes: Math.round(hours * 60),
+        description: dayForm.description.trim() || 'Work logged',
+        ...(dayForm.projectId ? { projectId: dayForm.projectId } : {}),
+      });
+      setSheet(updated);
+      setDayForm((current) => ({ ...current, description: '' }));
+      void refreshMonth(updated);
+    } catch (cause) {
+      setError(cause instanceof ApiClientError ? cause.message : 'Unable to add entry.');
+    }
+  }
+
+  async function onRemoveEntry(entryId: string) {
     if (!sheet) {
       return;
     }
     try {
-      setSheet(
-        await api.addTimesheetEntry(sheet.id, {
-          workDate: entry.workDate,
-          minutes: Number(entry.minutes),
-          description: entry.description,
-        }),
-      );
-      setEntry({ workDate: '', minutes: '480', description: '' });
+      const updated = await api.removeTimesheetEntry(sheet.id, entryId);
+      setSheet(updated);
+      void refreshMonth(updated);
     } catch (cause) {
-      setError(cause instanceof ApiClientError ? cause.message : 'Unable to add entry.');
+      setError(cause instanceof ApiClientError ? cause.message : 'Unable to remove entry.');
     }
   }
 
@@ -60,84 +355,621 @@ export function TimesheetDetailPage() {
     return <p className="text-[13px] text-danger">{error}</p>;
   }
 
-  const editable = sheet.status === 'DRAFT' || sheet.status === 'REJECTED';
+  const editable = sheet.status === 'DRAFT' || sheet.status === 'REJECTED' || canAdminEdit;
+  const isNormalDraft = sheet.status === 'DRAFT' || sheet.status === 'REJECTED';
+  const monthPct =
+    monthSummary && monthSummary.targetMinutes > 0
+      ? Math.min(100, Math.round((monthSummary.loggedMinutes / monthSummary.targetMinutes) * 100))
+      : 0;
+  const dayEntries = sheet.entries.filter((e) => e.workDate === selectedDay);
+
+  async function onQuickWeek() {
+    if (!sheet) return;
+    setRunningAction(true);
+    setError(null);
+    setNotice(null);
+    setQuickSkipped([]);
+    try {
+      const res = await api.quickWeekTimesheet(sheet.id);
+      setSheet(res.timesheet);
+      setQuickSkipped(res.skipped);
+      setNotice(
+        res.copiedCount > 0
+          ? `Quick Week copied ${res.copiedCount} ${res.copiedCount === 1 ? 'entry' : 'entries'} from last week.`
+          : 'No new entries were copied from last week.',
+      );
+      void refreshMonth(res.timesheet);
+    } catch (cause) {
+      setError(cause instanceof ApiClientError ? cause.message : 'Unable to run Quick Week.');
+    } finally {
+      setRunningAction(false);
+    }
+  }
+
+  async function onUnsubmit() {
+    if (!sheet) return;
+    setRunningAction(true);
+    setError(null);
+    setNotice(null);
+    try {
+      const updated = await api.unsubmitTimesheet(sheet.id);
+      setSheet(updated);
+      setNotice('Timesheet unsubmitted and returned to DRAFT.');
+    } catch (cause) {
+      setError(cause instanceof ApiClientError ? cause.message : 'Unable to unsubmit timesheet.');
+    } finally {
+      setRunningAction(false);
+    }
+  }
 
   return (
     <div>
-      <Link to="/timesheets" className="text-[13px] text-fg-secondary">
+      <Link to="/timesheets" className="text-[13px] text-fg-secondary hover:text-fg">
         ← Timesheets
       </Link>
-      <h1 className="mt-3 text-[22px] font-semibold text-fg">{sheet.talentName}</h1>
-      <p className="mt-1 text-[13px] text-fg-secondary">
-        {sheet.periodStart} – {sheet.periodEnd} · {sheet.status} · {(sheet.totalMinutes / 60).toFixed(1)} h
-      </p>
-      {error ? <p className="mt-3 text-[13px] text-danger">{error}</p> : null}
-      <div className="mt-4 flex gap-2">
-        {editable ? <Button onClick={() => void api.submitTimesheet(sheet.id).then(setSheet)}>Submit</Button> : null}
-        {canApprove && sheet.status === 'SUBMITTED' ? (
-          <>
-            <Button onClick={() => void api.approveTimesheet(sheet.id).then(setSheet)}>Approve</Button>
-            <Button variant="secondary" onClick={() => void api.rejectTimesheet(sheet.id, 'Needs correction').then(setSheet)}>
-              Reject
+
+      <div className="mt-3 flex flex-wrap items-start justify-between gap-4">
+        <div>
+          <h1 className="text-[22px] font-semibold text-fg">{sheet.talentName}</h1>
+          <p className="mt-1 text-[13px] text-fg-secondary">
+            {sheet.periodStart} – {sheet.periodEnd} · <span className="font-medium text-fg">{sheet.status}</span> ·{' '}
+            {formatHours(sheet.totalMinutes)} this week
+          </p>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2">
+          <div className="inline-flex items-center rounded-[10px] border border-border bg-surface p-0.5 text-[13px]">
+            <button
+              type="button"
+              disabled={switchingWeek}
+              onClick={() => void goToWeek(addDays(sheet.periodStart, -7))}
+              className="flex h-8 items-center gap-1 rounded-[8px] px-2.5 text-fg-secondary hover:bg-muted hover:text-fg disabled:opacity-50"
+              aria-label="Previous week"
+            >
+              <ChevronLeft className="h-4 w-4" />
+              Prev
+            </button>
+            <button
+              type="button"
+              disabled={switchingWeek}
+              onClick={() => void goToWeek(startOfCurrentWeekIso())}
+              className="h-8 rounded-[8px] px-2.5 text-fg-secondary hover:bg-muted hover:text-fg disabled:opacity-50"
+            >
+              This week
+            </button>
+            <button
+              type="button"
+              disabled={switchingWeek}
+              onClick={() => void goToWeek(addDays(sheet.periodStart, 7))}
+              className="flex h-8 items-center gap-1 rounded-[8px] px-2.5 text-fg-secondary hover:bg-muted hover:text-fg disabled:opacity-50"
+              aria-label="Next week"
+            >
+              Next
+              <ChevronRight className="h-4 w-4" />
+            </button>
+          </div>
+
+          <div className="inline-flex rounded-[10px] border border-border bg-surface p-0.5 text-[13px]">
+            <button
+              type="button"
+              onClick={() => setViewMode('day')}
+              className={`h-8 rounded-[8px] px-3 font-medium ${
+                viewMode === 'day' ? 'bg-brand text-on-brand' : 'text-fg-secondary hover:text-fg'
+              }`}
+            >
+              Day
+            </button>
+            <button
+              type="button"
+              onClick={() => setViewMode('week')}
+              className={`h-8 rounded-[8px] px-3 font-medium ${
+                viewMode === 'week' ? 'bg-brand text-on-brand' : 'text-fg-secondary hover:text-fg'
+              }`}
+            >
+              Week
+            </button>
+            <button
+              type="button"
+              onClick={() => setViewMode('month')}
+              className={`h-8 rounded-[8px] px-3 font-medium ${
+                viewMode === 'month' ? 'bg-brand text-on-brand' : 'text-fg-secondary hover:text-fg'
+              }`}
+            >
+              Month
+            </button>
+          </div>
+
+          {editable ? (
+            <Button
+              type="button"
+              variant="secondary"
+              disabled={runningAction}
+              onClick={() => void onQuickWeek()}
+            >
+              Quick week
             </Button>
-          </>
-        ) : null}
+          ) : null}
+          {isNormalDraft ? (
+            <Button
+              disabled={runningAction}
+              onClick={() =>
+                void api
+                  .submitTimesheet(sheet.id)
+                  .then((updated) => {
+                    setSheet(updated);
+                    setNotice('Timesheet submitted for approval.');
+                  })
+                  .catch((cause) =>
+                    setError(cause instanceof ApiClientError ? cause.message : 'Unable to submit.'),
+                  )
+              }
+            >
+              Submit week
+            </Button>
+          ) : null}
+          {sheet.status === 'SUBMITTED' ? (
+            <Button
+              type="button"
+              variant="secondary"
+              disabled={runningAction}
+              onClick={() => void onUnsubmit()}
+            >
+              Unsubmit
+            </Button>
+          ) : null}
+          {canApprove && sheet.status === 'SUBMITTED' ? (
+            <>
+              <Button onClick={() => void api.approveTimesheet(sheet.id).then(setSheet)}>Approve</Button>
+              <Button
+                variant="secondary"
+                onClick={() => void api.rejectTimesheet(sheet.id, 'Needs correction').then(setSheet)}
+              >
+                Reject
+              </Button>
+            </>
+          ) : null}
+        </div>
       </div>
-      {editable ? (
-        <form onSubmit={onAdd} className="mt-4 grid gap-2 rounded-[16px] border border-border bg-surface p-5 md:grid-cols-3">
-          <input
-            required
-            type="date"
-            value={entry.workDate}
-            onChange={(event) => setEntry((current) => ({ ...current, workDate: event.target.value }))}
-            className="h-10 rounded-[10px] border border-border px-3 text-[14px]"
-          />
-          <input
-            required
-            type="number"
-            min={1}
-            max={720}
-            value={entry.minutes}
-            onChange={(event) => setEntry((current) => ({ ...current, minutes: event.target.value }))}
-            className="h-10 rounded-[10px] border border-border px-3 text-[14px]"
-          />
-          <input
-            required
-            placeholder="Description"
-            value={entry.description}
-            onChange={(event) => setEntry((current) => ({ ...current, description: event.target.value }))}
-            className="h-10 rounded-[10px] border border-border px-3 text-[14px]"
-          />
-          <Button type="submit" className="w-fit">
-            Add entry
-          </Button>
-        </form>
+
+      {canAdminEdit && (sheet.status === 'SUBMITTED' || sheet.status === 'APPROVED') ? (
+        <p className="mt-3 rounded-[10px] border border-border bg-muted/40 px-3 py-2 text-[12px] text-fg-secondary">
+          Admin edit mode active: you can adjust hours on this {sheet.status.toLowerCase()} timesheet. Changes are
+          recorded in the approval history.
+        </p>
       ) : null}
-      <article className="mt-4 rounded-[16px] border border-border bg-surface">
-        <div className="border-b border-border px-5 py-3 text-[14px] font-semibold">Entries</div>
-        {sheet.entries.length === 0 ? (
-          <p className="px-5 py-8 text-center text-[13px] text-fg-secondary">No entries yet.</p>
-        ) : (
-          <ul className="divide-y divide-border">
-            {sheet.entries.map((row) => (
-              <li key={row.id} className="flex items-center justify-between px-5 py-3 text-[13px]">
-                <span>
-                  {row.workDate} · {(row.minutes / 60).toFixed(1)} h · {row.description}
-                </span>
-                {editable ? (
+
+      {notice ? (
+        <div className="mt-3 rounded-[10px] border border-border bg-surface px-3 py-2 text-[13px] text-fg">
+          <p>{notice}</p>
+          {quickSkipped.length > 0 ? (
+            <ul className="mt-1.5 list-disc pl-5 text-[12px] text-fg-secondary">
+              {quickSkipped.map((item, idx) => (
+                <li key={`${item.workDate}-${idx}`}>
+                  {item.workDate} · {item.label}: {item.reason}
+                </li>
+              ))}
+            </ul>
+          ) : null}
+        </div>
+      ) : null}
+
+      {monthSummary ? (
+        <article className="mt-4 rounded-[16px] border border-border bg-surface p-4">
+          <div className="flex flex-wrap items-center justify-between gap-4">
+            <div>
+              <p className="text-[12px] font-medium uppercase tracking-wide text-fg-muted">
+                Monthly capacity · {formatMonthLabel(monthSummary.month)}
+              </p>
+              <p className="mt-1 text-[13px] text-fg-secondary">
+                {monthSummary.workingDays} working days · {formatHours(monthSummary.targetMinutes)} target
+              </p>
+            </div>
+            <div className="flex items-center gap-6 text-right">
+              <div>
+                <p className="text-[12px] text-fg-muted">Logged</p>
+                <p className="text-[20px] font-semibold text-fg">{formatHours(monthSummary.loggedMinutes)}</p>
+              </div>
+              <div>
+                <p className="text-[12px] text-fg-muted">Remaining in month</p>
+                <p
+                  className={`text-[20px] font-semibold ${
+                    monthSummary.remainingMinutes === 0 ? 'text-success' : 'text-brand'
+                  }`}
+                >
+                  {formatHours(monthSummary.remainingMinutes)}
+                </p>
+              </div>
+            </div>
+          </div>
+          <div className="mt-3 h-2 w-full overflow-hidden rounded-full bg-muted">
+            <div className="h-full rounded-full bg-brand transition-all" style={{ width: `${monthPct}%` }} />
+          </div>
+        </article>
+      ) : null}
+
+      {error ? (
+        <p role="alert" className="mt-3 text-[13px] text-danger">
+          {error}
+        </p>
+      ) : null}
+
+      {projects.length === 0 ? (
+        <p className="mt-3 rounded-[12px] border border-border bg-surface px-4 py-2.5 text-[13px] text-fg-secondary">
+          No projects assigned yet. You can log hours under basic items (e.g. {basicItems.slice(0, 3).join(', ')}).
+        </p>
+      ) : null}
+
+      {viewMode === 'month' ? (
+        <article className="mt-4 rounded-[16px] border border-border bg-surface p-5">
+          <div className="mb-3 flex items-center justify-between">
+            <h2 className="text-[14px] font-semibold text-fg">
+              {monthGrid ? formatMonthLabel(monthGrid.month) : 'Monthly view'}
+            </h2>
+            <p className="text-[12px] text-fg-muted">Click any day to jump to that week</p>
+          </div>
+          {!monthGrid ? (
+            <div className="h-48 animate-pulse rounded-[12px] bg-muted" />
+          ) : (
+            <div className="grid grid-cols-7 gap-2">
+              {DAY_LABELS.map((lbl) => (
+                <div key={lbl} className="px-2 py-1 text-center text-[11px] font-medium uppercase text-fg-muted">
+                  {lbl}
+                </div>
+              ))}
+              {(() => {
+                const firstDow = new Date(`${monthGrid.days[0]?.date ?? `${monthGrid.month}-01`}T00:00:00Z`).getUTCDay();
+                const pad = firstDow === 0 ? 6 : firstDow - 1;
+                return Array.from({ length: pad }).map((_, idx) => <div key={`pad-${idx}`} />);
+              })()}
+              {monthGrid.days.map((day) => {
+                const isCurrentWeek = day.date >= sheet.periodStart && day.date <= sheet.periodEnd;
+                const d = new Date(`${day.date}T00:00:00Z`);
+                const dow = d.getUTCDay();
+                const isWeekend = dow === 0 || dow === 6;
+                const diff = dow === 0 ? -6 : 1 - dow;
+                const weekStart = addDays(day.date, diff);
+                return (
                   <button
+                    key={day.date}
                     type="button"
-                    className="text-danger"
-                    onClick={() => void api.removeTimesheetEntry(sheet.id, row.id).then(setSheet)}
+                    onClick={() => {
+                      setSelectedDay(day.date);
+                      setViewMode('week');
+                      if (weekStart !== sheet.periodStart) {
+                        void goToWeek(weekStart);
+                      }
+                    }}
+                    className={`flex min-h-[76px] flex-col justify-between rounded-[12px] border p-2 text-left transition-colors ${
+                      isCurrentWeek
+                        ? 'border-brand bg-brand/5'
+                        : isWeekend
+                          ? 'border-border bg-muted/30'
+                          : 'border-border bg-surface hover:border-brand/50'
+                    }`}
                   >
-                    Remove
+                    <div className="flex items-center justify-between">
+                      <span className="text-[12px] font-medium text-fg">{day.date.slice(8, 10)}</span>
+                      {day.minutes > 0 ? (
+                        <span className="text-[12px] font-semibold text-brand">{formatHours(day.minutes)}</span>
+                      ) : null}
+                    </div>
+                    <div className="space-y-0.5">
+                      {day.holidayName ? (
+                        <span className="block truncate rounded bg-muted px-1.5 py-0.5 text-[10px] font-medium text-fg-secondary">
+                          {day.holidayName}
+                        </span>
+                      ) : null}
+                      {day.hasPto ? (
+                        <span className="block truncate rounded bg-brand/15 px-1.5 py-0.5 text-[10px] font-medium text-brand">
+                          PTO / Leave
+                        </span>
+                      ) : null}
+                    </div>
                   </button>
+                );
+              })}
+            </div>
+          )}
+        </article>
+      ) : viewMode === 'week' ? (
+        <article className="mt-4 overflow-x-auto rounded-[16px] border border-border bg-surface">
+          <table className="w-full min-w-[720px] text-left text-[13px]">
+            <thead>
+              <tr className="border-b border-border text-[12px] font-medium text-fg-secondary">
+                <th className="px-4 py-3">Project / Activity</th>
+                {weekDays.map((day) => (
+                  <th key={day.date} className="px-2 py-3 text-center">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setSelectedDay(day.date);
+                        setViewMode('day');
+                      }}
+                      className="inline-flex flex-col items-center rounded-[8px] px-2 py-1 hover:bg-muted"
+                    >
+                      <span>{day.label}</span>
+                      <span className="text-[11px] text-fg-muted">{day.dayNum}</span>
+                    </button>
+                  </th>
+                ))}
+                <th className="px-4 py-3 text-right">Total</th>
+                {editable ? <th className="px-3 py-3 text-right" /> : null}
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-border">
+              {rowKeys.map((rowKey) => {
+                const isBasic = rowKey.startsWith(BASIC_PREFIX);
+                const parsed = !isBasic && rowKey !== GENERAL_KEY ? parseProjectRowKey(rowKey) : null;
+                const rowLabel = isBasic
+                  ? rowKey.slice(BASIC_PREFIX.length)
+                  : rowKey === GENERAL_KEY
+                    ? 'General'
+                    : (projectMap.get(parsed?.projectId ?? rowKey) ?? `Project ${(parsed?.projectId ?? rowKey).slice(0, 6)}`);
+                const rowTask = parsed?.taskName ?? null;
+                const rowMinutes = sheet.entries
+                  .filter((e) => entryRowKey(e, basicItems) === rowKey)
+                  .reduce((sum, e) => sum + e.minutes, 0);
+
+                return (
+                  <tr key={rowKey}>
+                    <td className="px-4 py-3 font-medium text-fg">
+                      <span>{rowLabel}</span>
+                      {rowTask && rowTask !== rowLabel ? (
+                        <span className="ml-2 rounded-full border border-border bg-surface-subtle px-2 py-0.5 text-[11px] font-normal text-fg-secondary">
+                          {rowTask}
+                        </span>
+                      ) : null}
+                      {isBasic ? (
+                        <span className="ml-2 rounded-full border border-border px-2 py-0.5 text-[10px] uppercase text-fg-muted">
+                          Basic
+                        </span>
+                      ) : null}
+                    </td>
+                    {weekDays.map((day) => {
+                      const cellId = `${rowKey}:${day.date}`;
+                      const cellMinutes = sheet.entries
+                        .filter((e) => entryRowKey(e, basicItems) === rowKey && e.workDate === day.date)
+                        .reduce((sum, e) => sum + e.minutes, 0);
+                      const displayValue =
+                        cellDrafts[cellId] !== undefined
+                          ? cellDrafts[cellId]
+                          : cellMinutes > 0
+                            ? String(Number((cellMinutes / 60).toFixed(2)))
+                            : '';
+
+                      return (
+                        <td key={day.date} className="px-2 py-2 text-center">
+                          {editable ? (
+                            <input
+                              type="number"
+                              step="0.5"
+                              min="0"
+                              max="12"
+                              placeholder="0"
+                              disabled={savingCell === cellId}
+                              aria-label={`${rowLabel} ${day.date} hours`}
+                              value={displayValue}
+                              onChange={(event) =>
+                                setCellDrafts((prev) => ({ ...prev, [cellId]: event.target.value }))
+                              }
+                              onBlur={(event) => void commitCell(rowKey, day.date, event.target.value)}
+                              onKeyDown={(event) => {
+                                if (event.key === 'Enter') {
+                                  event.currentTarget.blur();
+                                }
+                              }}
+                              className="h-9 w-16 rounded-[8px] border border-border bg-surface text-center text-[13px] text-fg focus:border-brand focus:outline-none"
+                            />
+                          ) : (
+                            <span className="text-fg-secondary">{cellMinutes > 0 ? formatHours(cellMinutes) : '—'}</span>
+                          )}
+                        </td>
+                      );
+                    })}
+                    <td className="px-4 py-3 text-right font-semibold text-fg">{formatHours(rowMinutes)}</td>
+                    {editable ? (
+                      <td className="px-3 py-3 text-right">
+                        <button
+                          type="button"
+                          onClick={() => void onDeleteRow(rowKey)}
+                          className="text-[12px] text-danger hover:underline"
+                        >
+                          Delete
+                        </button>
+                      </td>
+                    ) : null}
+                  </tr>
+                );
+              })}
+            </tbody>
+            <tfoot>
+              <tr className="border-t border-border bg-muted/40 font-semibold">
+                <td className="px-4 py-3 text-fg-secondary">Daily total</td>
+                {weekDays.map((day) => {
+                  const totalMin = sheet.entries
+                    .filter((e) => e.workDate === day.date)
+                    .reduce((sum, e) => sum + e.minutes, 0);
+                  return (
+                    <td key={day.date} className="px-2 py-3 text-center text-fg">
+                      {formatHours(totalMin)}
+                    </td>
+                  );
+                })}
+                <td className="px-4 py-3 text-right text-brand">{formatHours(sheet.totalMinutes)}</td>
+                {editable ? <td /> : null}
+              </tr>
+            </tfoot>
+          </table>
+
+          {editable && (projects.length > 0 || basicItems.length > 0) ? (
+            <div className="flex flex-wrap items-center gap-2 border-t border-border px-4 py-3">
+              <select
+                value={addProjectId}
+                onChange={(event) => {
+                  const val = event.target.value;
+                  setAddProjectId(val);
+                  const proj = projects.find((p) => p.id === val);
+                  setAddTaskName(proj?.tasks?.[0]?.name ?? '');
+                }}
+                className="h-9 rounded-[10px] border border-border bg-surface px-3 text-[13px] text-fg"
+              >
+                <option value="">Add project or basic item…</option>
+                {projects.length > 0 ? (
+                  <optgroup label="Projects">
+                    {projects.map((p) => (
+                      <option key={p.id} value={p.id}>
+                        {p.name}
+                      </option>
+                    ))}
+                  </optgroup>
                 ) : null}
-              </li>
-            ))}
-          </ul>
-        )}
-      </article>
+                {basicItems.filter((item) => !rowKeys.includes(`${BASIC_PREFIX}${item}`)).length > 0 ? (
+                  <optgroup label="Basic items">
+                    {basicItems
+                      .filter((item) => !rowKeys.includes(`${BASIC_PREFIX}${item}`))
+                      .map((item) => (
+                        <option key={item} value={`${BASIC_PREFIX}${item}`}>
+                          {item}
+                        </option>
+                      ))}
+                  </optgroup>
+                ) : null}
+              </select>
+              {addProjectId && !addProjectId.startsWith(BASIC_PREFIX) ? (
+                <select
+                  value={addTaskName}
+                  onChange={(event) => setAddTaskName(event.target.value)}
+                  className="h-9 rounded-[10px] border border-border bg-surface px-3 text-[13px] text-fg"
+                >
+                  {(projects.find((p) => p.id === addProjectId)?.tasks ?? []).map((t) => (
+                    <option key={t.id} value={t.name}>
+                      {t.name}
+                    </option>
+                  ))}
+                </select>
+              ) : null}
+              <Button
+                type="button"
+                variant="secondary"
+                disabled={!addProjectId}
+                onClick={() => {
+                  if (!addProjectId) return;
+                  const nextKey =
+                    !addProjectId.startsWith(BASIC_PREFIX) && addTaskName
+                      ? `${addProjectId}${TASK_SEP}${addTaskName}`
+                      : addProjectId;
+                  setExtraRows((prev) => (prev.includes(nextKey) ? prev : [...prev, nextKey]));
+                  setAddProjectId('');
+                  setAddTaskName('');
+                }}
+              >
+                + Add row
+              </Button>
+            </div>
+          ) : null}
+        </article>
+      ) : (
+        <div className="mt-4 space-y-4">
+          <div className="grid grid-cols-7 gap-2">
+            {weekDays.map((day) => {
+              const dayMin = sheet.entries
+                .filter((e) => e.workDate === day.date)
+                .reduce((sum, e) => sum + e.minutes, 0);
+              const active = selectedDay === day.date;
+              return (
+                <button
+                  key={day.date}
+                  type="button"
+                  onClick={() => setSelectedDay(day.date)}
+                  className={`rounded-[12px] border p-2.5 text-center transition-colors ${
+                    active
+                      ? 'border-brand bg-brand/10 text-fg'
+                      : 'border-border bg-surface text-fg-secondary hover:bg-muted'
+                  }`}
+                >
+                  <div className="text-[12px] font-medium">{day.label}</div>
+                  <div className="text-[11px] text-fg-muted">{day.dayNum}</div>
+                  <div className="mt-1 text-[13px] font-semibold text-fg">{formatHours(dayMin)}</div>
+                </button>
+              );
+            })}
+          </div>
+
+          {editable ? (
+            <form
+              onSubmit={onAddDayEntry}
+              className="grid gap-2 rounded-[16px] border border-border bg-surface p-5 md:grid-cols-4"
+            >
+              {projects.length > 0 ? (
+                <select
+                  value={dayForm.projectId}
+                  onChange={(event) => setDayForm((current) => ({ ...current, projectId: event.target.value }))}
+                  className="h-10 rounded-[10px] border border-border bg-surface px-3 text-[14px] text-fg"
+                >
+                  <option value="">General (no project)</option>
+                  {projects.map((p) => (
+                    <option key={p.id} value={p.id}>
+                      {p.name}
+                    </option>
+                  ))}
+                </select>
+              ) : null}
+              <input
+                required
+                type="number"
+                step="0.25"
+                min="0.25"
+                max="12"
+                placeholder="Hours (e.g. 8)"
+                value={dayForm.hours}
+                onChange={(event) => setDayForm((current) => ({ ...current, hours: event.target.value }))}
+                className="h-10 rounded-[10px] border border-border bg-surface px-3 text-[14px] text-fg"
+              />
+              <input
+                required
+                placeholder={`What did you work on (${selectedDay})?`}
+                value={dayForm.description}
+                onChange={(event) => setDayForm((current) => ({ ...current, description: event.target.value }))}
+                className="h-10 rounded-[10px] border border-border bg-surface px-3 text-[14px] text-fg md:col-span-2"
+              />
+              <Button type="submit" className="w-fit">
+                Log time
+              </Button>
+            </form>
+          ) : null}
+
+          <article className="rounded-[16px] border border-border bg-surface">
+            <div className="border-b border-border px-5 py-3 text-[14px] font-semibold">
+              Entries for {selectedDay}
+            </div>
+            {dayEntries.length === 0 ? (
+              <p className="px-5 py-8 text-center text-[13px] text-fg-secondary">No entries for this day.</p>
+            ) : (
+              <ul className="divide-y divide-border">
+                {dayEntries.map((row) => (
+                  <li key={row.id} className="flex items-center justify-between px-5 py-3 text-[13px]">
+                    <span>
+                      <span className="font-semibold text-fg">{formatHours(row.minutes)}</span>
+                      {row.projectId ? (
+                        <span className="ml-2 text-fg-muted">
+                          · {projectMap.get(row.projectId) ?? 'Project'}
+                        </span>
+                      ) : null}
+                      <span className="ml-2 text-fg-secondary">· {row.description}</span>
+                    </span>
+                    {editable ? (
+                      <button type="button" className="text-danger" onClick={() => void onRemoveEntry(row.id)}>
+                        Remove
+                      </button>
+                    ) : null}
+                  </li>
+                ))}
+              </ul>
+            )}
+          </article>
+        </div>
+      )}
+
       <article className="mt-4 rounded-[16px] border border-border bg-surface">
         <div className="border-b border-border px-5 py-3 text-[14px] font-semibold">Approval history</div>
         {sheet.history.length === 0 ? (

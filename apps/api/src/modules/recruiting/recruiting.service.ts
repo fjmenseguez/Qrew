@@ -14,6 +14,7 @@ import { newId } from '../../common/ids.js';
 import { paginationMeta, parsePage } from '../../common/pagination.js';
 import { PrismaService } from '../../infrastructure/prisma.service.js';
 import { AuditService } from '../audit/audit.service.js';
+import { sanitizeRichText } from './rich-text.js';
 
 const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
@@ -819,7 +820,13 @@ export class RecruitingService {
     const title = required ? this.requiredString(body.title, 'title') : this.optionalString(body.title);
     return {
       ...(title ? { title } : {}),
-      ...(body.description !== undefined ? { description: this.optionalString(body.description) } : {}),
+      ...(body.description !== undefined ? { description: sanitizeRichText(this.optionalString(body.description)) } : {}),
+      ...(typeof body.isPublished === 'boolean'
+        ? {
+            isPublished: body.isPublished,
+            publishedAt: body.isPublished ? new Date() : null,
+          }
+        : {}),
       ...(this.optionalEnum(body.status, ['DRAFT', 'OPEN', 'ON_HOLD', 'CLOSED'], 'status')
         ? { status: this.optionalEnum(body.status, ['DRAFT', 'OPEN', 'ON_HOLD', 'CLOSED'], 'status') as JobStatus }
         : {}),
@@ -994,6 +1001,8 @@ export class RecruitingService {
     openings: number;
     ownerUserId: string | null;
     accountId: string | null;
+    isPublished: boolean;
+    publishedAt: Date | null;
     updatedAt: Date;
   }) {
     return {
@@ -1006,6 +1015,8 @@ export class RecruitingService {
       openings: row.openings,
       ownerUserId: row.ownerUserId,
       accountId: row.accountId,
+      isPublished: row.isPublished,
+      publishedAt: row.publishedAt ? row.publishedAt.toISOString() : null,
       updatedAt: row.updatedAt.toISOString(),
     };
   }

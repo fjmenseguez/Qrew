@@ -12,6 +12,7 @@ import { ForgotPasswordPage } from './pages/forgot-password.js';
 import { ResetPasswordPage } from './pages/reset-password.js';
 import { VerifyEmailPage } from './pages/verify-email.js';
 import { AcceptInvitePage } from './pages/accept-invite.js';
+import { PublicCareersPage, PublicJobDetailPage } from './pages/public-careers.js';
 import { InterviewsPage } from './pages/interviews.js';
 import { OffersPage } from './pages/offers.js';
 import { RecruitingBoardPage } from './pages/recruiting-board.js';
@@ -62,6 +63,10 @@ export function App() {
       <Route path="/reset-password" element={<ResetPasswordPage />} />
       <Route path="/verify-email" element={<VerifyEmailPage />} />
       <Route path="/accept-invite" element={<AcceptInvitePage />} />
+      <Route element={<RequireSession />}>
+        <Route path="/careers/:slug" element={<PublicCareersPage />} />
+        <Route path="/careers/:slug/jobs/:jobId" element={<PublicJobDetailPage />} />
+      </Route>
       <Route element={<RequireSession />}>
         <Route element={<AppShell />}>
           <Route path="/" element={<DashboardPage />} />

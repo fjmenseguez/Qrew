@@ -96,9 +96,10 @@ model Organization {
   slug      String             @unique
   status    OrganizationStatus @default(ACTIVE)
   timezone  String             @default("UTC")
-  locale    String             @default("en-US")
-  currency  String             @default("USD")
-  createdAt DateTime           @default(now()) @map("created_at") @db.Timestamptz(6)
+  locale              String             @default("en-US")
+  currency            String             @default("USD")
+  timesheetBasicItems Json?              @map("timesheet_basic_items")
+  createdAt           DateTime           @default(now()) @map("created_at") @db.Timestamptz(6)
   createdBy String?            @map("created_by") @db.Uuid
   updatedAt DateTime           @updatedAt @map("updated_at") @db.Timestamptz(6)
   updatedBy String?            @map("updated_by") @db.Uuid
@@ -136,6 +137,7 @@ model Organization {
   apiKeys         OrganizationApiKey[]
   deliveryProjects DeliveryProject[]
   timesheets      Timesheet[]
+  holidays        OrganizationHoliday[]
   financeRates    FinanceRate[]
   automationWorkflows AutomationWorkflow[]
   automationExecutions AutomationExecution[]
@@ -498,6 +500,8 @@ model Job {
   ownerUserId      String?        @map("owner_user_id") @db.Uuid
   accountId        String?        @map("account_id") @db.Uuid
   priority         String         @default("NORMAL")
+  isPublished      Boolean        @default(false) @map("is_published")
+  publishedAt      DateTime?      @map("published_at") @db.Timestamptz(6)
   createdAt        DateTime       @default(now()) @map("created_at") @db.Timestamptz(6)
   createdBy        String?        @map("created_by") @db.Uuid
   updatedAt        DateTime       @updatedAt @map("updated_at") @db.Timestamptz(6)
@@ -786,28 +790,49 @@ enum CrmSubjectType {
 }
 
 model Account {
-  id             String        @id @db.Uuid
-  organizationId String        @map("organization_id") @db.Uuid
-  name           String
-  website        String?
-  industry       String?
-  size           String?
-  country        String?
-  status         AccountStatus @default(ACTIVE)
-  ownerUserId    String?       @map("owner_user_id") @db.Uuid
-  source         String?
-  notes          String?
-  createdAt      DateTime      @default(now()) @map("created_at") @db.Timestamptz(6)
-  createdBy      String?       @map("created_by") @db.Uuid
-  updatedAt      DateTime      @updatedAt @map("updated_at") @db.Timestamptz(6)
-  updatedBy      String?       @map("updated_by") @db.Uuid
-  deletedAt      DateTime?     @map("deleted_at") @db.Timestamptz(6)
+  id                   String        @id @db.Uuid
+  organizationId       String        @map("organization_id") @db.Uuid
+  name                 String
+  shortName            String?       @map("short_name")
+  accountCode          String?       @map("account_code")
+  parentAccountId      String?       @map("parent_account_id") @db.Uuid
+  website              String?
+  domainName           String?       @map("domain_name")
+  phone                String?
+  industry             String?
+  size                 String?
+  country              String?
+  salesRegion          String?       @map("sales_region")
+  accountType          String?       @map("account_type")
+  clientStatus         String?       @map("client_status")
+  billingAddress       String?       @map("billing_address")
+  annualRevenue        Decimal?      @map("annual_revenue") @db.Decimal(14, 2)
+  employeeCount        Int?          @map("employee_count")
+  competitor           String?
+  resourceTableLink    String?       @map("resource_table_link")
+  status               AccountStatus @default(ACTIVE)
+  ownerUserId          String?       @map("owner_user_id") @db.Uuid
+  accountManagerUserId String?       @map("account_manager_user_id") @db.Uuid
+  source               String?
+  leadChannel          String?       @map("lead_channel")
+  sdrUserId            String?       @map("sdr_user_id") @db.Uuid
+  prospectingCampaign  String?       @map("prospecting_campaign")
+  referringEmployee    String?       @map("referring_employee")
+  contractAdmin        Json?         @map("contract_admin")
+  notes                String?
+  createdAt            DateTime      @default(now()) @map("created_at") @db.Timestamptz(6)
+  createdBy            String?       @map("created_by") @db.Uuid
+  updatedAt            DateTime      @updatedAt @map("updated_at") @db.Timestamptz(6)
+  updatedBy            String?       @map("updated_by") @db.Uuid
+  deletedAt            DateTime?     @map("deleted_at") @db.Timestamptz(6)
 
-  organization  Organization  @relation(fields: [organizationId], references: [id], onDelete: Cascade)
-  contacts      Contact[]
-  opportunities Opportunity[]
-  jobs          Job[]
-  convertedLeads Lead[]
+  organization     Organization      @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  parentAccount    Account?          @relation("AccountHierarchy", fields: [parentAccountId], references: [id], onDelete: SetNull)
+  childAccounts    Account[]         @relation("AccountHierarchy")
+  contacts         Contact[]
+  opportunities    Opportunity[]
+  jobs             Job[]
+  convertedLeads   Lead[]
   deliveryProjects DeliveryProject[]
 
   @@index([organizationId, status])
@@ -1004,9 +1029,14 @@ model TalentProfile {
   location        String?
   timezone        String?
   employmentType  EmploymentType  @default(FULL_TIME) @map("employment_type")
-  hireDate        DateTime?       @map("hire_date") @db.Date
-  status          TalentStatus    @default(ACTIVE)
-  notes           String?
+  hireDate             DateTime?       @map("hire_date") @db.Date
+  status               TalentStatus    @default(ACTIVE)
+  monthlyHoursCapacity Int             @default(160) @map("monthly_hours_capacity")
+  clientBillRate       Decimal?        @map("client_bill_rate") @db.Decimal(12, 2)
+  currency             String          @default("USD")
+  salaryAmount         Decimal?        @map("salary_amount") @db.Decimal(12, 2)
+  salaryPeriod         String          @default("MONTHLY") @map("salary_period")
+  notes                String?
   createdAt       DateTime        @default(now()) @map("created_at") @db.Timestamptz(6)
   createdBy       String?         @map("created_by") @db.Uuid
   updatedAt       DateTime        @updatedAt @map("updated_at") @db.Timestamptz(6)
@@ -1356,8 +1386,10 @@ enum TimesheetStatus {
 
 enum TimesheetDecisionAction {
   SUBMITTED
+  UNSUBMITTED
   APPROVED
   REJECTED
+  ADMIN_EDITED
 }
 
 enum FinanceRateKind {
@@ -1394,6 +1426,9 @@ model DeliveryProject {
   status         DeliveryProjectStatus @default(PLANNED)
   billingModel   DeliveryBillingModel  @default(TIME_AND_MATERIAL) @map("billing_model")
   managerName    String?               @map("manager_name")
+  billRate       Decimal?              @map("bill_rate") @db.Decimal(12, 2)
+  billRatePeriod String                @default("HOURLY") @map("bill_rate_period")
+  currency       String                @default("USD")
   startDate      DateTime?             @map("start_date") @db.Date
   endDate        DateTime?             @map("end_date") @db.Date
   notes          String?
@@ -1406,6 +1441,7 @@ model DeliveryProject {
   organization Organization            @relation(fields: [organizationId], references: [id], onDelete: Cascade)
   account      Account?                @relation(fields: [accountId], references: [id], onDelete: SetNull)
   members      DeliveryProjectMember[]
+  tasks        DeliveryProjectTask[]
   milestones   DeliveryMilestone[]
   health       DeliveryHealthSnapshot[]
   allocations  Allocation[]
@@ -1413,6 +1449,22 @@ model DeliveryProject {
 
   @@index([organizationId, status])
   @@map("delivery_projects")
+}
+
+model DeliveryProjectTask {
+  id        String   @id @db.Uuid
+  projectId String   @map("project_id") @db.Uuid
+  name      String
+  billable  Boolean  @default(true)
+  billRate  Decimal? @map("bill_rate") @db.Decimal(12, 2)
+  payRate   Decimal? @map("pay_rate") @db.Decimal(12, 2)
+  sortOrder Int      @default(0) @map("sort_order")
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  project DeliveryProject @relation(fields: [projectId], references: [id], onDelete: Cascade)
+
+  @@index([projectId])
+  @@map("delivery_project_tasks")
 }
 
 model DeliveryProjectMember {
@@ -1519,6 +1571,22 @@ model TimesheetDecision {
 
   @@index([timesheetId])
   @@map("timesheet_decisions")
+}
+
+model OrganizationHoliday {
+  id             String   @id @db.Uuid
+  organizationId String   @map("organization_id") @db.Uuid
+  date           DateTime @db.Date
+  name           String
+  country        String?
+  createdAt      DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  createdBy      String?  @map("created_by") @db.Uuid
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+
+  @@unique([organizationId, date, name])
+  @@index([organizationId, date])
+  @@map("organization_holidays")
 }
 
 model FinanceRate {

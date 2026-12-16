@@ -30,7 +30,7 @@ export function CrmContactDetailPage() {
       return;
     }
     try {
-      setContact(await api.updateContact(contact.id, contact));
+      setContact(await api.updateContact(contact.id, { ...contact }));
     } catch (cause) {
       setError(cause instanceof ApiClientError ? cause.message : 'Unable to save.');
     }

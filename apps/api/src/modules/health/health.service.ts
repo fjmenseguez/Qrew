@@ -14,8 +14,8 @@ export class HealthService {
   async getHealth(): Promise<HealthPayload> {
     const [database, redisUp, worker] = await Promise.all([
       this.checkDatabase(),
-      this.redis.ping(),
-      this.redis.hasWorkerHeartbeat(),
+      this.withTimeout(this.redis.ping(), 2_000, false),
+      this.withTimeout(this.redis.hasWorkerHeartbeat(), 2_000, false),
     ]);
 
     const services = {
@@ -36,10 +36,36 @@ export class HealthService {
 
   private async checkDatabase(): Promise<ServiceHealth> {
     try {
-      await this.prisma.$queryRaw`SELECT 1`;
+      await this.withTimeout(this.prisma.$queryRaw`SELECT 1`, 4_000, undefined);
       return 'up';
     } catch {
       return 'down';
     }
+  }
+
+  private withTimeout<T>(work: Promise<T>, ms: number, fallback: T): Promise<T> {
+    return new Promise((resolve, reject) => {
+      const timer = setTimeout(() => {
+        if (fallback !== undefined) {
+          resolve(fallback);
+        } else {
+          reject(new Error(`timed out after ${ms}ms`));
+        }
+      }, ms);
+      work.then(
+        (value) => {
+          clearTimeout(timer);
+          resolve(value);
+        },
+        (error: unknown) => {
+          clearTimeout(timer);
+          if (fallback !== undefined) {
+            resolve(fallback);
+          } else {
+            reject(error);
+          }
+        },
+      );
+    });
   }
 }

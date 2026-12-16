@@ -1,13 +1,15 @@
 import 'reflect-metadata';
+import dns from 'node:dns';
 import { existsSync, readdirSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import cookieParser from 'cookie-parser';
 import express from 'express';
-import serverless from 'serverless-http';
 import { NestFactory } from '@nestjs/core';
 import { ExpressAdapter } from '@nestjs/platform-express';
 import { loadEnv } from '@qrew/config';
+
+dns.setDefaultResultOrder('ipv4first');
 
 const handlerDir = dirname(fileURLToPath(import.meta.url));
 
@@ -65,11 +67,9 @@ async function importFromApiDist<T>(relativePath: string): Promise<T> {
   return import(href) as Promise<T>;
 }
 
-type ServerlessHandler = ReturnType<typeof serverless>;
-
 const BOOTSTRAP_DEADLINE_MS = 12_000;
 
-let cachedHandler: ServerlessHandler | null = null;
+let cachedServer: express.Express | null = null;
 let bootstrapError: Error | null = null;
 
 async function withDeadline<T>(work: Promise<T>, ms: number, message: string): Promise<T> {
@@ -88,9 +88,9 @@ async function withDeadline<T>(work: Promise<T>, ms: number, message: string): P
   }
 }
 
-async function getHandler(): Promise<ServerlessHandler> {
-  if (cachedHandler) {
-    return cachedHandler;
+async function getServer(): Promise<express.Express> {
+  if (cachedServer) {
+    return cachedServer;
   }
   if (bootstrapError) {
     throw bootstrapError;
@@ -115,9 +115,9 @@ async function getHandler(): Promise<ServerlessHandler> {
     app.setGlobalPrefix('api/v1');
     app.useGlobalFilters(new HttpExceptionFilter());
     await app.init();
-    cachedHandler = serverless(server);
+    cachedServer = server;
     console.info('[api] nest ready', `${Date.now() - started}ms`);
-    return cachedHandler;
+    return server;
   } catch (error) {
     bootstrapError = error instanceof Error ? error : new Error(String(error));
     console.error('[api] bootstrap failed', bootstrapError.stack ?? bootstrapError.message);
@@ -127,12 +127,12 @@ async function getHandler(): Promise<ServerlessHandler> {
 
 export default async function handler(req: express.Request, res: express.Response) {
   try {
-    const run = await withDeadline(
-      getHandler(),
+    const server = await withDeadline(
+      getServer(),
       BOOTSTRAP_DEADLINE_MS,
-      `API bootstrap exceeded ${BOOTSTRAP_DEADLINE_MS}ms (Redis/BullMQ hang or cold start). Leave REDIS_URL empty on Vercel.`,
+      `API bootstrap exceeded ${BOOTSTRAP_DEADLINE_MS}ms.`,
     );
-    return run(req, res);
+    server(req, res);
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
     const stack = error instanceof Error ? error.stack : undefined;

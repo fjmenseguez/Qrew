@@ -18,6 +18,7 @@ const DAY_LABELS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
 const GENERAL_KEY = '__general__';
 const BASIC_PREFIX = 'basic:';
 const TASK_SEP = '::task::';
+const REGULAR_TASK = '1.Regular';
 
 function parseProjectRowKey(rowKey: string): { projectId: string; taskName: string | null } {
   const idx = rowKey.indexOf(TASK_SEP);
@@ -27,12 +28,43 @@ function parseProjectRowKey(rowKey: string): { projectId: string; taskName: stri
   return { projectId: rowKey, taskName: null };
 }
 
-function entryRowKey(entry: { projectId: string | null; description: string | null }, basicItems: string[]): string {
+function defaultTaskName(project?: TimesheetProjectOption | null): string {
+  const tasks = project?.tasks ?? [];
+  const regular = tasks.find((task) => /regular/i.test(task.name));
+  return regular?.name ?? tasks[0]?.name ?? REGULAR_TASK;
+}
+
+function projectTaskRowKey(projectId: string, taskName: string): string {
+  return `${projectId}${TASK_SEP}${taskName}`;
+}
+
+function looksLikeProjectLabel(description: string, project?: TimesheetProjectOption | null): boolean {
+  if (!project) {
+    return false;
+  }
+  const trimmed = description.trim();
+  if (trimmed === project.name) {
+    return true;
+  }
+  if (project.accountName && trimmed.startsWith(`${project.accountName} · ${project.name}`)) {
+    return true;
+  }
+  return trimmed.startsWith(`${project.name} (`);
+}
+
+function entryRowKey(
+  entry: { projectId: string | null; description: string | null },
+  basicItems: string[],
+  projects: TimesheetProjectOption[],
+): string {
   if (entry.projectId) {
-    if (entry.description && entry.description.trim()) {
-      return `${entry.projectId}${TASK_SEP}${entry.description.trim()}`;
+    const project = projects.find((item) => item.id === entry.projectId);
+    const regular = defaultTaskName(project);
+    const description = entry.description?.trim() ?? '';
+    if (!description || description === regular || looksLikeProjectLabel(description, project)) {
+      return projectTaskRowKey(entry.projectId, regular);
     }
-    return entry.projectId;
+    return projectTaskRowKey(entry.projectId, description);
   }
   if (entry.description && basicItems.includes(entry.description)) {
     return `${BASIC_PREFIX}${entry.description}`;
@@ -96,6 +128,7 @@ export function TimesheetDetailPage() {
   const [viewMode, setViewMode] = useState<'day' | 'week' | 'month'>('week');
   const [selectedDay, setSelectedDay] = useState<string>('');
   const [extraRows, setExtraRows] = useState<string[]>([]);
+  const [dismissedRowKeys, setDismissedRowKeys] = useState<string[]>([]);
   const [addProjectId, setAddProjectId] = useState<string>('');
   const [addTaskName, setAddTaskName] = useState<string>('');
   const [savingCell, setSavingCell] = useState<string | null>(null);
@@ -144,6 +177,8 @@ export function TimesheetDetailPage() {
   }
 
   useEffect(() => {
+    setExtraRows([]);
+    setDismissedRowKeys([]);
     void load();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [id]);
@@ -180,24 +215,29 @@ export function TimesheetDetailPage() {
 
   const rowKeys = useMemo(() => {
     const keys = new Set<string>();
-    // Show assigned projects by default
-    for (const p of projects) {
-      keys.add(p.id);
-    }
-    if (sheet) {
-      for (const e of sheet.entries) {
-        keys.add(entryRowKey(e, basicItems));
+    const dismissed = new Set(dismissedRowKeys);
+    for (const project of projects) {
+      const key = projectTaskRowKey(project.id, defaultTaskName(project));
+      if (!dismissed.has(key)) {
+        keys.add(key);
       }
     }
-    for (const k of extraRows) {
-      keys.add(k);
+    if (sheet) {
+      for (const entry of sheet.entries) {
+        const key = entryRowKey(entry, basicItems, projects);
+        if (!dismissed.has(key)) {
+          keys.add(key);
+        }
+      }
     }
-    // If no projects are assigned and no entries exist, default to the first basic item
+    for (const key of extraRows) {
+      keys.add(key);
+    }
     if (keys.size === 0) {
       keys.add(basicItems[0] ? `${BASIC_PREFIX}${basicItems[0]}` : GENERAL_KEY);
     }
     return Array.from(keys);
-  }, [sheet, extraRows, projects, basicItems]);
+  }, [sheet, extraRows, dismissedRowKeys, projects, basicItems]);
 
   async function goToWeek(targetPeriodStart: string) {
     if (!sheet || switchingWeek) {
@@ -237,7 +277,7 @@ export function TimesheetDetailPage() {
     }
     const targetMinutes = Math.round(parsedHours * 60);
     const matchingEntries = sheet.entries.filter(
-      (e) => entryRowKey(e, basicItems) === rowKey && e.workDate === workDate,
+      (e) => entryRowKey(e, basicItems, projects) === rowKey && e.workDate === workDate,
     );
     const currentMinutes = matchingEntries.reduce((sum, e) => sum + e.minutes, 0);
     if (targetMinutes === currentMinutes) {
@@ -259,11 +299,12 @@ export function TimesheetDetailPage() {
       if (targetMinutes > 0) {
         const isBasic = rowKey.startsWith(BASIC_PREFIX);
         const parsed = !isBasic && rowKey !== GENERAL_KEY ? parseProjectRowKey(rowKey) : null;
+        const project = parsed ? projects.find((item) => item.id === parsed.projectId) : undefined;
         const description = isBasic
           ? rowKey.slice(BASIC_PREFIX.length)
           : rowKey === GENERAL_KEY
             ? 'General work'
-            : (parsed?.taskName ?? projectMap.get(parsed?.projectId ?? rowKey) ?? 'Project work');
+            : (parsed?.taskName ?? defaultTaskName(project));
         updated = await api.addTimesheetEntry(updated.id, {
           workDate,
           minutes: targetMinutes,
@@ -289,13 +330,14 @@ export function TimesheetDetailPage() {
     if (!sheet || !editable) return;
     setError(null);
     try {
-      const matchingEntries = sheet.entries.filter((e) => entryRowKey(e, basicItems) === rowKey);
+      const matchingEntries = sheet.entries.filter((e) => entryRowKey(e, basicItems, projects) === rowKey);
       let updated = sheet;
       for (const existing of matchingEntries) {
         updated = await api.removeTimesheetEntry(updated.id, existing.id);
       }
       setSheet(updated);
       setExtraRows((prev) => prev.filter((k) => k !== rowKey));
+      setDismissedRowKeys((prev) => (prev.includes(rowKey) ? prev : [...prev, rowKey]));
       setCellDrafts((prev) => {
         const next = { ...prev };
         for (const k of Object.keys(next)) {
@@ -707,7 +749,7 @@ export function TimesheetDetailPage() {
                     : (projectMap.get(parsed?.projectId ?? rowKey) ?? `Project ${(parsed?.projectId ?? rowKey).slice(0, 6)}`);
                 const rowTask = parsed?.taskName ?? null;
                 const rowMinutes = sheet.entries
-                  .filter((e) => entryRowKey(e, basicItems) === rowKey)
+                  .filter((e) => entryRowKey(e, basicItems, projects) === rowKey)
                   .reduce((sum, e) => sum + e.minutes, 0);
 
                 return (
@@ -728,7 +770,7 @@ export function TimesheetDetailPage() {
                     {weekDays.map((day) => {
                       const cellId = `${rowKey}:${day.date}`;
                       const cellMinutes = sheet.entries
-                        .filter((e) => entryRowKey(e, basicItems) === rowKey && e.workDate === day.date)
+                        .filter((e) => entryRowKey(e, basicItems, projects) === rowKey && e.workDate === day.date)
                         .reduce((sum, e) => sum + e.minutes, 0);
                       const displayValue =
                         cellDrafts[cellId] !== undefined
@@ -809,7 +851,7 @@ export function TimesheetDetailPage() {
                   const val = event.target.value;
                   setAddProjectId(val);
                   const proj = projects.find((p) => p.id === val);
-                  setAddTaskName(proj?.tasks?.[0]?.name ?? '');
+                  setAddTaskName(proj ? defaultTaskName(proj) : '');
                 }}
                 className="h-9 rounded-[10px] border border-border bg-surface px-3 text-[13px] text-fg"
               >
@@ -856,9 +898,10 @@ export function TimesheetDetailPage() {
                   if (!addProjectId) return;
                   const nextKey =
                     !addProjectId.startsWith(BASIC_PREFIX) && addTaskName
-                      ? `${addProjectId}${TASK_SEP}${addTaskName}`
+                      ? projectTaskRowKey(addProjectId, addTaskName)
                       : addProjectId;
                   setExtraRows((prev) => (prev.includes(nextKey) ? prev : [...prev, nextKey]));
+                  setDismissedRowKeys((prev) => prev.filter((key) => key !== nextKey));
                   setAddProjectId('');
                   setAddTaskName('');
                 }}

@@ -42,9 +42,8 @@ import { MembershipService } from './modules/tenancy/membership.service.js';
 import { OrganizationController } from './modules/tenancy/organization.controller.js';
 import { OrganizationService } from './modules/tenancy/organization.service.js';
 import { TenantContextService } from './modules/tenancy/tenant-context.service.js';
-import { createObjectStorageAdapter } from './modules/storage/object-storage.js';
 import { SecretBox } from './modules/storage/secret-box.js';
-import { OBJECT_STORAGE_FACTORY, StorageService } from './modules/storage/storage.service.js';
+import { StorageService } from './modules/storage/storage.service.js';
 import { StorageController } from './modules/storage/storage.controller.js';
 import { SearchController } from './modules/search/search.controller.js';
 import { SearchService } from './modules/search/search.service.js';
@@ -99,7 +98,6 @@ import { AiGatewayService } from './modules/ai/ai-gateway.service.js';
     SearchService,
     AiGatewayService,
     { provide: SecretBox, useFactory: () => new SecretBox(() => loadEnv().STORAGE_ENCRYPTION_KEY) },
-    { provide: OBJECT_STORAGE_FACTORY, useValue: createObjectStorageAdapter },
     AuthGuard,
     PermissionGuard,
     ModuleGuard,

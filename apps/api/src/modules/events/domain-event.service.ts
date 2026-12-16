@@ -1,7 +1,7 @@
 import { Inject, Injectable, Logger, OnModuleDestroy } from '@nestjs/common';
-import { loadEnv, redisConnection } from '@qrew/config';
+import type { Queue } from 'bullmq';
+import { redisOptionsOrNull } from '../../infrastructure/redis-options.js';
 import { JOB_DOMAIN_EVENT, QUEUE_DOMAIN_EVENTS, type DomainEventJob } from '@qrew/types';
-import { Queue } from 'bullmq';
 import { newId } from '../../common/ids.js';
 import { AuditService } from '../audit/audit.service.js';
 
@@ -18,25 +18,10 @@ type DomainEventHandler = (event: DomainEventInput) => Promise<void>;
 export class DomainEventService implements OnModuleDestroy {
   private readonly logger = new Logger(DomainEventService.name);
   private queue: Queue | null = null;
+  private queueReady: Promise<Queue | null> | null = null;
   private readonly handlers: DomainEventHandler[] = [];
 
-  constructor(@Inject(AuditService) private readonly audit: AuditService) {
-    try {
-      const env = loadEnv();
-      this.queue = new Queue(QUEUE_DOMAIN_EVENTS, {
-        connection: {
-          ...redisConnection(env.REDIS_URL),
-          maxRetriesPerRequest: 1,
-          lazyConnect: true,
-          enableOfflineQueue: false,
-        },
-      });
-    } catch (error) {
-      this.logger.warn('domain event queue unavailable', {
-        message: error instanceof Error ? error.message : 'unknown',
-      });
-    }
-  }
+  constructor(@Inject(AuditService) private readonly audit: AuditService) {}
 
   registerHandler(handler: DomainEventHandler) {
     this.handlers.push(handler);
@@ -50,9 +35,10 @@ export class DomainEventService implements OnModuleDestroy {
       resourceType: input.resourceType,
       resourceId: input.resourceId,
     });
-    if (this.queue) {
+    const queue = await this.getQueue();
+    if (queue) {
       try {
-        await this.queue.add(
+        await queue.add(
           JOB_DOMAIN_EVENT,
           {
             organizationId: input.organizationId,
@@ -85,6 +71,30 @@ export class DomainEventService implements OnModuleDestroy {
           message: error instanceof Error ? error.message : 'unknown',
         });
       }
+    }
+  }
+
+  private getQueue(): Promise<Queue | null> {
+    if (!this.queueReady) {
+      this.queueReady = this.openQueue();
+    }
+    return this.queueReady;
+  }
+
+  private async openQueue(): Promise<Queue | null> {
+    const connection = redisOptionsOrNull();
+    if (!connection) {
+      return null;
+    }
+    try {
+      const { Queue } = await import('bullmq');
+      this.queue = new Queue(QUEUE_DOMAIN_EVENTS, { connection });
+      return this.queue;
+    } catch (error) {
+      this.logger.warn('domain event queue unavailable', {
+        message: error instanceof Error ? error.message : 'unknown',
+      });
+      return null;
     }
   }
 

@@ -1,5 +1,6 @@
 import { Injectable, Logger, OnModuleDestroy } from '@nestjs/common';
-import { loadEnv, redisConnection } from '@qrew/config';
+import type { Queue } from 'bullmq';
+import { redisOptionsOrNull } from './redis-options.js';
 import { JOB_SEND_EMAIL, QUEUE_EMAIL } from '@qrew/types';
 import {
   buildInvitationEmail,
@@ -7,7 +8,6 @@ import {
   buildVerificationEmail,
   type MailMessage,
 } from '@qrew/mail';
-import { Queue } from 'bullmq';
 import { newId } from '../common/ids.js';
 
 /**
@@ -19,24 +19,7 @@ import { newId } from '../common/ids.js';
 export class EmailQueueService implements OnModuleDestroy {
   private readonly logger = new Logger(EmailQueueService.name);
   private queue: Queue | null = null;
-
-  constructor() {
-    try {
-      const env = loadEnv();
-      this.queue = new Queue(QUEUE_EMAIL, {
-        connection: {
-          ...redisConnection(env.REDIS_URL),
-          maxRetriesPerRequest: 1,
-          lazyConnect: true,
-          enableOfflineQueue: false,
-        },
-      });
-    } catch (error) {
-      this.logger.warn('email queue unavailable', {
-        message: error instanceof Error ? error.message : 'unknown',
-      });
-    }
-  }
+  private queueReady: Promise<Queue | null> | null = null;
 
   sendVerificationEmail(input: { to: string; name: string; verifyUrl: string }) {
     return this.enqueue(buildVerificationEmail(input));
@@ -51,11 +34,12 @@ export class EmailQueueService implements OnModuleDestroy {
   }
 
   async enqueue(message: MailMessage): Promise<boolean> {
-    if (!this.queue) {
+    const queue = await this.getQueue();
+    if (!queue) {
       return false;
     }
     try {
-      await this.queue.add(JOB_SEND_EMAIL, message, {
+      await queue.add(JOB_SEND_EMAIL, message, {
         jobId: newId(),
         attempts: 5,
         backoff: { type: 'exponential', delay: 5_000 },
@@ -68,6 +52,30 @@ export class EmailQueueService implements OnModuleDestroy {
         message: error instanceof Error ? error.message : 'unknown',
       });
       return false;
+    }
+  }
+
+  private getQueue(): Promise<Queue | null> {
+    if (!this.queueReady) {
+      this.queueReady = this.openQueue();
+    }
+    return this.queueReady;
+  }
+
+  private async openQueue(): Promise<Queue | null> {
+    const connection = redisOptionsOrNull();
+    if (!connection) {
+      return null;
+    }
+    try {
+      const { Queue } = await import('bullmq');
+      this.queue = new Queue(QUEUE_EMAIL, { connection });
+      return this.queue;
+    } catch (error) {
+      this.logger.warn('email queue unavailable', {
+        message: error instanceof Error ? error.message : 'unknown',
+      });
+      return null;
     }
   }
 

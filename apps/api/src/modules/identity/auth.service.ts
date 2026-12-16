@@ -8,7 +8,6 @@ import {
   type AuthSession,
   type InvitationPreview,
 } from '@qrew/types';
-import argon2 from 'argon2';
 import {
   conflict,
   notFound,
@@ -104,7 +103,7 @@ export class AuthService {
     }
 
     const slug = await this.resolveSlug(organizationName, input.slug);
-    const passwordHash = await argon2.hash(input.password);
+    const passwordHash = await hashPassword(input.password);
 
     const user = await this.prisma.user.create({
       data: {
@@ -176,7 +175,7 @@ export class AuthService {
       throw invalid;
     }
 
-    const matches = await argon2.verify(user.passwordHash, password);
+    const matches = await verifyPassword(user.passwordHash, password);
     if (!matches) {
       this.noteLoginFailure(normalized);
       throw invalid;
@@ -358,7 +357,7 @@ export class AuthService {
       throw notFound('Password reset link is invalid or expired.');
     }
 
-    const passwordHash = await argon2.hash(password);
+    const passwordHash = await hashPassword(password);
     const now = new Date();
     await this.prisma.$transaction([
       this.prisma.userActionToken.update({
@@ -470,7 +469,7 @@ export class AuthService {
       throw notFound('Invitation is invalid or expired.');
     }
 
-    const passwordHash = await argon2.hash(password);
+    const passwordHash = await hashPassword(password);
     let user = await this.prisma.user.findUnique({ where: { email: invitation.email } });
     if (!user) {
       user = await this.prisma.user.create({
@@ -543,7 +542,7 @@ export class AuthService {
     modules: string[];
   }) {
     const email = input.email.toLowerCase();
-    const passwordHash = await argon2.hash(input.password);
+    const passwordHash = await hashPassword(input.password);
     const user = await this.prisma.user.create({
       data: {
         id: newId(),
@@ -775,4 +774,14 @@ export class AuthService {
     }
     current.count += 1;
   }
+}
+
+async function hashPassword(password: string) {
+  const argon2 = await import('argon2');
+  return argon2.hash(password);
+}
+
+async function verifyPassword(hash: string, password: string) {
+  const argon2 = await import('argon2');
+  return argon2.verify(hash, password);
 }

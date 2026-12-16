@@ -1,16 +1,11 @@
-import { HttpStatus, Inject, Injectable } from '@nestjs/common';
+import { HttpStatus, Inject, Injectable, Optional } from '@nestjs/common';
 import type { StorageConfigInput, StorageConfigRecord, StorageProviderKey, StorageTestResult } from '@qrew/types';
 import { AppException, conflict, notFound } from '../../common/app.exception.js';
 import { newId } from '../../common/ids.js';
 import { PrismaService } from '../../infrastructure/prisma.service.js';
 import { AuditService } from '../audit/audit.service.js';
 import { SecretBox } from './secret-box.js';
-import {
-  createObjectStorageAdapter,
-  tenantObjectKey,
-  type ObjectStorageAdapter,
-  type ObjectStorageFactory,
-} from './object-storage.js';
+import { tenantObjectKey, type ObjectStorageAdapter, type ObjectStorageFactory } from './object-storage.js';
 import {
   locationFingerprint,
   redactMessage,
@@ -48,8 +43,20 @@ export class StorageService {
     @Inject(PrismaService) private readonly prisma: PrismaService,
     @Inject(AuditService) private readonly audit: AuditService,
     @Inject(SecretBox) private readonly secrets: SecretBox,
-    @Inject(OBJECT_STORAGE_FACTORY) private readonly adapterFor: ObjectStorageFactory = createObjectStorageAdapter,
+    @Optional() @Inject(OBJECT_STORAGE_FACTORY) private readonly adapterFor?: ObjectStorageFactory,
   ) {}
+
+  private async storageAdapter(
+    provider: StorageConfigRecord['provider'],
+    settings: Record<string, string>,
+    credentials: Record<string, string>,
+  ): Promise<ObjectStorageAdapter> {
+    if (this.adapterFor) {
+      return this.adapterFor(provider, settings, credentials);
+    }
+    const { createObjectStorageAdapter } = await import('./object-storage-factory.js');
+    return createObjectStorageAdapter(provider, settings, credentials);
+  }
 
   async getConfig(organizationId: string): Promise<StorageConfigRecord | null> {
     const row = await this.prisma.organizationStorageConfig.findUnique({ where: { organizationId } });
@@ -143,7 +150,7 @@ export class StorageService {
     const testedAt = new Date();
     let result: StorageTestResult;
     try {
-      const adapter = this.adapterFor(config.provider, this.settingsOf(config.settings), credentials);
+      const adapter = await this.storageAdapter(config.provider, this.settingsOf(config.settings), credentials);
       const key = tenantObjectKey(organizationId, 'connection-tests', `${newId()}.txt`);
       const reference = await adapter.put(key, Buffer.from(CONNECTION_TEST_BODY), 'text/plain');
       const stream = await adapter.open(reference);
@@ -193,7 +200,11 @@ export class StorageService {
     }
     return {
       provider: config.provider,
-      adapter: this.adapterFor(config.provider, this.settingsOf(config.settings), this.openCredentials(config.encryptedSecrets)),
+      adapter: await this.storageAdapter(
+        config.provider,
+        this.settingsOf(config.settings),
+        this.openCredentials(config.encryptedSecrets),
+      ),
     };
   }
 

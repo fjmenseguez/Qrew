@@ -134,7 +134,7 @@ The web app and the API can run in a single Vercel project:
 
 - `vercel.json` builds `@qrew/api` and `@qrew/web`, serves `apps/web/dist`, and routes `/api/*` to the Serverless function in `api/index.js` (Nest bootstrap in `api/_bundle/handler.mjs`).
 - Use Supabase Postgres for `DATABASE_URL`.
-- `REDIS_URL` can stay empty. The `worker` is not deployed on Vercel. Scheduled and queued jobs need a separate worker process or Vercel Cron.
+- Leave `REDIS_URL` **empty** on Vercel. A localhost or unreachable Redis URL makes the API hang until `FUNCTION_INVOCATION_TIMEOUT`. The `worker` is not deployed on Vercel.
 
 Environment variables to set in Vercel:
 
@@ -143,7 +143,8 @@ Environment variables to set in Vercel:
 | `NODE_ENV` | `production` |
 | `WEB_ORIGIN` | `https://<your-app>.vercel.app` |
 | `COOKIE_SECURE` | `true` |
-| `DATABASE_URL` | Supabase connection string (pooler) |
+| `DATABASE_URL` | Supabase **Session pooler** URI (`*.pooler.supabase.com`, port `5432`) with `?schema=public`. Do not use `db.*.supabase.co`. |
+| `REDIS_URL` | Leave empty on Vercel. Do not set `redis://localhost:6379`. |
 | `TENANT_NAME`, `TENANT_LOGO_URL`, `AUTH_LOGIN_MODE` | Branding and sign-in mode |
 | `STORAGE_ENCRYPTION_KEY` | Output of `openssl rand -base64 32` |
 | `MAIL_PROVIDER`, `MAIL_FROM`, plus the matching provider key | Transactional email (not `console`) |

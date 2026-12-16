@@ -67,8 +67,26 @@ async function importFromApiDist<T>(relativePath: string): Promise<T> {
 
 type ServerlessHandler = ReturnType<typeof serverless>;
 
+const BOOTSTRAP_DEADLINE_MS = 12_000;
+
 let cachedHandler: ServerlessHandler | null = null;
 let bootstrapError: Error | null = null;
+
+async function withDeadline<T>(work: Promise<T>, ms: number, message: string): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    return await Promise.race([
+      work,
+      new Promise<T>((_, reject) => {
+        timer = setTimeout(() => reject(new Error(message)), ms);
+      }),
+    ]);
+  } finally {
+    if (timer) {
+      clearTimeout(timer);
+    }
+  }
+}
 
 async function getHandler(): Promise<ServerlessHandler> {
   if (cachedHandler) {
@@ -78,22 +96,27 @@ async function getHandler(): Promise<ServerlessHandler> {
     throw bootstrapError;
   }
   try {
+    const started = Date.now();
     wirePrismaGeneratedPath();
+    console.info('[api] prisma engine', process.env.PRISMA_QUERY_ENGINE_LIBRARY ?? 'not found');
     const env = loadEnv();
     const { AppModule } = await importFromApiDist<{ AppModule: new () => unknown }>('app.module.js');
     const { HttpExceptionFilter } = await importFromApiDist<{
       HttpExceptionFilter: new () => import('@nestjs/common').ExceptionFilter;
     }>('common/http-exception.filter.js');
+    console.info('[api] modules imported', `${Date.now() - started}ms`);
 
     const server = express();
     const app = await NestFactory.create(AppModule, new ExpressAdapter(server), {
       cors: { origin: env.WEB_ORIGIN, credentials: true },
+      logger: ['error'],
     });
     app.use(cookieParser());
     app.setGlobalPrefix('api/v1');
     app.useGlobalFilters(new HttpExceptionFilter());
     await app.init();
     cachedHandler = serverless(server);
+    console.info('[api] nest ready', `${Date.now() - started}ms`);
     return cachedHandler;
   } catch (error) {
     bootstrapError = error instanceof Error ? error : new Error(String(error));
@@ -104,7 +127,11 @@ async function getHandler(): Promise<ServerlessHandler> {
 
 export default async function handler(req: express.Request, res: express.Response) {
   try {
-    const run = await getHandler();
+    const run = await withDeadline(
+      getHandler(),
+      BOOTSTRAP_DEADLINE_MS,
+      `API bootstrap exceeded ${BOOTSTRAP_DEADLINE_MS}ms (Redis/BullMQ hang or cold start). Leave REDIS_URL empty on Vercel.`,
+    );
     return run(req, res);
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);

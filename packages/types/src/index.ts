@@ -19,9 +19,12 @@ export const AUTH_PROVIDERS = {
 export type AuthProvider = (typeof AUTH_PROVIDERS)[keyof typeof AUTH_PROVIDERS];
 
 export interface AuthProviderStatus {
-  password: true;
+  password: boolean;
   google: boolean;
   microsoft: boolean;
+  loginMode?: 'ALL' | 'PASSWORD_ONLY' | 'SSO_ONLY';
+  tenantName?: string;
+  tenantLogoUrl?: string | null;
 }
 
 export const MODULE_KEYS = {

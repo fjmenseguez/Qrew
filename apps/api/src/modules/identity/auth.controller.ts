@@ -20,7 +20,19 @@ export class AuthController {
 
   @Get('providers')
   providers() {
-    return { data: this.oauth.status() };
+    const env = loadEnv();
+    const base = this.oauth.status();
+    const loginMode = env.AUTH_LOGIN_MODE;
+    return {
+      data: {
+        password: loginMode !== 'SSO_ONLY',
+        google: loginMode !== 'PASSWORD_ONLY' && base.google,
+        microsoft: loginMode !== 'PASSWORD_ONLY' && base.microsoft,
+        loginMode,
+        tenantName: env.TENANT_NAME,
+        tenantLogoUrl: env.TENANT_LOGO_URL.trim() || null,
+      },
+    };
   }
 
   @Get('oauth/:provider')

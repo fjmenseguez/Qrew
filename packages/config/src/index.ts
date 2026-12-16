@@ -10,8 +10,11 @@ export const envSchema = z.object({
   DATABASE_URL: z
     .string()
     .default('postgresql://qrew:qrew@localhost:5433/qrew?schema=public'),
-  REDIS_URL: z.string().default('redis://localhost:6379'),
+  REDIS_URL: z.string().default(''),
   APP_VERSION: z.string().default('0.0.0'),
+  TENANT_NAME: z.string().default('DISTILLERY'),
+  TENANT_LOGO_URL: z.string().default(''),
+  AUTH_LOGIN_MODE: z.enum(['ALL', 'PASSWORD_ONLY', 'SSO_ONLY']).default('ALL'),
   COOKIE_SECURE: z.coerce.boolean().default(false),
   SESSION_DAYS: z.coerce.number().int().positive().default(7),
   GOOGLE_CLIENT_ID: z.string().default(''),

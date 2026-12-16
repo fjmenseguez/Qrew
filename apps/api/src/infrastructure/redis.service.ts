@@ -5,10 +5,14 @@ import { Redis } from 'ioredis';
 
 @Injectable()
 export class RedisService implements OnModuleDestroy {
-  private readonly client: Redis;
+  private readonly client: Redis | null;
 
   constructor() {
     const env = loadEnv();
+    if (!env.REDIS_URL.trim()) {
+      this.client = null;
+      return;
+    }
     this.client = new Redis({
       ...redisConnection(env.REDIS_URL),
       maxRetriesPerRequest: 1,
@@ -18,6 +22,7 @@ export class RedisService implements OnModuleDestroy {
   }
 
   async ping(): Promise<boolean> {
+    if (!this.client) return false;
     try {
       if (this.client.status === 'wait') {
         await this.client.connect();
@@ -29,6 +34,7 @@ export class RedisService implements OnModuleDestroy {
   }
 
   async hasWorkerHeartbeat(): Promise<boolean> {
+    if (!this.client) return false;
     try {
       if (this.client.status === 'wait') {
         await this.client.connect();
@@ -41,6 +47,7 @@ export class RedisService implements OnModuleDestroy {
   }
 
   async incrementWindow(key: string, windowSeconds: number): Promise<number | null> {
+    if (!this.client) return null;
     try {
       if (this.client.status === 'wait') {
         await this.client.connect();
@@ -56,6 +63,6 @@ export class RedisService implements OnModuleDestroy {
   }
 
   async onModuleDestroy() {
-    this.client.disconnect();
+    this.client?.disconnect();
   }
 }

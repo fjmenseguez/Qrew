@@ -10,7 +10,7 @@ const repoRoot = resolve(apiRoot, '../..');
 
 for (const file of [resolve(repoRoot, '.env'), resolve(apiRoot, '.env')]) {
   if (existsSync(file)) {
-    loadDotenv({ path: file, override: true });
+    loadDotenv({ path: file, override: false });
     break;
   }
 }

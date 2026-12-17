@@ -20,6 +20,7 @@ import { newId } from '../../common/ids.js';
 import { paginationMeta, parsePage } from '../../common/pagination.js';
 import { PrismaService } from '../../infrastructure/prisma.service.js';
 import { DomainEventService } from '../events/domain-event.service.js';
+import { normalizeCountryCode } from '../timesheets/holiday-country.js';
 
 const STATUSES = ['ACTIVE', 'BENCH', 'LEAVE', 'TERMINATED'] as const;
 const EMPLOYMENT = ['FULL_TIME', 'CONTRACT'] as const;
@@ -772,6 +773,10 @@ export class TalentService implements OnModuleInit {
       ...(body.department !== undefined ? { department: this.optionalString(body.department) ?? null } : {}),
       ...(body.managerUserId !== undefined ? { managerUserId: this.optionalString(body.managerUserId) ?? null } : {}),
       ...(body.location !== undefined ? { location: this.optionalString(body.location) ?? null } : {}),
+      ...(body.country !== undefined
+        ? { country: normalizeCountryCode(this.optionalString(body.country)) }
+        : {}),
+      ...(body.region !== undefined ? { region: this.optionalString(body.region) ?? null } : {}),
       ...(body.timezone !== undefined ? { timezone: this.optionalString(body.timezone) ?? null } : {}),
       ...(this.optionalEnum(body.employmentType, EMPLOYMENT, 'employmentType')
         ? { employmentType: this.optionalEnum(body.employmentType, EMPLOYMENT, 'employmentType') }
@@ -857,6 +862,8 @@ export class TalentService implements OnModuleInit {
     department: string | null;
     managerUserId: string | null;
     location: string | null;
+    country: string | null;
+    region: string | null;
     timezone: string | null;
     employmentType: string;
     hireDate: Date | null;
@@ -936,6 +943,8 @@ export class TalentService implements OnModuleInit {
       seniority: row.seniority,
       managerUserId: row.managerUserId,
       location: row.location,
+      country: row.country,
+      region: row.region,
       timezone: row.timezone,
       monthlyHoursCapacity: row.monthlyHoursCapacity,
       clientBillRate:

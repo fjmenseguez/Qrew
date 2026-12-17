@@ -188,7 +188,7 @@ export function AppShell() {
             {searchOpen && searchQuery.trim().length >= 2 ? (
               <div
                 role="listbox"
-                className="absolute left-0 right-0 top-11 z-50 max-h-80 overflow-y-auto rounded-[16px] border border-border bg-surface p-1.5 shadow-sm"
+                className="absolute left-0 right-0 top-11 z-50 max-h-80 overflow-y-auto rounded-[16px] border border-border bg-surface p-1.5 shadow-card"
               >
                 {searching ? (
                   <p className="px-3 py-2 text-[12px] text-fg-muted">Searching…</p>
@@ -234,7 +234,7 @@ export function AppShell() {
             onClick={() => setMenuOpen((open) => !open)}
             aria-expanded={menuOpen}
           >
-            <span className="flex h-8 w-8 items-center justify-center rounded-full bg-success text-[12px] font-semibold text-white">
+            <span className="flex h-8 w-8 items-center justify-center rounded-full bg-success text-[12px] font-semibold text-on-brand">
               {initials}
             </span>
             <span className="pr-2 text-left text-[13px] font-medium text-fg">{session.user.name}</span>
@@ -289,8 +289,8 @@ export function AppShell() {
                   return [
                     'flex items-center gap-2 rounded-[10px] px-3 py-2 text-[13px] font-medium transition-colors duration-150',
                     active
-                      ? 'bg-[var(--bg-sidebar-active)] text-[var(--brand)]'
-                      : 'text-[var(--nav-navy)] hover:bg-[var(--bg-muted)]',
+                      ? 'bg-sidebar-active text-brand'
+                      : 'text-nav hover:bg-muted',
                   ].join(' ');
                 }}
               >
@@ -311,8 +311,8 @@ export function AppShell() {
                   [
                     'flex items-center gap-2 rounded-[10px] px-3 py-2 text-[13px] font-medium transition-colors duration-150',
                     isActive
-                      ? 'bg-[var(--bg-sidebar-active)] text-[var(--brand)]'
-                      : 'text-[var(--nav-navy)] hover:bg-[var(--bg-muted)]',
+                      ? 'bg-sidebar-active text-brand'
+                      : 'text-nav hover:bg-muted',
                   ].join(' ')
                 }
               >

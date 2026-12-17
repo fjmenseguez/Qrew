@@ -4,6 +4,7 @@ import { ApiClientError } from '@qrew/api-client';
 import type { AuthProviderStatus } from '@qrew/types';
 import { Button } from '@qrew/ui';
 import { PasswordInput } from '../components/password-input.js';
+import { GoogleMark, MicrosoftMark, SsoButton } from '../components/sso-marks.js';
 import { api } from '../lib/api.js';
 import { useSession } from '../lib/session.js';
 
@@ -95,26 +96,24 @@ export function RegisterPage() {
         {ssoEnabled ? (
           <div className="mt-6 grid gap-2">
             {providers.google ? (
-              <Button
-                variant="secondary"
-                className="w-full"
+              <SsoButton
                 onClick={() => {
                   window.location.href = api.oauthStartPath('google');
                 }}
               >
+                <GoogleMark />
                 Continue with Google
-              </Button>
+              </SsoButton>
             ) : null}
             {providers.microsoft ? (
-              <Button
-                variant="secondary"
-                className="w-full"
+              <SsoButton
                 onClick={() => {
                   window.location.href = api.oauthStartPath('microsoft');
                 }}
               >
+                <MicrosoftMark />
                 Continue with Microsoft
-              </Button>
+              </SsoButton>
             ) : null}
             <div className="relative my-2 text-center">
               <span className="absolute inset-x-0 top-1/2 border-t border-border" />

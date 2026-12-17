@@ -161,6 +161,17 @@ export class AuthController {
     return { data: await this.auth.sessionFromToken(token) };
   }
 
+  @Get('profile')
+  @UseGuards(AuthGuard)
+  @ApiOperation({ summary: 'General directory fields for the signed-in employee. Compensation is never returned.' })
+  async profile(@Req() request: Request) {
+    const context = getRequestContext(request);
+    if (!context) {
+      throw unauthenticated();
+    }
+    return { data: await this.auth.myProfile(context.userId, context.organizationId) };
+  }
+
   @Post('organization')
   @UseGuards(AuthGuard)
   async switchOrganization(

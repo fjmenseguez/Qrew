@@ -7,6 +7,7 @@ import {
   SESSION_COOKIE,
   type AuthSession,
   type InvitationPreview,
+  type MyProfileRecord,
 } from '@qrew/types';
 import {
   conflict,
@@ -23,6 +24,7 @@ import { AuditService } from '../audit/audit.service.js';
 import { EntitlementService } from '../entitlements/entitlement.service.js';
 import { TenantContextService } from '../tenancy/tenant-context.service.js';
 import { provisionOrganization } from '../tenancy/provision-organization.js';
+import { holidaySourceCountries, normalizeCountryCode, normalizeCountryList } from '../timesheets/holiday-country.js';
 import { isValidSlug, slugifyOrganizationName, withSlugSuffix } from './slug.js';
 
 const LOGIN_WINDOW_MS = 15 * 60 * 1000;
@@ -707,6 +709,87 @@ export class AuthService {
       },
     });
     return token;
+  }
+
+  async myProfile(userId: string, organizationId: string): Promise<MyProfileRecord> {
+    const session = await this.sessionPayload(userId, organizationId);
+    const user = await this.prisma.user.findUniqueOrThrow({
+      where: { id: userId },
+      select: { id: true, email: true, name: true },
+    });
+    const [talent, calendars] = await Promise.all([
+      this.prisma.talentProfile.findFirst({
+        where: {
+          organizationId,
+          deletedAt: null,
+          OR: [{ userId }, { email: user.email }],
+        },
+        select: {
+          jobTitle: true,
+          department: true,
+          seniority: true,
+          location: true,
+          country: true,
+          region: true,
+          timezone: true,
+          employmentType: true,
+          status: true,
+          hireDate: true,
+          managerUserId: true,
+          holidayCalendar: { select: { name: true, countries: true, memberCountries: true } },
+        },
+      }),
+      this.prisma.organizationHolidayCalendar.findMany({
+        where: { organizationId },
+        select: { name: true, countries: true, memberCountries: true },
+      }),
+    ]);
+    let managerName: string | null = null;
+    if (talent?.managerUserId) {
+      const manager = await this.prisma.user.findUnique({
+        where: { id: talent.managerUserId },
+        select: { name: true },
+      });
+      managerName = manager?.name ?? null;
+    }
+    const holidayCountries = holidaySourceCountries({
+      employeeCountry: talent?.country,
+      location: talent?.location,
+      assigned: talent?.holidayCalendar ?? null,
+      calendars,
+    });
+    const employeeCountry =
+      normalizeCountryCode(talent?.country) ?? normalizeCountryCode(talent?.location);
+    const matchedGroup = calendars.find((calendar) => {
+      if (talent?.holidayCalendar?.name === calendar.name) {
+        return true;
+      }
+      if (!employeeCountry) {
+        return false;
+      }
+      return (
+        normalizeCountryList(calendar.memberCountries).includes(employeeCountry) ||
+        normalizeCountryCode(calendar.name) === employeeCountry
+      );
+    });
+    return {
+      name: session.user.name,
+      email: session.user.email,
+      roles: session.membership.roles,
+      jobTitle: talent?.jobTitle ?? null,
+      department: talent?.department ?? null,
+      seniority: talent?.seniority ?? null,
+      location: talent?.location ?? null,
+      country: talent?.country ?? null,
+      region: talent?.region ?? null,
+      timezone: talent?.timezone ?? null,
+      employmentType: talent?.employmentType ?? null,
+      status: talent?.status ?? null,
+      hireDate: talent?.hireDate ? talent.hireDate.toISOString().slice(0, 10) : null,
+      managerName,
+      holidayGroupName: talent?.holidayCalendar?.name ?? matchedGroup?.name ?? null,
+      holidayCountries,
+    };
   }
 
   private async sessionPayload(userId: string, organizationId: string): Promise<AuthSession> {

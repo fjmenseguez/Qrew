@@ -105,7 +105,7 @@ export class TimesheetController {
   @ApiOperation({ summary: 'Create or update a holiday country group (e.g. Peru uses US holidays)' })
   async saveHolidayCalendar(
     @CurrentContext() context: RequestContext,
-    @Body() body: { id?: string; name?: string; countries?: string[] },
+    @Body() body: { id?: string; name?: string; countries?: string[]; memberCountries?: string[] },
   ) {
     return { data: await this.timesheets.saveHolidayCalendar(context.organizationId, context.userId, body) };
   }

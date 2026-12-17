@@ -4,6 +4,7 @@ import { ApiClientError } from '@qrew/api-client';
 import { Button } from '@qrew/ui';
 import { api } from '../lib/api.js';
 import { useSession } from '../lib/session.js';
+import { SettingsSection } from './settings-section.js';
 
 export function TimesheetBasicItemsCard() {
   const { session } = useSession();
@@ -47,15 +48,12 @@ export function TimesheetBasicItemsCard() {
   }
 
   return (
-    <article className="mt-4 rounded-[16px] border border-border bg-surface p-5">
-      <h2 className="text-[15px] font-semibold text-fg">Timesheet basic items</h2>
-      <p className="mt-1 text-[13px] text-fg-secondary">
-        Standard non-project categories available to all employees with the{' '}
-        <code className="text-fg">timesheets.employee_loader</code> permission (e.g. PTO, Holiday, Internal).
-      </p>
-
+    <SettingsSection
+      title="Timesheet basic items"
+      helper="Standard non-project categories for employees with timesheets.employee_loader (PTO, Holiday, Internal)."
+    >
       {error ? (
-        <p role="alert" className="mt-3 text-[13px] text-danger">
+        <p role="alert" className="text-[13px] text-danger">
           {error}
         </p>
       ) : null}
@@ -99,6 +97,6 @@ export function TimesheetBasicItemsCard() {
           </Button>
         </form>
       ) : null}
-    </article>
+    </SettingsSection>
   );
 }

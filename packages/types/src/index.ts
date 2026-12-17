@@ -947,6 +947,8 @@ export interface TalentRecord extends TalentListItem {
   seniority: string | null;
   managerUserId: string | null;
   location: string | null;
+  country: string | null;
+  region: string | null;
   timezone: string | null;
   monthlyHoursCapacity: number;
   clientBillRate: number | null;
@@ -1434,6 +1436,26 @@ export interface AuthSession {
   features: string[];
 }
 
+/** Directory fields the signed-in employee can see in Settings. Compensation is omitted. */
+export interface MyProfileRecord {
+  name: string;
+  email: string;
+  roles: string[];
+  jobTitle: string | null;
+  department: string | null;
+  seniority: string | null;
+  location: string | null;
+  country: string | null;
+  region: string | null;
+  timezone: string | null;
+  employmentType: string | null;
+  status: string | null;
+  hireDate: string | null;
+  managerName: string | null;
+  holidayGroupName: string | null;
+  holidayCountries: string[];
+}
+
 export interface MemberRecord {
   id: string;
   userId: string;
@@ -1565,10 +1587,17 @@ export interface IntegrationSaveInput {
   secrets?: Record<string, string>;
 }
 
+export interface IntegrationTestResult {
+  ok: boolean;
+  testedAt: string;
+  message: string;
+}
+
 export interface HolidayCalendarRecord {
   id: string;
   name: string;
   countries: string[];
+  memberCountries: string[];
 }
 
 export interface TimesheetQuickWeekResult {

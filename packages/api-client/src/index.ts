@@ -5,14 +5,17 @@ import type {
   AuditRecord,
   AuthProviderStatus,
   AuthSession,
+  MyProfileRecord,
   GlobalSearchResult,
   InvitationPreview,
   PublicCareersJob,
   PublicCareersResponse,
   HolidayCalendarRecord,
   HumandImportResult,
+  IntegrationProviderKey,
   IntegrationRecord,
   IntegrationSaveInput,
+  IntegrationTestResult,
   OrganizationHolidayRecord,
   TimesheetMonthGrid,
   TimesheetMonthSummary,
@@ -186,6 +189,7 @@ export function createApiClient(baseUrl: string) {
       }),
     logout: () => request<{ ok: boolean }>('/auth/logout', { method: 'POST' }),
     me: () => request<AuthSession>('/auth/me'),
+    myProfile: () => request<MyProfileRecord>('/auth/profile'),
     organization: () => request<OrganizationProfile>('/organization'),
     updateOrganization: (patch: Partial<OrganizationProfile>) =>
       request<OrganizationProfile>('/organization', {
@@ -278,6 +282,8 @@ export function createApiClient(baseUrl: string) {
         method: 'PUT',
         body: JSON.stringify(body),
       }),
+    testIntegration: (provider: IntegrationProviderKey) =>
+      request<IntegrationTestResult>(`/integrations/${provider}/test`, { method: 'POST' }),
     uploadResumeFile: (candidateId: string, file: File, isPrimary = false) => {
       const form = new FormData();
       form.append('file', file);
@@ -675,7 +681,12 @@ export function createApiClient(baseUrl: string) {
     deleteHoliday: (holidayId: string) =>
       request<{ ok: boolean }>(`/timesheets/holidays/${holidayId}`, { method: 'DELETE' }),
     listHolidayCalendars: () => request<HolidayCalendarRecord[]>('/timesheets/holiday-calendars'),
-    saveHolidayCalendar: (body: { id?: string; name: string; countries: string[] }) =>
+    saveHolidayCalendar: (body: {
+      id?: string;
+      name: string;
+      countries: string[];
+      memberCountries: string[];
+    }) =>
       request<HolidayCalendarRecord[]>('/timesheets/holiday-calendars', {
         method: 'PUT',
         body: JSON.stringify(body),

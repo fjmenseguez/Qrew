@@ -23,6 +23,7 @@ import { paginationMeta, parsePage } from '../../common/pagination.js';
 import type { RequestContext } from '../../common/request-context.js';
 import { PrismaService } from '../../infrastructure/prisma.service.js';
 import { DomainEventService } from '../events/domain-event.service.js';
+import { holidaySourceCountries, normalizeCountryList } from './holiday-country.js';
 
 const STATUSES = ['DRAFT', 'SUBMITTED', 'APPROVED', 'REJECTED'] as const;
 const MAX_MINUTES_PER_DAY = 12 * 60;
@@ -379,18 +380,40 @@ export class TimesheetService {
     periodStart: Date,
     periodEnd: Date,
   ) {
-    const talent = await this.prisma.talentProfile.findFirst({
-      where: { id: talentProfileId, organizationId, deletedAt: null },
-      select: { holidayCalendar: { select: { countries: true } } },
-    });
-    const countries = talent?.holidayCalendar?.countries ?? [];
+    const countries = await this.holidayCountriesForTalent(organizationId, talentProfileId);
+    if (countries.length === 0) {
+      return [];
+    }
     return this.prisma.organizationHoliday.findMany({
       where: {
         organizationId,
         date: { gte: periodStart, lte: periodEnd },
-        ...(countries.length > 0 ? { OR: [{ country: { in: countries } }, { country: null }] } : {}),
+        country: { in: countries },
       },
       orderBy: { date: 'asc' },
+    });
+  }
+
+  private async holidayCountriesForTalent(organizationId: string, talentProfileId: string): Promise<string[]> {
+    const [talent, calendars] = await Promise.all([
+      this.prisma.talentProfile.findFirst({
+        where: { id: talentProfileId, organizationId, deletedAt: null },
+        select: {
+          country: true,
+          location: true,
+          holidayCalendar: { select: { name: true, countries: true, memberCountries: true } },
+        },
+      }),
+      this.prisma.organizationHolidayCalendar.findMany({
+        where: { organizationId },
+        select: { name: true, countries: true, memberCountries: true },
+      }),
+    ]);
+    return holidaySourceCountries({
+      employeeCountry: talent?.country,
+      location: talent?.location,
+      assigned: talent?.holidayCalendar ?? null,
+      calendars,
     });
   }
 
@@ -511,10 +534,7 @@ export class TimesheetService {
         },
         select: { workDate: true, minutes: true, description: true, timesheetId: true },
       }),
-      this.prisma.organizationHoliday.findMany({
-        where: { organizationId: context.organizationId, date: { gte: monthStart, lte: monthEnd } },
-        select: { date: true, name: true },
-      }),
+      this.holidaysForTalent(context.organizationId, talentProfileId, monthStart, monthEnd),
       this.prisma.timesheet.findMany({
         where: {
           organizationId: context.organizationId,
@@ -561,10 +581,10 @@ export class TimesheetService {
     });
     if (rows.length === 0) {
       const defaults = [
-        { name: 'United States', countries: ['US'] },
-        { name: 'Argentina', countries: ['AR'] },
-        { name: 'Mexico', countries: ['MX'] },
-        { name: 'Peru (US holidays)', countries: ['US'] },
+        { name: 'United States', countries: ['US'], memberCountries: ['US'] },
+        { name: 'Argentina', countries: ['AR'], memberCountries: ['AR'] },
+        { name: 'Mexico', countries: ['MX'], memberCountries: ['MX'] },
+        { name: 'Peru', countries: ['US'], memberCountries: ['PE'] },
       ];
       for (const item of defaults) {
         await this.prisma.organizationHolidayCalendar.create({
@@ -573,6 +593,7 @@ export class TimesheetService {
             organizationId,
             name: item.name,
             countries: item.countries,
+            memberCountries: item.memberCountries,
             createdBy: actorUserId ?? null,
             updatedBy: actorUserId ?? null,
           },
@@ -582,22 +603,47 @@ export class TimesheetService {
         where: { organizationId },
         orderBy: { name: 'asc' },
       });
+    } else if (!rows.some((row) => row.memberCountries.includes('PE') || /peru/i.test(row.name))) {
+      await this.prisma.organizationHolidayCalendar.create({
+        data: {
+          id: newId(),
+          organizationId,
+          name: 'Peru',
+          countries: ['US'],
+          memberCountries: ['PE'],
+          createdBy: actorUserId ?? null,
+          updatedBy: actorUserId ?? null,
+        },
+      });
+      rows = await this.prisma.organizationHolidayCalendar.findMany({
+        where: { organizationId },
+        orderBy: { name: 'asc' },
+      });
     }
-    return rows.map((row) => ({ id: row.id, name: row.name, countries: row.countries }));
+    return rows.map((row) => ({
+      id: row.id,
+      name: row.name,
+      countries: row.countries,
+      memberCountries: row.memberCountries,
+    }));
   }
 
   async saveHolidayCalendar(
     organizationId: string,
     actorUserId: string,
-    body: { id?: string; name?: string; countries?: string[] },
+    body: { id?: string; name?: string; countries?: string[]; memberCountries?: string[] },
   ): Promise<HolidayCalendarRecord[]> {
     const name = (body.name ?? '').trim();
-    const countries = [...new Set((body.countries ?? []).map((code) => code.trim().toUpperCase()).filter(Boolean))];
+    const countries = normalizeCountryList(body.countries ?? []);
+    const memberCountries = normalizeCountryList(body.memberCountries ?? []);
     if (!name) {
       throw validationError('Calendar name is required.');
     }
+    if (memberCountries.length === 0) {
+      throw validationError('Select at least one employee country (PE, AR, MX, US, …).');
+    }
     if (countries.length === 0) {
-      throw validationError('Select at least one country code (US, AR, MX, …).');
+      throw validationError('Select at least one holiday country code (US, AR, MX, …).');
     }
     if (body.id) {
       const existing = await this.prisma.organizationHolidayCalendar.findFirst({
@@ -608,7 +654,7 @@ export class TimesheetService {
       }
       await this.prisma.organizationHolidayCalendar.update({
         where: { id: body.id },
-        data: { name, countries, updatedBy: actorUserId },
+        data: { name, countries, memberCountries, updatedBy: actorUserId },
       });
     } else {
       await this.prisma.organizationHolidayCalendar.create({
@@ -617,6 +663,7 @@ export class TimesheetService {
           organizationId,
           name,
           countries,
+          memberCountries,
           createdBy: actorUserId,
           updatedBy: actorUserId,
         },
@@ -681,7 +728,7 @@ export class TimesheetService {
       id: r.id,
       date: r.date.toISOString().slice(0, 10),
       name: r.name,
-      country: r.country,
+      country: r.country || null,
     }));
   }
 
@@ -691,7 +738,7 @@ export class TimesheetService {
     body: { holidays?: Array<{ date: string; name: string; country?: string }>; preset?: string; year?: number },
   ): Promise<OrganizationHolidayRecord[]> {
     const year = body.year && Number.isFinite(body.year) ? Math.round(body.year) : new Date().getUTCFullYear();
-    const toInsert: Array<{ date: string; name: string; country: string | null }> = [];
+    const toInsert: Array<{ date: string; name: string; country: string }> = [];
 
     if (body.preset) {
       const preset = body.preset.trim().toUpperCase();
@@ -741,7 +788,7 @@ export class TimesheetService {
         toInsert.push({
           date: h.date.trim(),
           name,
-          country: h.country?.trim().toUpperCase() || null,
+          country: normalizeCountryList([h.country ?? ''])[0] ?? '',
         });
       }
     }
@@ -751,16 +798,20 @@ export class TimesheetService {
     }
 
     for (const item of toInsert) {
+      if (!item.country) {
+        throw validationError('Country is required so holidays for different countries can share the same date and name.');
+      }
       const date = this.requireDate(item.date, 'date');
       await this.prisma.organizationHoliday.upsert({
         where: {
-          organizationId_date_name: {
+          organizationId_date_name_country: {
             organizationId,
             date,
             name: item.name,
+            country: item.country,
           },
         },
-        update: { country: item.country },
+        update: {},
         create: {
           id: newId(),
           organizationId,
@@ -847,12 +898,6 @@ export class TimesheetService {
       throw validationError('Provide at least one Humand time-off entry.');
     }
 
-    const holidays = await this.prisma.organizationHoliday.findMany({
-      where: { organizationId },
-      select: { date: true },
-    });
-    const holidaySet = new Set(holidays.map((h) => h.date.toISOString().slice(0, 10)));
-
     let importedDays = 0;
     const touchedSheets = new Set<string>();
     const skipped: HumandImportResult['skipped'] = [];
@@ -880,6 +925,8 @@ export class TimesheetService {
       }
 
       const label = row.type?.trim() && /sick/i.test(row.type) ? 'Sick Leave' : 'PTO / Vacation';
+      const profileHolidays = await this.holidaysForTalent(organizationId, profile.id, start, end);
+      const holidaySet = new Set(profileHolidays.map((h) => h.date.toISOString().slice(0, 10)));
 
       for (let d = new Date(start); d <= end; d.setUTCDate(d.getUTCDate() + 1)) {
         const dow = d.getUTCDay();

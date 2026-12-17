@@ -5,12 +5,23 @@ import { ApiClientError } from '@qrew/api-client';
 import { Button } from '@qrew/ui';
 import { api } from '../lib/api.js';
 import { useSession } from '../lib/session.js';
+import { SettingsSection } from './settings-section.js';
+
+const INPUT = 'h-9 rounded-[10px] border border-border bg-surface px-3 text-[13px] text-fg';
+
+function parseCodes(value: string): string[] {
+  return value
+    .split(/[\s,]+/)
+    .map((code) => code.trim().toUpperCase())
+    .filter(Boolean);
+}
 
 export function HolidayCalendarsCard() {
   const { session } = useSession();
   const canManage = session?.permissions.includes(PERMISSIONS.SETTINGS_UPDATE) ?? false;
   const [calendars, setCalendars] = useState<HolidayCalendarRecord[]>([]);
-  const [name, setName] = useState('Peru (US holidays)');
+  const [name, setName] = useState('Peru');
+  const [memberCountries, setMemberCountries] = useState('PE');
   const [countries, setCountries] = useState('US');
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -32,10 +43,8 @@ export function HolidayCalendarsCard() {
       setCalendars(
         await api.saveHolidayCalendar({
           name: name.trim(),
-          countries: countries
-            .split(/[\s,]+/)
-            .map((code) => code.trim().toUpperCase())
-            .filter(Boolean),
+          memberCountries: parseCodes(memberCountries),
+          countries: parseCodes(countries),
         }),
       );
     } catch (cause) {
@@ -46,18 +55,19 @@ export function HolidayCalendarsCard() {
   }
 
   return (
-    <article className="rounded-[16px] border border-border bg-surface p-5">
-      <h2 className="text-[14px] font-semibold text-fg">Holiday country groups</h2>
-      <p className="mt-1 text-[13px] text-fg-secondary">
-        People are assigned a group, not a single country. Example: Peru uses the US holiday calendar.
-      </p>
-      {error ? <p className="mt-3 text-[13px] text-danger">{error}</p> : null}
-      <ul className="mt-4 divide-y divide-border text-[13px]">
+    <SettingsSection
+      title="Holiday country groups"
+      helper="Match employee countries to the holiday catalog they should see. Example: employees in PE use US organization holidays."
+    >
+      {error ? <p className="text-[13px] text-danger">{error}</p> : null}
+      <ul className="mt-3 divide-y divide-border text-[13px]">
         {calendars.map((calendar) => (
           <li key={calendar.id} className="flex items-center justify-between py-2">
             <span>
               <span className="font-medium text-fg">{calendar.name}</span>
-              <span className="ml-2 text-fg-muted">{calendar.countries.join(', ')}</span>
+              <span className="ml-2 text-fg-muted">
+                {calendar.memberCountries.join(', ') || '—'} → {calendar.countries.join(', ')}
+              </span>
             </span>
             {canManage ? (
               <button
@@ -85,20 +95,27 @@ export function HolidayCalendarsCard() {
             value={name}
             onChange={(event) => setName(event.target.value)}
             placeholder="Group name"
-            className="h-9 flex-1 rounded-[10px] border border-border bg-surface px-3 text-[13px] text-fg"
+            className={`${INPUT} flex-1`}
+          />
+          <input
+            required
+            value={memberCountries}
+            onChange={(event) => setMemberCountries(event.target.value)}
+            placeholder="Employee countries (PE)"
+            className={`${INPUT} w-52`}
           />
           <input
             required
             value={countries}
             onChange={(event) => setCountries(event.target.value)}
-            placeholder="Country codes (US, AR)"
-            className="h-9 w-48 rounded-[10px] border border-border bg-surface px-3 text-[13px] text-fg"
+            placeholder="Holiday catalog (US)"
+            className={`${INPUT} w-44`}
           />
           <Button type="submit" disabled={busy}>
             Add group
           </Button>
         </form>
       ) : null}
-    </article>
+    </SettingsSection>
   );
 }

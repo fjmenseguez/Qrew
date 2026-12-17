@@ -1,4 +1,4 @@
-import { Body, Controller, Get, Inject, Put, UseGuards } from '@nestjs/common';
+import { Body, Controller, Get, Inject, Param, Post, Put, UseGuards } from '@nestjs/common';
 import { ApiBody, ApiOperation, ApiTags } from '@nestjs/swagger';
 import type { IntegrationSaveInput } from '@qrew/types';
 import { PERMISSIONS } from '@qrew/types';
@@ -42,5 +42,12 @@ export class IntegrationsController {
     return {
       data: await this.integrations.save(context.organizationId, context.userId, body),
     };
+  }
+
+  @Post(':provider/test')
+  @RequirePermission(PERMISSIONS.SETTINGS_API_KEYS)
+  @ApiOperation({ summary: 'Test Humand, Google SSO, or DistiBot using the saved tenant credentials.' })
+  async test(@CurrentContext() context: RequestContext, @Param('provider') provider: string) {
+    return { data: await this.integrations.test(context.organizationId, provider) };
   }
 }

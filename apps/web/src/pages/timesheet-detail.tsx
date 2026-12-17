@@ -787,7 +787,7 @@ export function TimesheetDetailPage() {
                     <td className="px-4 py-3 font-medium text-fg">
                       <span>{rowLabel}</span>
                       {rowTask && rowTask !== rowLabel ? (
-                        <span className="ml-2 rounded-full border border-border bg-surface-subtle px-2 py-0.5 text-[11px] font-normal text-fg-secondary">
+                        <span className="ml-2 rounded-full border border-border bg-muted px-2 py-0.5 text-[11px] font-normal text-fg-secondary">
                           {rowTask}
                         </span>
                       ) : null}

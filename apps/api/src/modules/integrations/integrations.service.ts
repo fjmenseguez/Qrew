@@ -1,9 +1,11 @@
 import { Inject, Injectable } from '@nestjs/common';
+import { loadEnv } from '@qrew/config';
 import {
   INTEGRATION_PROVIDERS,
   type IntegrationProviderKey,
   type IntegrationRecord,
   type IntegrationSaveInput,
+  type IntegrationTestResult,
 } from '@qrew/types';
 import { validationError } from '../../common/app.exception.js';
 import { newId } from '../../common/ids.js';
@@ -104,6 +106,28 @@ export class IntegrationsService {
     return null;
   }
 
+  async test(organizationId: string, provider: string): Promise<IntegrationTestResult> {
+    if (!isProvider(provider)) {
+      throw validationError('Unknown integration.');
+    }
+    const testedAt = new Date().toISOString();
+    try {
+      const message =
+        provider === INTEGRATION_PROVIDERS.GOOGLE_SSO
+          ? await this.testGoogleSso(organizationId)
+          : provider === INTEGRATION_PROVIDERS.HUMAND
+            ? await this.testHumand(organizationId)
+            : await this.testDistibot(organizationId);
+      return { ok: true, testedAt, message };
+    } catch (error) {
+      return {
+        ok: false,
+        testedAt,
+        message: error instanceof Error ? error.message : 'Connection test failed.',
+      };
+    }
+  }
+
   async sendDistibotReminder(organizationId: string, text: string): Promise<boolean> {
     const row = await this.prisma.organizationIntegration.findUnique({
       where: { organizationId_provider: { organizationId, provider: 'DISTIBOT' } },
@@ -126,6 +150,132 @@ export class IntegrationsService {
       body: JSON.stringify({ text }),
     });
     return response.ok;
+  }
+
+  private async testGoogleSso(organizationId: string): Promise<string> {
+    const row = await this.requireRow(organizationId, INTEGRATION_PROVIDERS.GOOGLE_SSO);
+    const settings = this.asStringMap(row.settings);
+    const secrets = this.readSecrets(row.encryptedSecrets);
+    const clientId = settings.clientId?.trim() || secrets.clientId?.trim() || '';
+    const clientSecret = secrets.clientSecret?.trim() || '';
+    if (!clientId || !clientSecret) {
+      throw new Error('Save a Google Client ID and Client secret first.');
+    }
+    const redirectUri = `${loadEnv().WEB_ORIGIN.replace(/\/$/, '')}/api/v1/auth/oauth/google/callback`;
+    const body = new URLSearchParams({
+      client_id: clientId,
+      client_secret: clientSecret,
+      grant_type: 'authorization_code',
+      code: 'qrew-connection-test',
+      redirect_uri: redirectUri,
+    });
+    const response = await this.fetchJson('https://oauth2.googleapis.com/token', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+      body,
+    });
+    const errorCode = typeof response.json.error === 'string' ? response.json.error : '';
+    if (response.status === 401 || errorCode === 'invalid_client') {
+      throw new Error('Google rejected the client ID or secret.');
+    }
+    if (errorCode === 'redirect_uri_mismatch') {
+      throw new Error(
+        `Google redirect_uri mismatch. Add this exact URI in Google Cloud: ${redirectUri}`,
+      );
+    }
+    if (errorCode === 'invalid_grant' || errorCode === 'invalid_request' || response.status < 500) {
+      return `Google accepted the OAuth client. Use redirect URI ${redirectUri}`;
+    }
+    throw new Error('Google token endpoint did not accept this client.');
+  }
+
+  private async testHumand(organizationId: string): Promise<string> {
+    const row = await this.requireRow(organizationId, INTEGRATION_PROVIDERS.HUMAND);
+    const settings = this.asStringMap(row.settings);
+    const secrets = this.readSecrets(row.encryptedSecrets);
+    const apiKey = secrets.apiKey?.trim() || '';
+    const base = (settings.baseUrl?.trim() || 'https://api.humand.co').replace(/\/$/, '');
+    if (!apiKey) {
+      throw new Error('Save a Humand API key first.');
+    }
+    const headers = {
+      Authorization: `Bearer ${apiKey}`,
+      'x-api-key': apiKey,
+      Accept: 'application/json',
+    };
+    const urls = [`${base}/v1/me`, `${base}/me`, base];
+    let lastStatus = 0;
+    for (const url of urls) {
+      const response = await this.fetchJson(url, { method: 'GET', headers });
+      lastStatus = response.status;
+      if (response.status === 401 || response.status === 403) {
+        throw new Error('Humand rejected the API key.');
+      }
+      if (response.status >= 200 && response.status < 500) {
+        return `Humand reachable at ${base} (HTTP ${response.status}).`;
+      }
+    }
+    throw new Error(`Humand did not respond successfully (HTTP ${lastStatus || 'network error'}).`);
+  }
+
+  private async testDistibot(organizationId: string): Promise<string> {
+    const row = await this.requireRow(organizationId, INTEGRATION_PROVIDERS.DISTIBOT);
+    const settings = this.asStringMap(row.settings);
+    const webhookUrl = settings.webhookUrl?.trim();
+    if (!webhookUrl) {
+      throw new Error('Save a DistiBot webhook URL first.');
+    }
+    const secrets = this.readSecrets(row.encryptedSecrets);
+    const response = await this.fetchJson(webhookUrl, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        ...(secrets.apiKey ? { Authorization: `Bearer ${secrets.apiKey}` } : {}),
+      },
+      body: JSON.stringify({ text: 'Qrew connection test: DistiBot webhook is configured.' }),
+    });
+    if (response.status >= 200 && response.status < 300) {
+      return `DistiBot webhook accepted the test message (HTTP ${response.status}).`;
+    }
+    throw new Error(`DistiBot webhook returned HTTP ${response.status}.`);
+  }
+
+  private async requireRow(organizationId: string, provider: IntegrationProviderKey) {
+    const row = await this.prisma.organizationIntegration.findUnique({
+      where: { organizationId_provider: { organizationId, provider } },
+    });
+    if (!row) {
+      throw new Error('Save this integration before testing.');
+    }
+    return row;
+  }
+
+  private async fetchJson(
+    url: string,
+    init: RequestInit,
+  ): Promise<{ status: number; json: Record<string, unknown> }> {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 8_000);
+    try {
+      const response = await fetch(url, { ...init, signal: controller.signal });
+      let json: Record<string, unknown> = {};
+      try {
+        const parsed = (await response.json()) as unknown;
+        if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+          json = parsed as Record<string, unknown>;
+        }
+      } catch {
+        json = {};
+      }
+      return { status: response.status, json };
+    } catch (error) {
+      if (error instanceof Error && error.name === 'AbortError') {
+        throw new Error('Connection timed out after 8 seconds.');
+      }
+      throw new Error(error instanceof Error ? error.message : 'Network error.');
+    } finally {
+      clearTimeout(timer);
+    }
   }
 
   private toRecord(

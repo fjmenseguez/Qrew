@@ -206,7 +206,7 @@ export function KanbanBoard<T>({
                       onClick={() => activate(item)}
                       onKeyDown={(event) => onCardKeyDown(item, event)}
                       className={cn(
-                        'cursor-grab select-none rounded-[16px] border border-border border-l-4 bg-surface p-3 shadow-[var(--shadow)] active:cursor-grabbing',
+                        'cursor-grab select-none rounded-[16px] border border-border border-l-4 bg-surface p-3 shadow-card active:cursor-grabbing',
                         RAIL_BORDER[column.rail] ?? 'border-l-info',
                         dragging ? 'opacity-50' : 'opacity-100',
                         draggingId ? 'pointer-events-none' : null,

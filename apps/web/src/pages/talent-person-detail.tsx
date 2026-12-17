@@ -121,14 +121,43 @@ export function TalentPersonDetailPage() {
           className="h-10 rounded-[10px] border border-border px-3 text-[14px]"
         />
         <select
+          value={person.country ?? ''}
+          onChange={(event) => setPerson({ ...person, country: event.target.value || null })}
+          className="h-10 rounded-[10px] border border-border px-3 text-[14px]"
+        >
+          <option value="">Country</option>
+          <option value="US">United States</option>
+          <option value="AR">Argentina</option>
+          <option value="MX">Mexico</option>
+          <option value="PE">Peru</option>
+        </select>
+        <input
+          placeholder="Region"
+          value={person.region ?? ''}
+          onChange={(event) => setPerson({ ...person, region: event.target.value })}
+          className="h-10 rounded-[10px] border border-border px-3 text-[14px]"
+        />
+        <input
+          placeholder="Country (PE, AR, MX, US)"
+          value={person.country ?? ''}
+          onChange={(event) => setPerson({ ...person, country: event.target.value.trim() || null })}
+          className="h-10 rounded-[10px] border border-border px-3 text-[14px]"
+        />
+        <input
+          placeholder="Region"
+          value={person.region ?? ''}
+          onChange={(event) => setPerson({ ...person, region: event.target.value || null })}
+          className="h-10 rounded-[10px] border border-border px-3 text-[14px]"
+        />
+        <select
           value={person.holidayCalendarId ?? ''}
           onChange={(event) => setPerson({ ...person, holidayCalendarId: event.target.value || null })}
           className="h-10 rounded-[10px] border border-border px-3 text-[14px]"
         >
-          <option value="">Holiday group (all countries)</option>
+          <option value="">Holiday calendar (auto from country)</option>
           {calendars.map((calendar) => (
             <option key={calendar.id} value={calendar.id}>
-              {calendar.name} ({calendar.countries.join(', ')})
+              {calendar.name} ({calendar.memberCountries.join(', ')} → {calendar.countries.join(', ')})
             </option>
           ))}
         </select>

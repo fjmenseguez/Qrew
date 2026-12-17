@@ -512,14 +512,15 @@ model OrganizationIntegration {
 }
 
 model OrganizationHolidayCalendar {
-  id             String   @id @db.Uuid
-  organizationId String   @map("organization_id") @db.Uuid
-  name           String
-  countries      String[]
-  createdAt      DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
-  createdBy      String?  @map("created_by") @db.Uuid
-  updatedAt      DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
-  updatedBy      String?  @map("updated_by") @db.Uuid
+  id              String   @id @db.Uuid
+  organizationId  String   @map("organization_id") @db.Uuid
+  name            String
+  countries       String[]
+  memberCountries String[] @default([]) @map("member_countries")
+  createdAt       DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  createdBy       String?  @map("created_by") @db.Uuid
+  updatedAt       DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+  updatedBy       String?  @map("updated_by") @db.Uuid
 
   organization Organization   @relation(fields: [organizationId], references: [id], onDelete: Cascade)
   talent       TalentProfile[]
@@ -1071,6 +1072,8 @@ model TalentProfile {
   department      String?
   managerUserId   String?         @map("manager_user_id") @db.Uuid
   location        String?
+  country         String?
+  region          String?
   timezone        String?
   holidayCalendarId     String?   @map("holiday_calendar_id") @db.Uuid
   timesheetCopyLastWeek Boolean   @default(false) @map("timesheet_copy_last_week")
@@ -1626,13 +1629,13 @@ model OrganizationHoliday {
   organizationId String   @map("organization_id") @db.Uuid
   date           DateTime @db.Date
   name           String
-  country        String?
+  country        String   @default("")
   createdAt      DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
   createdBy      String?  @map("created_by") @db.Uuid
 
   organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
 
-  @@unique([organizationId, date, name])
+  @@unique([organizationId, date, name, country], map: "organization_holidays_org_date_name_country_key")
   @@index([organizationId, date])
   @@map("organization_holidays")
 }

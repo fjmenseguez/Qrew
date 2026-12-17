@@ -4,6 +4,7 @@ import { PERMISSIONS, STORAGE_PROVIDERS, type StorageConfigRecord, type StorageP
 import { Button } from '@qrew/ui';
 import { api } from '../lib/api.js';
 import { useSession } from '../lib/session.js';
+import { SettingsSection } from './settings-section.js';
 
 interface FieldSpec {
   name: string;
@@ -179,28 +180,23 @@ export function StorageSettingsCard() {
   const definition = FIELDS[provider];
   const testedOk = config?.lastTestOk === true;
 
-  return (
-    <article className="mt-4 rounded-[16px] border border-border bg-surface px-5 py-4" aria-labelledby="storage-heading">
-      <div className="flex flex-wrap items-start justify-between gap-3">
-        <div>
-          <h2 id="storage-heading" className="text-[14px] font-semibold text-fg">
-            File storage
-          </h2>
-          <p className="mt-1 text-[13px] text-fg-secondary">
-            Where original candidate resumes are stored. Credentials are encrypted and never shown again.
-          </p>
-        </div>
-        {config && !loading ? (
-          <span
-            className={`rounded-full border px-2.5 py-1 text-[12px] ${
-              testedOk ? 'border-border text-success' : 'border-border text-fg-secondary'
-            }`}
-          >
-            {testedOk ? 'Connected' : config.lastTestOk === false ? 'Test failed' : 'Not tested'}
-          </span>
-        ) : null}
-      </div>
+  const statusBadge =
+    config && !loading ? (
+      <span
+        className={`rounded-full border px-2.5 py-1 text-[12px] ${
+          testedOk ? 'border-border text-success' : 'border-border text-fg-secondary'
+        }`}
+      >
+        {testedOk ? 'Connected' : config.lastTestOk === false ? 'Test failed' : 'Not tested'}
+      </span>
+    ) : null;
 
+  return (
+    <SettingsSection
+      title="File storage"
+      helper="Where original candidate resumes are stored. Credentials are encrypted and never shown again."
+      trailing={statusBadge}
+    >
       {error ? (
         <p role="alert" className="mt-3 text-[13px] text-danger">
           {error}
@@ -353,6 +349,6 @@ export function StorageSettingsCard() {
       {!canManage && !config && !loading ? (
         <p className="mt-3 text-[12px] text-fg-muted">Ask an administrator to configure file storage.</p>
       ) : null}
-    </article>
+    </SettingsSection>
   );
 }

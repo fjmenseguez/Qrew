@@ -3,6 +3,7 @@ import type { HumandImportResult, OrganizationHolidayRecord } from '@qrew/types'
 import { ApiClientError } from '@qrew/api-client';
 import { Button } from '@qrew/ui';
 import { api } from '../lib/api.js';
+import { SettingsSection } from './settings-section.js';
 
 export function TimesheetHolidaysCard() {
   const currentYear = new Date().getUTCFullYear();
@@ -44,18 +45,19 @@ export function TimesheetHolidaysCard() {
 
   async function onAddHoliday(event: FormEvent) {
     event.preventDefault();
-    if (!date || !name.trim()) return;
+    if (!date || !name.trim() || !country.trim()) return;
     setBusy(true);
     setError(null);
     try {
       setHolidays(
         await api.preloadHolidays({
           year,
-          holidays: [{ date, name: name.trim(), country: country.trim() || undefined }],
+          holidays: [{ date, name: name.trim(), country: country.trim() }],
         }),
       );
       setDate('');
       setName('');
+      setCountry('');
     } catch (cause) {
       setError(cause instanceof ApiClientError ? cause.message : 'Unable to add holiday.');
     } finally {
@@ -100,34 +102,29 @@ export function TimesheetHolidaysCard() {
   }
 
   return (
-    <div className="space-y-4">
-      <article className="rounded-[16px] border border-border bg-surface p-5">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <div>
-            <h2 className="text-[14px] font-semibold text-fg">Organization Holidays</h2>
-            <p className="mt-1 text-[13px] text-fg-secondary">
-              Preload company holidays so employees can apply them directly to their weekly timesheets.
-            </p>
-          </div>
-          <div className="flex items-center gap-2">
-            <input
-              type="number"
-              min={2020}
-              max={2035}
-              value={year}
-              onChange={(e) => setYear(Number(e.target.value) || currentYear)}
-              className="h-9 w-24 rounded-[10px] border border-border bg-surface px-3 text-[13px] text-fg"
-            />
-            <Button type="button" variant="secondary" disabled={busy} onClick={() => void onPreset('US')}>
-              + US {year}
-            </Button>
-            <Button type="button" variant="secondary" disabled={busy} onClick={() => void onPreset('AR')}>
-              + AR {year}
-            </Button>
-            <Button type="button" variant="secondary" disabled={busy} onClick={() => void onPreset('MX')}>
-              + MX {year}
-            </Button>
-          </div>
+    <>
+      <SettingsSection
+        title="Organization holidays"
+        helper="Preload holidays per country (AR and MX can share a date but different names). Timesheets use each employee's country and holiday groups."
+      >
+        <div className="flex flex-wrap items-center justify-end gap-2">
+          <input
+            type="number"
+            min={2020}
+            max={2035}
+            value={year}
+            onChange={(e) => setYear(Number(e.target.value) || currentYear)}
+            className="h-9 w-24 rounded-[10px] border border-border bg-surface px-3 text-[13px] text-fg"
+          />
+          <Button type="button" variant="secondary" disabled={busy} onClick={() => void onPreset('US')}>
+            + US {year}
+          </Button>
+          <Button type="button" variant="secondary" disabled={busy} onClick={() => void onPreset('AR')}>
+            + AR {year}
+          </Button>
+          <Button type="button" variant="secondary" disabled={busy} onClick={() => void onPreset('MX')}>
+            + MX {year}
+          </Button>
         </div>
 
         {error ? <p className="mt-3 text-[13px] text-danger">{error}</p> : null}
@@ -148,10 +145,11 @@ export function TimesheetHolidaysCard() {
             className="h-9 flex-1 rounded-[10px] border border-border bg-surface px-3 text-[13px] text-fg"
           />
           <input
-            placeholder="Country (e.g. US)"
+            required
+            placeholder="Country (US, AR, MX)"
             value={country}
             onChange={(e) => setCountry(e.target.value)}
-            className="h-9 w-32 rounded-[10px] border border-border bg-surface px-3 text-[13px] text-fg"
+            className="h-9 w-36 rounded-[10px] border border-border bg-surface px-3 text-[13px] text-fg"
           />
           <Button type="submit" disabled={busy}>
             Add holiday
@@ -180,16 +178,13 @@ export function TimesheetHolidaysCard() {
             ))}
           </ul>
         )}
-      </article>
+      </SettingsSection>
 
-      <article className="rounded-[16px] border border-border bg-surface p-5">
-        <h2 className="text-[14px] font-semibold text-fg">Import Vacations from Humand</h2>
-        <p className="mt-1 text-[13px] text-fg-secondary">
-          Paste CSV rows exported from Humand (<code>email,startDate,endDate,type</code>). Weekends and preloaded
-          holidays are skipped automatically.
-        </p>
-
-        <form onSubmit={onImportHumand} className="mt-3 space-y-3">
+      <SettingsSection
+        title="Import vacations from Humand"
+        helper="Paste CSV rows (email,startDate,endDate,type). Weekends and holidays for that employee's calendar are skipped."
+      >
+        <form onSubmit={onImportHumand} className="space-y-3">
           <textarea
             rows={4}
             placeholder={'jane@company.com,2026-12-21,2026-12-24,Vacation\njohn@company.com,2026-12-28,2026-12-30,Sick Leave'}
@@ -218,7 +213,7 @@ export function TimesheetHolidaysCard() {
             ) : null}
           </div>
         ) : null}
-      </article>
-    </div>
+      </SettingsSection>
+    </>
   );
 }

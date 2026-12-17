@@ -1,3 +1,4 @@
+/* Distillery Pulse / Invoice Hub — 07-ui-ux.md. Feature code uses semantic Tailwind, never these hex values. */
 :root {
   --bg-canvas: #eef3f9;
   --bg-sidebar: #f3f6fb;
@@ -85,6 +86,7 @@
   --font-sans: var(--qrew-font-sans);
   --radius-card: var(--qrew-radius-card);
   --radius-control: var(--qrew-radius-control);
+  --shadow-card: var(--shadow);
 }
 
 html,
@@ -103,6 +105,30 @@ body {
 
 button,
 input,
-select {
+select,
+textarea {
   font-family: inherit;
+}
+
+input,
+select,
+textarea {
+  accent-color: var(--brand);
+}
+
+input::placeholder,
+textarea::placeholder {
+  color: var(--text-muted);
+}
+
+:where(
+  input:not([type='checkbox']):not([type='radio']):not([type='file']):not([type='hidden']):not(
+      [type='range']
+    ):not([type='color']):not([type='button']):not([type='submit']):not([type='reset']),
+  select,
+  textarea
+):focus-visible {
+  outline: 2px solid var(--brand);
+  outline-offset: 0;
+  border-color: var(--brand);
 }

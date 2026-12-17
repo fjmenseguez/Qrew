@@ -4,11 +4,13 @@ import {
   PERMISSIONS,
   type IntegrationProviderKey,
   type IntegrationRecord,
+  type IntegrationTestResult,
 } from '@qrew/types';
 import { ApiClientError } from '@qrew/api-client';
 import { Button } from '@qrew/ui';
 import { api } from '../lib/api.js';
 import { useSession } from '../lib/session.js';
+import { SettingsSection } from './settings-section.js';
 
 const INPUT = 'h-9 w-full rounded-[10px] border border-border bg-surface px-3 text-[13px] text-fg disabled:opacity-60';
 
@@ -51,6 +53,8 @@ export function IntegrationsSettingsCard() {
   );
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState<string | null>(null);
+  const [testing, setTesting] = useState<string | null>(null);
+  const [tests, setTests] = useState<Partial<Record<IntegrationProviderKey, IntegrationTestResult>>>({});
 
   useEffect(() => {
     void api
@@ -98,21 +102,36 @@ export function IntegrationsSettingsCard() {
     }
   }
 
+  async function onTest(provider: IntegrationProviderKey) {
+    if (!canManage) {
+      return;
+    }
+    setTesting(provider);
+    setError(null);
+    try {
+      const result = await api.testIntegration(provider);
+      setTests((current) => ({ ...current, [provider]: result }));
+    } catch (cause) {
+      setError(cause instanceof ApiClientError ? cause.message : 'Unable to test integration.');
+    } finally {
+      setTesting(null);
+    }
+  }
+
   if (!session?.permissions.includes(PERMISSIONS.SETTINGS_READ)) {
     return null;
   }
 
   return (
-    <article className="mt-4 rounded-[16px] border border-border bg-surface px-5 py-4">
-      <h2 className="text-[14px] font-semibold text-fg">Tenant integrations</h2>
-      <p className="mt-1 text-[13px] text-fg-secondary">
-        Keys are stored per organization and visible only to admins. Secrets are write-only.
-      </p>
-      {error ? <p className="mt-3 text-[13px] text-danger">{error}</p> : null}
+    <SettingsSection
+      title="Tenant integrations"
+      helper="Keys are stored per organization and visible only to admins. Secrets are write-only."
+    >
+      {error ? <p className="text-[13px] text-danger">{error}</p> : null}
       {rows === null ? (
-        <div className="mt-4 h-24 animate-pulse rounded-[10px] bg-muted" />
+        <div className="h-24 animate-pulse rounded-[10px] bg-muted" />
       ) : (
-        <div className="mt-4 space-y-4">
+        <div className="space-y-4">
           {CATALOG.map((item) => {
             const row = rows.find((entry) => entry.provider === item.provider);
             const draft = drafts[item.provider] ?? { settings: {}, secrets: {}, enabled: false };
@@ -189,10 +208,25 @@ export function IntegrationsSettingsCard() {
                     </label>
                   ))}
                 </div>
+                {tests[item.provider] ? (
+                  <p
+                    className={`mt-3 text-[13px] ${tests[item.provider]?.ok ? 'text-success' : 'text-danger'}`}
+                  >
+                    {tests[item.provider]?.message}
+                  </p>
+                ) : null}
                 {canManage ? (
-                  <div className="mt-3">
-                    <Button type="submit" disabled={saving === item.provider}>
+                  <div className="mt-3 flex flex-wrap gap-2">
+                    <Button type="submit" disabled={saving === item.provider || testing === item.provider}>
                       {saving === item.provider ? 'Saving…' : 'Save'}
+                    </Button>
+                    <Button
+                      type="button"
+                      variant="secondary"
+                      disabled={saving === item.provider || testing === item.provider}
+                      onClick={() => void onTest(item.provider)}
+                    >
+                      {testing === item.provider ? 'Testing…' : 'Test connection'}
                     </Button>
                   </div>
                 ) : null}
@@ -201,6 +235,6 @@ export function IntegrationsSettingsCard() {
           })}
         </div>
       )}
-    </article>
+    </SettingsSection>
   );
 }

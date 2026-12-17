@@ -6,6 +6,8 @@ import { Button } from '@qrew/ui';
 import { api } from '../lib/api.js';
 import { HolidayCalendarsCard } from './holiday-calendars-card.js';
 import { IntegrationsSettingsCard } from './integrations-settings-card.js';
+import { MyProfileCard } from './my-profile-card.js';
+import { SettingsSection } from './settings-section.js';
 import { StorageSettingsCard } from './storage-settings-card.js';
 import { TimesheetBasicItemsCard } from './timesheet-basic-items-card.js';
 import { TimesheetHolidaysCard } from './timesheet-holidays-card.js';
@@ -72,20 +74,20 @@ export function SettingsPage() {
 
       {error ? <p className="mt-3 text-[13px] text-danger">{error}</p> : null}
 
-      <article className="mt-4 rounded-[16px] border border-border bg-surface px-5 py-4">
-        <h2 className="text-[14px] font-semibold text-fg">Organization</h2>
-        <p className="mt-1 text-[13px] text-fg-secondary">
+      <MyProfileCard />
+
+      <SettingsSection title="Organization">
+        <p className="text-[13px] text-fg-secondary">
           {organization?.name} · {organization?.slug} · {organization?.timezone} ·{' '}
           {organization?.currency}
         </p>
-      </article>
+      </SettingsSection>
 
-      <article className="mt-4 rounded-[16px] border border-border bg-surface px-5 py-4">
-        <h2 className="text-[14px] font-semibold text-fg">Modules</h2>
-        <p className="mt-1 text-[13px] text-fg-secondary">
-          CORE is always on. Optional modules are entitlements, not plan names.
-        </p>
-        <ul className="mt-4 divide-y divide-border">
+      <SettingsSection
+        title="Modules"
+        helper="CORE is always on. Optional modules are entitlements, not plan names."
+      >
+        <ul className="divide-y divide-border">
           {(modules ?? []).map((module) => (
             <li key={module.key} className="flex items-center justify-between py-3">
               <div>
@@ -110,17 +112,16 @@ export function SettingsPage() {
             </li>
           ))}
         </ul>
-      </article>
+      </SettingsSection>
 
-      <article className="mt-4 rounded-[16px] border border-border bg-surface px-5 py-4">
-        <h2 className="text-[14px] font-semibold text-fg">Features</h2>
-        <p className="mt-1 text-[13px] text-fg-secondary">
-          Optional capabilities inside enabled modules. Business code checks feature keys, not plan names.
-        </p>
+      <SettingsSection
+        title="Features"
+        helper="Optional capabilities inside enabled modules. Business code checks feature keys, not plan names."
+      >
         {(features ?? []).length === 0 ? (
-          <p className="mt-4 text-[13px] text-fg-secondary">Enable an optional module to configure its features.</p>
+          <p className="text-[13px] text-fg-secondary">Enable an optional module to configure its features.</p>
         ) : (
-          <ul className="mt-4 divide-y divide-border">
+          <ul className="divide-y divide-border">
             {(features ?? []).map((feature) => (
               <li key={feature.key} className="flex items-center justify-between py-3">
                 <div>
@@ -156,7 +157,7 @@ export function SettingsPage() {
             ))}
           </ul>
         )}
-      </article>
+      </SettingsSection>
 
       <IntegrationsSettingsCard />
       <StorageSettingsCard />
@@ -165,16 +166,10 @@ export function SettingsPage() {
       <TimesheetHolidaysCard />
 
       {canKeys ? (
-        <article className="mt-4 rounded-[16px] border border-border bg-surface px-5 py-4">
-          <h2 className="text-[14px] font-semibold text-fg">API keys</h2>
-          <p className="mt-1 text-[13px] text-fg-secondary">
-            For external apps. Send <code className="text-[12px]">Authorization: Bearer</code> or{' '}
-            <code className="text-[12px]">X-Api-Key</code>. The secret is shown once. OpenAPI lives at{' '}
-            <a className="text-brand" href="http://localhost:3001/api/docs" target="_blank" rel="noreferrer">
-              /api/docs
-            </a>
-            .
-          </p>
+        <SettingsSection
+          title="API keys"
+          helper="For external apps. Send Authorization: Bearer or X-Api-Key. The secret is shown once."
+        >
           {createdToken ? (
             <p className="mt-3 break-all rounded-[10px] border border-border bg-muted px-3 py-2 text-[12px] text-fg">
               {createdToken}
@@ -239,7 +234,7 @@ export function SettingsPage() {
               </li>
             ))}
           </ul>
-        </article>
+        </SettingsSection>
       ) : null}
     </section>
   );

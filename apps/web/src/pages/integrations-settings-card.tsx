@@ -2,6 +2,7 @@ import { FormEvent, useEffect, useState } from 'react';
 import {
   INTEGRATION_PROVIDERS,
   PERMISSIONS,
+  type HumandSyncResult,
   type IntegrationProviderKey,
   type IntegrationRecord,
   type IntegrationTestResult,
@@ -24,9 +25,15 @@ const CATALOG: Array<{
   {
     provider: INTEGRATION_PROVIDERS.HUMAND,
     title: 'Humand',
-    help: 'API key for employees, salaries, managers, departments, accounts, projects, holidays, and time off. Sync jobs use this tenant key.',
-    settings: [{ name: 'baseUrl', label: 'API base URL', placeholder: 'https://api.humand.co' }],
-    secrets: [{ name: 'apiKey', label: 'API key' }],
+    help: 'Daily 08:00 ART cron. Employees (including monthly salary) and approved time-off can be toggled separately. Salary is visible only to Admin, Manager, and Recruiter.',
+    settings: [
+      {
+        name: 'baseUrl',
+        label: 'API base URL',
+        placeholder: 'https://api-prod.humand.co/public/api/v1',
+      },
+    ],
+    secrets: [{ name: 'apiKey', label: 'API key (Authorization: Basic …)' }],
   },
   {
     provider: INTEGRATION_PROVIDERS.GOOGLE_SSO,
@@ -54,7 +61,10 @@ export function IntegrationsSettingsCard() {
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState<string | null>(null);
   const [testing, setTesting] = useState<string | null>(null);
+  const [syncing, setSyncing] = useState(false);
   const [tests, setTests] = useState<Partial<Record<IntegrationProviderKey, IntegrationTestResult>>>({});
+  const [humandSync, setHumandSync] = useState<HumandSyncResult | null>(null);
+  const [employeeSearch, setEmployeeSearch] = useState('');
 
   useEffect(() => {
     void api
@@ -116,6 +126,27 @@ export function IntegrationsSettingsCard() {
     } finally {
       setTesting(null);
     }
+  }
+
+  async function onSyncHumand(search?: string) {
+    if (!canManage) {
+      return;
+    }
+    setSyncing(true);
+    setError(null);
+    try {
+      const result = await api.syncHumand(search?.trim() ? { search: search.trim() } : {});
+      setHumandSync(result);
+    } catch (cause) {
+      setError(cause instanceof ApiClientError ? cause.message : 'Unable to sync Humand.');
+    } finally {
+      setSyncing(false);
+    }
+  }
+
+  function jobOn(settings: Record<string, string>, key: string) {
+    const value = (settings[key] ?? 'true').toLowerCase();
+    return value !== 'false' && value !== '0' && value !== 'off';
   }
 
   if (!session?.permissions.includes(PERMISSIONS.SETTINGS_READ)) {
@@ -208,6 +239,77 @@ export function IntegrationsSettingsCard() {
                     </label>
                   ))}
                 </div>
+                {item.provider === INTEGRATION_PROVIDERS.HUMAND ? (
+                  <div className="mt-3 space-y-3">
+                    <div className="flex flex-wrap gap-4 text-[12px] text-fg-secondary">
+                      <label className="flex items-center gap-2">
+                        <input
+                          type="checkbox"
+                          disabled={!canManage}
+                          checked={jobOn(draft.settings, 'jobEmployeesEnabled')}
+                          onChange={(event) =>
+                            setDrafts((current) => ({
+                              ...current,
+                              [item.provider]: {
+                                ...draft,
+                                settings: {
+                                  ...draft.settings,
+                                  jobEmployeesEnabled: event.target.checked ? 'true' : 'false',
+                                },
+                              },
+                            }))
+                          }
+                        />
+                        Daily employee job
+                      </label>
+                      <label className="flex items-center gap-2">
+                        <input
+                          type="checkbox"
+                          disabled={!canManage}
+                          checked={jobOn(draft.settings, 'jobTimeOffEnabled')}
+                          onChange={(event) =>
+                            setDrafts((current) => ({
+                              ...current,
+                              [item.provider]: {
+                                ...draft,
+                                settings: {
+                                  ...draft.settings,
+                                  jobTimeOffEnabled: event.target.checked ? 'true' : 'false',
+                                },
+                              },
+                            }))
+                          }
+                        />
+                        Daily time-off job
+                      </label>
+                    </div>
+                    <div className="flex flex-wrap gap-2">
+                      <input
+                        disabled={!canManage}
+                        placeholder="Sync one person (search=federico or email)"
+                        value={employeeSearch}
+                        onChange={(event) => setEmployeeSearch(event.target.value)}
+                        className={`${INPUT} max-w-md`}
+                      />
+                      <Button
+                        type="button"
+                        variant="secondary"
+                        disabled={!canManage || syncing || !employeeSearch.trim()}
+                        onClick={() => void onSyncHumand(employeeSearch)}
+                      >
+                        {syncing ? 'Syncing…' : 'Sync this employee'}
+                      </Button>
+                    </div>
+                  </div>
+                ) : null}
+                {item.provider === INTEGRATION_PROVIDERS.HUMAND && (row?.settings.lastSyncAt || humandSync) ? (
+                  <p className="mt-3 text-[13px] text-fg-secondary">
+                    {humandSync?.message ?? row?.settings.lastSyncMessage ?? 'Last Humand sync'}{' '}
+                    {row?.settings.lastSyncAt ? (
+                      <span className="text-fg-muted">({row.settings.lastSyncAt})</span>
+                    ) : null}
+                  </p>
+                ) : null}
                 {tests[item.provider] ? (
                   <p
                     className={`mt-3 text-[13px] ${tests[item.provider]?.ok ? 'text-success' : 'text-danger'}`}
@@ -217,17 +319,30 @@ export function IntegrationsSettingsCard() {
                 ) : null}
                 {canManage ? (
                   <div className="mt-3 flex flex-wrap gap-2">
-                    <Button type="submit" disabled={saving === item.provider || testing === item.provider}>
+                    <Button
+                      type="submit"
+                      disabled={saving === item.provider || testing === item.provider || syncing}
+                    >
                       {saving === item.provider ? 'Saving…' : 'Save'}
                     </Button>
                     <Button
                       type="button"
                       variant="secondary"
-                      disabled={saving === item.provider || testing === item.provider}
+                      disabled={saving === item.provider || testing === item.provider || syncing}
                       onClick={() => void onTest(item.provider)}
                     >
                       {testing === item.provider ? 'Testing…' : 'Test connection'}
                     </Button>
+                    {item.provider === INTEGRATION_PROVIDERS.HUMAND ? (
+                      <Button
+                        type="button"
+                        variant="secondary"
+                        disabled={saving === item.provider || testing === item.provider || syncing}
+                        onClick={() => void onSyncHumand()}
+                      >
+                        {syncing ? 'Syncing…' : 'Sync now'}
+                      </Button>
+                    ) : null}
                   </div>
                 ) : null}
               </form>

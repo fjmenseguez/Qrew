@@ -28,6 +28,8 @@ export const envSchema = z.object({
   MAIL_WEBHOOK_URL: z.string().default(''),
   // Base64-encoded 32-byte key (openssl rand -base64 32). Seals organization storage credentials.
   STORAGE_ENCRYPTION_KEY: z.string().default(''),
+  // Vercel Cron sends Authorization: Bearer <CRON_SECRET> to /api/v1/cron/humand-sync.
+  CRON_SECRET: z.string().default(''),
   // AI Gateway (disabled by default in v1; prepared for future LLM providers).
   AI_GATEWAY_ENABLED: z.coerce.boolean().default(false),
   AI_PROVIDER: z.string().default(''),

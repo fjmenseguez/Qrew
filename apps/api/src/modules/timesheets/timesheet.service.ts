@@ -914,88 +914,118 @@ export class TimesheetService {
     const skipped: HumandImportResult['skipped'] = [];
 
     for (const row of entries) {
-      const email = row.email?.trim().toLowerCase();
-      if (!email || !row.startDate || !row.endDate) {
-        skipped.push({ email: email || '(missing)', reason: 'Missing email, startDate, or endDate.' });
-        continue;
-      }
-      const profile = await this.prisma.talentProfile.findFirst({
-        where: { organizationId, email, deletedAt: null },
-        select: { id: true },
+      const result = await this.applyLeaveRange(organizationId, actorUserId, {
+        email: row.email,
+        startDate: row.startDate,
+        endDate: row.endDate,
+        type: row.type,
+        minutes: 480,
       });
-      if (!profile) {
-        skipped.push({ email, reason: 'Employee email not found in Talent.' });
-        continue;
+      importedDays += result.importedDays;
+      for (const id of result.timesheetIds) {
+        touchedSheets.add(id);
       }
-
-      const start = this.requireDate(row.startDate, 'startDate');
-      const end = this.requireDate(row.endDate, 'endDate');
-      if (end < start) {
-        skipped.push({ email, reason: 'endDate is before startDate.' });
-        continue;
-      }
-
-      const label = row.type?.trim() && /sick/i.test(row.type) ? 'Sick Leave' : 'PTO / Vacation';
-      const profileHolidays = await this.holidaysForTalent(organizationId, profile.id, start, end);
-      const holidaySet = new Set(profileHolidays.map((h) => h.date.toISOString().slice(0, 10)));
-
-      for (let d = new Date(start); d <= end; d.setUTCDate(d.getUTCDate() + 1)) {
-        const dow = d.getUTCDay();
-        if (dow === 0 || dow === 6) continue;
-        const iso = d.toISOString().slice(0, 10);
-        if (holidaySet.has(iso)) continue;
-
-        const workDate = new Date(`${iso}T00:00:00.000Z`);
-        const periodStart = this.startOfWeek(workDate);
-        const periodEnd = new Date(periodStart);
-        periodEnd.setUTCDate(periodEnd.getUTCDate() + 6);
-
-        let sheet = await this.prisma.timesheet.findFirst({
-          where: { organizationId, talentProfileId: profile.id, periodStart },
-          select: { id: true, status: true },
-        });
-        if (!sheet) {
-          sheet = await this.prisma.timesheet.create({
-            data: {
-              id: newId(),
-              organizationId,
-              talentProfileId: profile.id,
-              periodStart,
-              periodEnd,
-              createdBy: actorUserId,
-              updatedBy: actorUserId,
-            },
-            select: { id: true, status: true },
-          });
-        }
-        if (sheet.status === 'APPROVED') {
-          skipped.push({ email, reason: `Week ${periodStart.toISOString().slice(0, 10)} is already APPROVED.` });
-          continue;
-        }
-
-        const existingEntry = await this.prisma.timesheetEntry.findFirst({
-          where: { timesheetId: sheet.id, workDate, projectId: null, description: label },
-          select: { id: true },
-        });
-        if (existingEntry) continue;
-
-        await this.prisma.timesheetEntry.create({
-          data: {
-            id: newId(),
-            timesheetId: sheet.id,
-            workDate,
-            projectId: null,
-            minutes: 480,
-            description: label,
-            billable: false,
-          },
-        });
-        importedDays += 1;
-        touchedSheets.add(sheet.id);
-      }
+      skipped.push(...result.skipped);
     }
 
     return { importedDays, affectedTimesheets: touchedSheets.size, skipped };
+  }
+
+  async applyLeaveRange(
+    organizationId: string,
+    actorUserId: string | null,
+    row: { email?: string; startDate?: string; endDate?: string; type?: string; minutes?: number },
+  ): Promise<{ importedDays: number; timesheetIds: string[]; skipped: HumandImportResult['skipped'] }> {
+    const skipped: HumandImportResult['skipped'] = [];
+    const timesheetIds: string[] = [];
+    const email = row.email?.trim().toLowerCase();
+    if (!email || !row.startDate || !row.endDate) {
+      skipped.push({ email: email || '(missing)', reason: 'Missing email, startDate, or endDate.' });
+      return { importedDays: 0, timesheetIds, skipped };
+    }
+    const profile = await this.prisma.talentProfile.findFirst({
+      where: { organizationId, email, deletedAt: null },
+      select: { id: true },
+    });
+    if (!profile) {
+      skipped.push({ email, reason: 'Employee email not found in Talent.' });
+      return { importedDays: 0, timesheetIds, skipped };
+    }
+
+    const start = this.requireDate(row.startDate, 'startDate');
+    const end = this.requireDate(row.endDate, 'endDate');
+    if (end < start) {
+      skipped.push({ email, reason: 'endDate is before startDate.' });
+      return { importedDays: 0, timesheetIds, skipped };
+    }
+
+    const rawType = row.type?.trim() || 'PTO / Vacation';
+    const label = /sick|medical|illness/i.test(rawType)
+      ? 'Sick Leave'
+      : /vacation|pto|annual/i.test(rawType)
+        ? 'PTO / Vacation'
+        : rawType;
+    const minutes = row.minutes && row.minutes > 0 ? Math.min(row.minutes, MAX_MINUTES_PER_DAY) : 480;
+    const profileHolidays = await this.holidaysForTalent(organizationId, profile.id, start, end);
+    const holidaySet = new Set(profileHolidays.map((h) => h.date.toISOString().slice(0, 10)));
+    let importedDays = 0;
+
+    for (let d = new Date(start); d <= end; d.setUTCDate(d.getUTCDate() + 1)) {
+      const dow = d.getUTCDay();
+      if (dow === 0 || dow === 6) continue;
+      const iso = d.toISOString().slice(0, 10);
+      if (holidaySet.has(iso)) continue;
+
+      const workDate = new Date(`${iso}T00:00:00.000Z`);
+      const periodStart = this.startOfWeek(workDate);
+      const periodEnd = new Date(periodStart);
+      periodEnd.setUTCDate(periodEnd.getUTCDate() + 6);
+
+      let sheet = await this.prisma.timesheet.findFirst({
+        where: { organizationId, talentProfileId: profile.id, periodStart },
+        select: { id: true, status: true },
+      });
+      if (!sheet) {
+        sheet = await this.prisma.timesheet.create({
+          data: {
+            id: newId(),
+            organizationId,
+            talentProfileId: profile.id,
+            periodStart,
+            periodEnd,
+            createdBy: actorUserId,
+            updatedBy: actorUserId,
+          },
+          select: { id: true, status: true },
+        });
+      }
+      if (sheet.status === 'APPROVED') {
+        skipped.push({ email, reason: `Week ${periodStart.toISOString().slice(0, 10)} is already APPROVED.` });
+        continue;
+      }
+
+      const existingEntry = await this.prisma.timesheetEntry.findFirst({
+        where: { timesheetId: sheet.id, workDate, projectId: null, description: label },
+        select: { id: true },
+      });
+      if (existingEntry) continue;
+
+      await this.prisma.timesheetEntry.create({
+        data: {
+          id: newId(),
+          timesheetId: sheet.id,
+          workDate,
+          projectId: null,
+          minutes,
+          description: label,
+          billable: false,
+        },
+      });
+      importedDays += 1;
+      timesheetIds.push(sheet.id);
+    }
+
+    return { importedDays, timesheetIds, skipped };
   }
 
   async list(

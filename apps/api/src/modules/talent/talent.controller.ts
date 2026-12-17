@@ -106,13 +106,15 @@ export class TalentController {
   @Post('people')
   @RequirePermission(PERMISSIONS.TALENT_WRITE)
   async createPerson(@CurrentContext() context: RequestContext, @Body() body: Record<string, unknown>) {
-    return { data: await this.talent.createPerson(context.organizationId, context.userId, body) };
+    return {
+      data: await this.talent.createPerson(context.organizationId, context.userId, body, context.roles),
+    };
   }
 
   @Get('people/:id')
   @RequirePermission(PERMISSIONS.TALENT_READ)
   async getPerson(@CurrentContext() context: RequestContext, @Param('id') id: string) {
-    return { data: await this.talent.getPerson(context.organizationId, id) };
+    return { data: await this.talent.getPerson(context.organizationId, id, context.roles) };
   }
 
   @Patch('people/:id')
@@ -122,7 +124,9 @@ export class TalentController {
     @Param('id') id: string,
     @Body() body: Record<string, unknown>,
   ) {
-    return { data: await this.talent.updatePerson(context.organizationId, context.userId, id, body) };
+    return {
+      data: await this.talent.updatePerson(context.organizationId, context.userId, id, body, context.roles),
+    };
   }
 
   @Delete('people/:id')

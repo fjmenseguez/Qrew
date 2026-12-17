@@ -12,6 +12,12 @@
       "maxDuration": 10
     }
   },
+  "crons": [
+    {
+      "path": "/api/v1/cron/humand-sync",
+      "schedule": "0 11 * * *"
+    }
+  ],
   "rewrites": [
     {
       "source": "/api/ok",

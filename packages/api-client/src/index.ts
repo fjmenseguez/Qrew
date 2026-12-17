@@ -12,6 +12,7 @@ import type {
   PublicCareersResponse,
   HolidayCalendarRecord,
   HumandImportResult,
+  HumandSyncResult,
   IntegrationProviderKey,
   IntegrationRecord,
   IntegrationSaveInput,
@@ -284,6 +285,11 @@ export function createApiClient(baseUrl: string) {
       }),
     testIntegration: (provider: IntegrationProviderKey) =>
       request<IntegrationTestResult>(`/integrations/${provider}/test`, { method: 'POST' }),
+    syncHumand: (body: { search?: string } = {}) =>
+      request<HumandSyncResult>('/integrations/HUMAND/sync', {
+        method: 'POST',
+        body: JSON.stringify(body),
+      }),
     uploadResumeFile: (candidateId: string, file: File, isPrimary = false) => {
       const form = new FormData();
       form.append('file', file);

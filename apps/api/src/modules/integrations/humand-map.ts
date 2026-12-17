@@ -1,0 +1,264 @@
+import { normalizeCountryCode } from '../timesheets/holiday-country.js';
+
+export type HumandTalentDraft = {
+  email: string;
+  firstName: string;
+  lastName: string;
+  hireDate: string | null;
+  country: string | null;
+  location: string | null;
+  timezone: string | null;
+  department: string | null;
+  employmentType: 'FULL_TIME' | 'CONTRACT';
+  status: 'ACTIVE' | 'TERMINATED';
+  holidayCalendarHint: string | null;
+  humandUserId: number | null;
+  employeeInternalId: string | null;
+  salaryAmount: number | null;
+  salaryPeriod: 'MONTHLY';
+  currency: string | null;
+};
+
+export type HumandTimeOffDraft = {
+  email: string;
+  startDate: string;
+  endDate: string;
+  type: string;
+  minutes: number;
+  requestId: number | null;
+};
+
+type HolidayCalendarRow = { id: string; name: string; countries: string[] };
+
+function asRecord(value: unknown): Record<string, unknown> | null {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) {
+    return null;
+  }
+  return value as Record<string, unknown>;
+}
+
+function asNumber(value: unknown): number | null {
+  if (typeof value === 'number' && Number.isFinite(value)) {
+    return value;
+  }
+  const text = asString(value);
+  if (!text) {
+    return null;
+  }
+  const parsed = Number(text.replace(/,/g, ''));
+  return Number.isFinite(parsed) ? parsed : null;
+}
+
+function asString(value: unknown): string | null {
+  if (typeof value === 'string' && value.trim()) {
+    return value.trim();
+  }
+  if (typeof value === 'number' && Number.isFinite(value)) {
+    return String(value);
+  }
+  if (Array.isArray(value)) {
+    for (const item of value) {
+      const inner = asString(item);
+      if (inner) {
+        return inner;
+      }
+    }
+  }
+  return null;
+}
+
+function fold(value: string): string {
+  return value
+    .normalize('NFD')
+    .replace(/\p{M}/gu, '')
+    .toUpperCase()
+    .replace(/[^A-Z0-9]/g, '');
+}
+
+function fieldValue(fields: unknown, name: string): unknown {
+  if (!Array.isArray(fields)) {
+    return undefined;
+  }
+  const wanted = fold(name);
+  for (const raw of fields) {
+    const row = asRecord(raw);
+    if (!row) continue;
+    if (fold(asString(row.name) ?? '') === wanted) {
+      return row.value;
+    }
+  }
+  return undefined;
+}
+
+function segmentationItem(segmentations: unknown, group: string): string | null {
+  if (!Array.isArray(segmentations)) {
+    return null;
+  }
+  const wanted = fold(group);
+  for (const raw of segmentations) {
+    const row = asRecord(raw);
+    if (!row) continue;
+    if (fold(asString(row.group) ?? '') !== wanted) {
+      continue;
+    }
+    const item = asString(row.item);
+    if (!item) {
+      continue;
+    }
+    const colon = item.indexOf(':');
+    return colon >= 0 ? item.slice(colon + 1).trim() || item : item;
+  }
+  return null;
+}
+
+function isoDate(value: unknown): string | null {
+  const text = asString(value);
+  if (!text) {
+    return null;
+  }
+  const match = /^(\d{4}-\d{2}-\d{2})/.exec(text);
+  return match?.[1] ?? null;
+}
+
+export function mapHumandUser(raw: unknown): HumandTalentDraft | null {
+  const user = asRecord(raw);
+  if (!user) {
+    return null;
+  }
+  const email = asString(user.email)?.toLowerCase() ?? asString(user.employeeInternalId)?.toLowerCase();
+  if (!email || !email.includes('@')) {
+    return null;
+  }
+  const firstName = asString(user.firstName) ?? 'Unknown';
+  const lastName = asString(user.lastName) ?? 'Employee';
+  const deleted = user.deleted === true;
+  const statusRaw = asString(user.status)?.toUpperCase() ?? '';
+  const country =
+    normalizeCountryCode(asString(fieldValue(user.fields, 'Address (Country)'))) ??
+    normalizeCountryCode(segmentationItem(user.segmentations, 'Location')) ??
+    normalizeCountryCode(asString(fieldValue(user.fields, 'Applicable Holidays')));
+  const location =
+    asString(fieldValue(user.fields, 'Address (City)')) ??
+    segmentationItem(user.segmentations, 'Office') ??
+    segmentationItem(user.segmentations, 'Location');
+  const engagement = fold(asString(fieldValue(user.fields, 'Engagement type')) ?? '');
+  const monthly =
+    asNumber(fieldValue(user.fields, 'Monthy Salary 1')) ??
+    asNumber(fieldValue(user.fields, 'Monthly Salary 1'));
+  const annual = asNumber(fieldValue(user.fields, 'Annual Salary (USD)'));
+  const salaryAmount = monthly ?? (annual !== null ? Math.round((annual / 12) * 100) / 100 : null);
+  return {
+    email,
+    firstName,
+    lastName,
+    hireDate: isoDate(user.hiringDate) ?? isoDate(fieldValue(user.fields, 'First Hire Date')),
+    country,
+    location,
+    timezone: asString(fieldValue(user.fields, 'TimeZone')),
+    department: segmentationItem(user.segmentations, 'Department'),
+    employmentType: engagement.includes('CONTRACT') ? 'CONTRACT' : 'FULL_TIME',
+    status: deleted || (statusRaw && statusRaw !== 'ACTIVE') ? 'TERMINATED' : 'ACTIVE',
+    holidayCalendarHint:
+      asString(fieldValue(user.fields, 'Applicable Holidays')) ??
+      segmentationItem(user.segmentations, 'Applicable Holidays'),
+    humandUserId: typeof user.id === 'number' ? user.id : null,
+    employeeInternalId: asString(user.employeeInternalId)?.toLowerCase() ?? email,
+    salaryAmount,
+    salaryPeriod: 'MONTHLY',
+    currency: asString(fieldValue(user.fields, 'Currency 1')) ?? (annual !== null ? 'USD' : null),
+  };
+}
+
+export function matchHolidayCalendarId(
+  hint: string | null,
+  country: string | null,
+  calendars: HolidayCalendarRow[],
+): string | null {
+  if (calendars.length === 0) {
+    return null;
+  }
+  const hintFold = hint ? fold(hint) : '';
+  const countryCode = country ?? (hint ? normalizeCountryCode(hint) : null);
+  const scored = calendars
+    .map((calendar) => {
+      const nameFold = fold(calendar.name);
+      let score = 0;
+      if (hintFold && (nameFold.includes(hintFold) || hintFold.includes(nameFold))) {
+        score += 4;
+      }
+      if (countryCode && calendar.countries.includes(countryCode)) {
+        score += 3;
+      }
+      if (countryCode && nameFold.includes(countryCode)) {
+        score += 2;
+      }
+      if (hintFold.includes('ARGENTINA') && (nameFold.includes('ARGENTINA') || calendar.countries.includes('AR'))) {
+        score += 3;
+      }
+      if (hintFold.includes('MEXICO') && (nameFold.includes('MEXICO') || calendar.countries.includes('MX'))) {
+        score += 3;
+      }
+      if (
+        (hintFold.includes('UNITEDSTATES') || hintFold === 'USHOLIDAYS' || hintFold.endsWith('USHOLIDAYS')) &&
+        (nameFold.includes('US') || calendar.countries.includes('US'))
+      ) {
+        score += 3;
+      }
+      return { id: calendar.id, score };
+    })
+    .filter((row) => row.score > 0)
+    .sort((a, b) => b.score - a.score);
+  return scored[0]?.id ?? null;
+}
+
+export function mapHumandTimeOff(raw: unknown): HumandTimeOffDraft | null {
+  const item = asRecord(raw);
+  if (!item) {
+    return null;
+  }
+  const state = (asString(item.state) ?? '').toUpperCase();
+  if (state && state !== 'APPROVED') {
+    return null;
+  }
+  const creator = asRecord(item.creator);
+  const issuer = asRecord(item.issuer);
+  const email =
+    asString(creator?.email)?.toLowerCase() ??
+    asString(creator?.employeeInternalId)?.toLowerCase() ??
+    asString(issuer?.email)?.toLowerCase() ??
+    asString(issuer?.employeeInternalId)?.toLowerCase();
+  if (!email || !email.includes('@')) {
+    return null;
+  }
+  const from = asRecord(item.from);
+  const to = asRecord(item.to);
+  const startDate = isoDate(from?.date);
+  const endDate = isoDate(to?.date) ?? startDate;
+  if (!startDate || !endDate) {
+    return null;
+  }
+  const policy = asRecord(item.policyType);
+  const category = (asString(policy?.category) ?? '').toUpperCase();
+  const policyName = asString(policy?.name);
+  const type =
+    category === 'ILLNESS' || /sick|medical/i.test(policyName ?? '')
+      ? 'Sick Leave'
+      : category === 'VACATION' || /vacation|pto|annual/i.test(policyName ?? '')
+        ? 'PTO / Vacation'
+        : policyName || 'PTO / Vacation';
+  const fromType = (asString(from?.consumptionType) ?? 'FULL_DAY').toUpperCase();
+  const toType = (asString(to?.consumptionType) ?? fromType).toUpperCase();
+  const half = fromType.includes('HALF') || toType.includes('HALF');
+  return {
+    email,
+    startDate,
+    endDate,
+    type,
+    minutes: half ? 240 : 480,
+    requestId: typeof item.id === 'number' ? item.id : null,
+  };
+}
+
+export function timeOffIsStale(entry: HumandTimeOffDraft, cutoffIso: string): boolean {
+  return entry.endDate < cutoffIso && entry.startDate < cutoffIso;
+}

@@ -2,6 +2,7 @@ import { Inject, Injectable } from '@nestjs/common';
 import { loadEnv } from '@qrew/config';
 import {
   INTEGRATION_PROVIDERS,
+  type HumandSyncResult,
   type IntegrationProviderKey,
   type IntegrationRecord,
   type IntegrationSaveInput,
@@ -12,6 +13,15 @@ import { newId } from '../../common/ids.js';
 import { PrismaService } from '../../infrastructure/prisma.service.js';
 import { AuditService } from '../audit/audit.service.js';
 import { SecretBox } from '../storage/secret-box.js';
+import { TimesheetService } from '../timesheets/timesheet.service.js';
+import { HumandClient, normalizeHumandBaseUrl } from './humand-client.js';
+import {
+  mapHumandTimeOff,
+  mapHumandUser,
+  matchHolidayCalendarId,
+  timeOffIsStale,
+  type HumandTalentDraft,
+} from './humand-map.js';
 
 const PROVIDERS = Object.values(INTEGRATION_PROVIDERS);
 
@@ -25,6 +35,7 @@ export class IntegrationsService {
     @Inject(PrismaService) private readonly prisma: PrismaService,
     @Inject(SecretBox) private readonly secrets: SecretBox,
     @Inject(AuditService) private readonly audit: AuditService,
+    @Inject(TimesheetService) private readonly timesheets: TimesheetService,
   ) {}
 
   async list(organizationId: string): Promise<IntegrationRecord[]> {
@@ -128,6 +139,239 @@ export class IntegrationsService {
     }
   }
 
+  async syncAllHumandTenants(): Promise<HumandSyncResult[]> {
+    const rows = await this.prisma.organizationIntegration.findMany({
+      where: { provider: INTEGRATION_PROVIDERS.HUMAND, enabled: true },
+      select: { organizationId: true },
+    });
+    const results: HumandSyncResult[] = [];
+    for (const row of rows) {
+      results.push(await this.syncHumand(row.organizationId, null, { scheduled: true }));
+    }
+    return results;
+  }
+
+  async syncHumand(
+    organizationId: string,
+    actorUserId: string | null,
+    options: { search?: string; scheduled?: boolean } = {},
+  ): Promise<HumandSyncResult> {
+    const empty: HumandSyncResult = {
+      ok: false,
+      organizationId,
+      usersFetched: 0,
+      usersUpserted: 0,
+      timeOffFetched: 0,
+      leaveDaysImported: 0,
+      affectedTimesheets: 0,
+      skipped: [],
+      timedOut: false,
+      message: '',
+    };
+    const row = await this.prisma.organizationIntegration.findUnique({
+      where: { organizationId_provider: { organizationId, provider: INTEGRATION_PROVIDERS.HUMAND } },
+    });
+    if (!row?.enabled) {
+      return { ...empty, message: 'Humand is not enabled for this organization.' };
+    }
+    const settings = this.asStringMap(row.settings);
+    const secrets = this.readSecrets(row.encryptedSecrets);
+    const apiKey = secrets.apiKey?.trim() || '';
+    if (!apiKey) {
+      return { ...empty, message: 'Save a Humand API key first.' };
+    }
+    const client = new HumandClient(normalizeHumandBaseUrl(settings.baseUrl), apiKey);
+    const deadline = Date.now() + 45_000;
+    const pageSize = 50;
+    const search = options.search?.trim() || '';
+    const oneOff = Boolean(search);
+    const runEmployees = oneOff || this.jobEnabled(settings, 'jobEmployeesEnabled');
+    const runTimeOff = oneOff || this.jobEnabled(settings, 'jobTimeOffEnabled');
+    if (!runEmployees && !runTimeOff) {
+      return { ...empty, ok: true, message: 'Humand jobs are disabled. Enable employee or time-off sync in Settings.' };
+    }
+    const actor = actorUserId ?? row.updatedBy ?? row.createdBy ?? null;
+    const calendars = await this.prisma.organizationHolidayCalendar.findMany({
+      where: { organizationId },
+      select: { id: true, name: true, countries: true },
+    });
+    const skipped: HumandSyncResult['skipped'] = [];
+    let usersFetched = 0;
+    let usersUpserted = 0;
+    let timeOffFetched = 0;
+    let leaveDaysImported = 0;
+    const touchedSheets = new Set<string>();
+    let timedOut = false;
+
+    try {
+      const syncedEmails: string[] = [];
+      if (runEmployees) {
+        let page = 1;
+        let userTotal = Number.POSITIVE_INFINITY;
+        while (usersFetched < userTotal) {
+          if (Date.now() > deadline) {
+            timedOut = true;
+            break;
+          }
+          const batch = await client.getUsers(page, pageSize, search || undefined);
+          userTotal = batch.count;
+          usersFetched += batch.users.length;
+          for (const raw of batch.users) {
+            const draft = mapHumandUser(raw);
+            if (!draft) continue;
+            await this.upsertHumandTalent(organizationId, actor, draft, calendars);
+            usersUpserted += 1;
+            syncedEmails.push(draft.employeeInternalId ?? draft.email);
+          }
+          if (batch.users.length === 0 || usersFetched >= userTotal) {
+            break;
+          }
+          page += 1;
+        }
+        if (search && usersFetched === 0) {
+          skipped.push({ email: search, reason: 'No Humand users matched this search.' });
+          if (search.includes('@')) {
+            syncedEmails.push(search.toLowerCase());
+          }
+        }
+      }
+
+      const cutoff = new Date();
+      cutoff.setUTCDate(cutoff.getUTCDate() - 90);
+      const cutoffIso = cutoff.toISOString().slice(0, 10);
+      const timeOffSubjects = oneOff
+        ? [...new Set(syncedEmails)]
+        : [undefined];
+      if (runTimeOff) {
+        for (const employeeInternalId of timeOffSubjects) {
+          let page = 1;
+          let stalePages = 0;
+          while (!timedOut) {
+            if (Date.now() > deadline) {
+              timedOut = true;
+              break;
+            }
+            const batch = await client.getTimeOffRequests(page, pageSize, employeeInternalId);
+            timeOffFetched += batch.items.length;
+            let staleOnPage = 0;
+            for (const raw of batch.items) {
+              const draft = mapHumandTimeOff(raw);
+              if (!draft) continue;
+              if (timeOffIsStale(draft, cutoffIso)) {
+                staleOnPage += 1;
+                continue;
+              }
+              const applied = await this.timesheets.applyLeaveRange(organizationId, actor, draft);
+              leaveDaysImported += applied.importedDays;
+              for (const id of applied.timesheetIds) {
+                touchedSheets.add(id);
+              }
+              skipped.push(...applied.skipped);
+            }
+            if (batch.items.length === 0 || page >= batch.totalPages) {
+              break;
+            }
+            stalePages = staleOnPage === batch.items.length ? stalePages + 1 : 0;
+            if (stalePages >= 2) {
+              break;
+            }
+            page += 1;
+          }
+        }
+      }
+
+      await this.prisma.organizationIntegration.update({
+        where: { id: row.id },
+        data: {
+          settings: {
+            ...settings,
+            lastSyncAt: new Date().toISOString(),
+            lastSyncMessage: timedOut
+              ? 'Partial sync: hit the 45s function budget. The next daily run continues.'
+              : `Synced ${usersUpserted} employees and ${leaveDaysImported} leave day(s).`,
+          },
+        },
+      });
+    } catch (error) {
+      const message = error instanceof Error ? error.message : 'Humand sync failed.';
+      return { ...empty, skipped, usersFetched, usersUpserted, timeOffFetched, leaveDaysImported, message };
+    }
+
+    const message = timedOut
+      ? `Partial Humand sync (${usersUpserted} employees, ${leaveDaysImported} leave days) before the time budget.`
+      : `Humand synced ${usersUpserted} employees and ${leaveDaysImported} leave day(s) across ${touchedSheets.size} timesheet(s).`;
+
+    await this.audit.record({
+      organizationId,
+      actorUserId: actor,
+      action: 'HumandSynced',
+      resourceType: 'integration',
+      resourceId: row.id,
+      metadata: { usersUpserted, leaveDaysImported, timedOut },
+    });
+
+    return {
+      ok: true,
+      organizationId,
+      usersFetched,
+      usersUpserted,
+      timeOffFetched,
+      leaveDaysImported,
+      affectedTimesheets: touchedSheets.size,
+      skipped: skipped.slice(0, 50),
+      timedOut,
+      message,
+    };
+  }
+
+  private async upsertHumandTalent(
+    organizationId: string,
+    actorUserId: string | null,
+    draft: HumandTalentDraft,
+    calendars: Array<{ id: string; name: string; countries: string[] }>,
+  ) {
+    const holidayCalendarId = matchHolidayCalendarId(draft.holidayCalendarHint, draft.country, calendars);
+    const hireDate = draft.hireDate ? new Date(`${draft.hireDate}T00:00:00.000Z`) : null;
+    const existing = await this.prisma.talentProfile.findFirst({
+      where: { organizationId, email: draft.email },
+      select: { id: true },
+    });
+    const directory = {
+      firstName: draft.firstName,
+      lastName: draft.lastName,
+      country: draft.country,
+      location: draft.location,
+      timezone: draft.timezone,
+      department: draft.department,
+      employmentType: draft.employmentType,
+      status: draft.status,
+      ...(hireDate ? { hireDate } : {}),
+      ...(holidayCalendarId ? { holidayCalendarId } : {}),
+      ...(draft.salaryAmount !== null
+        ? { salaryAmount: draft.salaryAmount, salaryPeriod: draft.salaryPeriod }
+        : {}),
+      ...(draft.currency ? { currency: draft.currency.slice(0, 6).toUpperCase() } : {}),
+      ...(draft.status === 'ACTIVE' ? { deletedAt: null } : {}),
+      updatedBy: actorUserId,
+    };
+    if (existing) {
+      await this.prisma.talentProfile.update({
+        where: { id: existing.id },
+        data: directory,
+      });
+      return;
+    }
+    await this.prisma.talentProfile.create({
+      data: {
+        id: newId(),
+        organizationId,
+        email: draft.email,
+        createdBy: actorUserId,
+        ...directory,
+      },
+    });
+  }
+
   async sendDistibotReminder(organizationId: string, text: string): Promise<boolean> {
     const row = await this.prisma.organizationIntegration.findUnique({
       where: { organizationId_provider: { organizationId, provider: 'DISTIBOT' } },
@@ -194,28 +438,13 @@ export class IntegrationsService {
     const settings = this.asStringMap(row.settings);
     const secrets = this.readSecrets(row.encryptedSecrets);
     const apiKey = secrets.apiKey?.trim() || '';
-    const base = (settings.baseUrl?.trim() || 'https://api.humand.co').replace(/\/$/, '');
     if (!apiKey) {
       throw new Error('Save a Humand API key first.');
     }
-    const headers = {
-      Authorization: `Bearer ${apiKey}`,
-      'x-api-key': apiKey,
-      Accept: 'application/json',
-    };
-    const urls = [`${base}/v1/me`, `${base}/me`, base];
-    let lastStatus = 0;
-    for (const url of urls) {
-      const response = await this.fetchJson(url, { method: 'GET', headers });
-      lastStatus = response.status;
-      if (response.status === 401 || response.status === 403) {
-        throw new Error('Humand rejected the API key.');
-      }
-      if (response.status >= 200 && response.status < 500) {
-        return `Humand reachable at ${base} (HTTP ${response.status}).`;
-      }
-    }
-    throw new Error(`Humand did not respond successfully (HTTP ${lastStatus || 'network error'}).`);
+    const base = normalizeHumandBaseUrl(settings.baseUrl);
+    const client = new HumandClient(base, apiKey);
+    const sample = await client.getUsers(1, 1);
+    return `Humand users API ok at ${base} (${sample.count} user(s)).`;
   }
 
   private async testDistibot(organizationId: string): Promise<string> {
@@ -341,6 +570,11 @@ export class IntegrationsService {
     } catch {
       return {};
     }
+  }
+
+  private jobEnabled(settings: Record<string, string>, key: string): boolean {
+    const value = (settings[key] ?? 'true').trim().toLowerCase();
+    return value !== 'false' && value !== '0' && value !== 'off';
   }
 
   private asStringMap(value: unknown): Record<string, string> {

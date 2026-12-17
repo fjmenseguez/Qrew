@@ -1,7 +1,7 @@
 import { FormEvent, useEffect, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import type { HolidayCalendarRecord, MemberRecord, TalentRecord } from '@qrew/types';
-import { FEATURE_KEYS } from '@qrew/types';
+import { canViewTalentCompensation, FEATURE_KEYS } from '@qrew/types';
 import { ApiClientError } from '@qrew/api-client';
 import { Button } from '@qrew/ui';
 import { api } from '../lib/api.js';
@@ -16,6 +16,7 @@ export function TalentPersonDetailPage() {
   const canAssess = features.includes(FEATURE_KEYS.TALENT_ASSESSMENTS);
   const canCareer = features.includes(FEATURE_KEYS.TALENT_CAREER);
   const canPerformance = features.includes(FEATURE_KEYS.TALENT_PERFORMANCE);
+  const canCompensation = canViewTalentCompensation(session?.membership.roles);
   const [person, setPerson] = useState<TalentRecord | null>(null);
   const [members, setMembers] = useState<MemberRecord[]>([]);
   const [error, setError] = useState<string | null>(null);
@@ -55,7 +56,13 @@ export function TalentPersonDetailPage() {
       return;
     }
     try {
-      setPerson(await api.updateTalent(person.id, { ...person }));
+      const payload: Record<string, unknown> = { ...person };
+      if (!canCompensation) {
+        delete payload.salaryAmount;
+        delete payload.salaryPeriod;
+        delete payload.clientBillRate;
+      }
+      setPerson(await api.updateTalent(person.id, payload));
     } catch (cause) {
       setError(cause instanceof ApiClientError ? cause.message : 'Unable to save.');
     }
@@ -223,7 +230,9 @@ export function TalentPersonDetailPage() {
             className="mt-1 h-10 w-full rounded-[10px] border border-border px-3 text-[14px] text-fg"
           />
         </label>
-        <div className="grid grid-cols-3 gap-2">
+        {canCompensation ? (
+        <>
+        <div className="grid grid-cols-3 gap-2 md:col-span-2">
           <label className="col-span-2 text-[12px] text-fg-secondary">
             Client bill rate (/hr)
             <input
@@ -292,6 +301,8 @@ export function TalentPersonDetailPage() {
             </select>
           </label>
         </div>
+        </>
+        ) : null}
         <textarea
           placeholder="Notes"
           value={person.notes ?? ''}
@@ -303,7 +314,7 @@ export function TalentPersonDetailPage() {
         </Button>
       </form>
 
-      {(() => {
+      {canCompensation ? (() => {
         const cap = person.monthlyHoursCapacity || 160;
         const cur = person.currency || 'USD';
         const billRate = person.clientBillRate ?? 0;
@@ -361,7 +372,7 @@ export function TalentPersonDetailPage() {
             </div>
           </article>
         );
-      })()}
+      })() : null}
 
       {canSkills ? (
         <article className="mt-4 rounded-[16px] border border-border bg-surface">

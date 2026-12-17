@@ -1,5 +1,6 @@
 import { Inject, Injectable, OnModuleInit } from '@nestjs/common';
 import {
+  canViewTalentCompensation,
   FEATURE_KEYS,
   MODULE_KEYS,
   type CareerEventRecord,
@@ -114,7 +115,7 @@ export class TalentService implements OnModuleInit {
     return { data: rows.map((row) => this.toList(row)), pagination: paginationMeta(page, pageSize, total) };
   }
 
-  async getPerson(organizationId: string, id: string): Promise<TalentRecord> {
+  async getPerson(organizationId: string, id: string, viewerRoles?: string[]): Promise<TalentRecord> {
     const row = await this.prisma.talentProfile.findFirst({
       where: { id, organizationId, deletedAt: null },
       include: personInclude,
@@ -122,10 +123,10 @@ export class TalentService implements OnModuleInit {
     if (!row) {
       throw notFound('Talent profile not found.');
     }
-    return this.toPerson(row);
+    return this.maskCompensation(this.toPerson(row), viewerRoles);
   }
 
-  async createPerson(organizationId: string, actorUserId: string, body: Record<string, unknown>) {
+  async createPerson(organizationId: string, actorUserId: string, body: Record<string, unknown>, viewerRoles?: string[]) {
     const email = this.requireEmail(body.email);
     await this.assertUniqueEmail(organizationId, email);
     const row = await this.prisma.talentProfile.create({
@@ -135,7 +136,7 @@ export class TalentService implements OnModuleInit {
         firstName: this.requiredString(body.firstName, 'firstName'),
         lastName: this.requiredString(body.lastName, 'lastName'),
         email,
-        ...this.parsePersonInput(body),
+        ...this.parsePersonInput(body, viewerRoles),
         createdBy: actorUserId,
         updatedBy: actorUserId,
       },
@@ -148,10 +149,16 @@ export class TalentService implements OnModuleInit {
       resourceType: 'talent_profile',
       resourceId: row.id,
     });
-    return this.toPerson(row);
+    return this.maskCompensation(this.toPerson(row), viewerRoles);
   }
 
-  async updatePerson(organizationId: string, actorUserId: string, id: string, body: Record<string, unknown>) {
+  async updatePerson(
+    organizationId: string,
+    actorUserId: string,
+    id: string,
+    body: Record<string, unknown>,
+    viewerRoles?: string[],
+  ) {
     const existing = await this.requirePerson(organizationId, id);
     if (body.email !== undefined) {
       await this.assertUniqueEmail(organizationId, this.requireEmail(body.email), id);
@@ -163,7 +170,7 @@ export class TalentService implements OnModuleInit {
         ...(body.firstName !== undefined ? { firstName: this.requiredString(body.firstName, 'firstName') } : {}),
         ...(body.lastName !== undefined ? { lastName: this.requiredString(body.lastName, 'lastName') } : {}),
         ...(body.email !== undefined ? { email: this.requireEmail(body.email) } : {}),
-        ...this.parsePersonInput(body),
+        ...this.parsePersonInput(body, viewerRoles),
         updatedBy: actorUserId,
       },
       include: personInclude,
@@ -184,7 +191,7 @@ export class TalentService implements OnModuleInit {
         resourceId: id,
       });
     }
-    return this.toPerson(row);
+    return this.maskCompensation(this.toPerson(row), viewerRoles);
   }
 
   async archivePerson(organizationId: string, actorUserId: string, id: string) {
@@ -765,7 +772,8 @@ export class TalentService implements OnModuleInit {
     }
   }
 
-  private parsePersonInput(body: Record<string, unknown>) {
+  private parsePersonInput(body: Record<string, unknown>, viewerRoles?: string[]) {
+    const includeCompensation = viewerRoles === undefined || canViewTalentCompensation(viewerRoles);
     return {
       ...(body.userId !== undefined ? { userId: this.optionalString(body.userId) ?? null } : {}),
       ...(body.jobTitle !== undefined ? { jobTitle: this.optionalString(body.jobTitle) ?? null } : {}),
@@ -793,7 +801,7 @@ export class TalentService implements OnModuleInit {
             ),
           }
         : {}),
-      ...(body.clientBillRate !== undefined
+      ...(includeCompensation && body.clientBillRate !== undefined
         ? {
             clientBillRate:
               body.clientBillRate === '' || body.clientBillRate === null
@@ -801,10 +809,10 @@ export class TalentService implements OnModuleInit {
                 : Number(body.clientBillRate),
           }
         : {}),
-      ...(body.currency !== undefined
+      ...(includeCompensation && body.currency !== undefined
         ? { currency: (this.optionalString(body.currency) ?? 'USD').toUpperCase().slice(0, 6) }
         : {}),
-      ...(body.salaryAmount !== undefined
+      ...(includeCompensation && body.salaryAmount !== undefined
         ? {
             salaryAmount:
               body.salaryAmount === '' || body.salaryAmount === null
@@ -812,7 +820,7 @@ export class TalentService implements OnModuleInit {
                 : Number(body.salaryAmount),
           }
         : {}),
-      ...(this.optionalEnum(body.salaryPeriod, SALARY_PERIODS, 'salaryPeriod')
+      ...(includeCompensation && this.optionalEnum(body.salaryPeriod, SALARY_PERIODS, 'salaryPeriod')
         ? { salaryPeriod: this.optionalEnum(body.salaryPeriod, SALARY_PERIODS, 'salaryPeriod') }
         : {}),
       ...(body.notes !== undefined ? { notes: this.optionalString(body.notes) ?? null } : {}),
@@ -969,6 +977,17 @@ export class TalentService implements OnModuleInit {
       careerGoals: row.careerGoals.map((item) => this.toGoal(item)),
       careerEvents: row.careerEvents.map((item) => this.toEvent(item)),
       reviews: row.reviews.map((item) => this.toReview(item)),
+    };
+  }
+
+  private maskCompensation(record: TalentRecord, viewerRoles?: string[]): TalentRecord {
+    if (viewerRoles === undefined || canViewTalentCompensation(viewerRoles)) {
+      return record;
+    }
+    return {
+      ...record,
+      salaryAmount: null,
+      clientBillRate: null,
     };
   }
 

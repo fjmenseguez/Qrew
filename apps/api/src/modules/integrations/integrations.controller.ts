@@ -2,6 +2,7 @@ import { Body, Controller, Get, Inject, Param, Post, Put, UseGuards } from '@nes
 import { ApiBody, ApiOperation, ApiTags } from '@nestjs/swagger';
 import type { IntegrationSaveInput } from '@qrew/types';
 import { PERMISSIONS } from '@qrew/types';
+import { validationError } from '../../common/app.exception.js';
 import { AuthGuard } from '../../common/auth.guard.js';
 import { CurrentContext } from '../../common/current-context.js';
 import { PermissionGuard, RequirePermission } from '../../common/permission.guard.js';
@@ -49,5 +50,23 @@ export class IntegrationsController {
   @ApiOperation({ summary: 'Test Humand, Google SSO, or DistiBot using the saved tenant credentials.' })
   async test(@CurrentContext() context: RequestContext, @Param('provider') provider: string) {
     return { data: await this.integrations.test(context.organizationId, provider) };
+  }
+
+  @Post(':provider/sync')
+  @RequirePermission(PERMISSIONS.SETTINGS_API_KEYS)
+  @ApiOperation({ summary: 'Pull Humand users and approved time-off into Talent and timesheets.' })
+  async sync(
+    @CurrentContext() context: RequestContext,
+    @Param('provider') provider: string,
+    @Body() body: { search?: string },
+  ) {
+    if (provider !== 'HUMAND') {
+      throw validationError('Only the Humand integration supports sync.');
+    }
+    return {
+      data: await this.integrations.syncHumand(context.organizationId, context.userId, {
+        search: typeof body?.search === 'string' ? body.search : undefined,
+      }),
+    };
   }
 }

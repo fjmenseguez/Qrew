@@ -253,6 +253,11 @@ export const EMPLOYEE_PERMISSIONS = [
   PERMISSIONS.TIMESHEETS_EMPLOYEE_LOADER,
 ];
 
+export function canViewTalentCompensation(roles: string[] | undefined): boolean {
+  const set = new Set((roles ?? []).map((role) => role.trim().toLowerCase()));
+  return set.has(ROLE_KEYS.ADMIN) || set.has(ROLE_KEYS.MANAGER) || set.has(ROLE_KEYS.RECRUITER);
+}
+
 export const SUBMISSION_RAILS = {
   INFO: 'info',
   PURPLE: 'purple',
@@ -1594,6 +1599,19 @@ export interface IntegrationSaveInput {
 export interface IntegrationTestResult {
   ok: boolean;
   testedAt: string;
+  message: string;
+}
+
+export interface HumandSyncResult {
+  ok: boolean;
+  organizationId: string;
+  usersFetched: number;
+  usersUpserted: number;
+  timeOffFetched: number;
+  leaveDaysImported: number;
+  affectedTimesheets: number;
+  skipped: Array<{ email: string; reason: string }>;
+  timedOut: boolean;
   message: string;
 }
 

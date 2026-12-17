@@ -47,6 +47,7 @@ import { StorageService } from './modules/storage/storage.service.js';
 import { StorageController } from './modules/storage/storage.controller.js';
 import { IntegrationsService } from './modules/integrations/integrations.service.js';
 import { IntegrationsController } from './modules/integrations/integrations.controller.js';
+import { CronController } from './modules/integrations/cron.controller.js';
 import { SearchController } from './modules/search/search.controller.js';
 import { SearchService } from './modules/search/search.service.js';
 import { AiController } from './modules/ai/ai.controller.js';
@@ -69,6 +70,7 @@ import { AiGatewayService } from './modules/ai/ai-gateway.service.js';
     AnalyticsController,
     StorageController,
     IntegrationsController,
+    CronController,
     SearchController,
     AiController,
   ],

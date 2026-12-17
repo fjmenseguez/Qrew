@@ -19,9 +19,9 @@ export class AuthController {
   ) {}
 
   @Get('providers')
-  providers() {
+  async providers() {
     const env = loadEnv();
-    const base = this.oauth.status();
+    const base = await this.oauth.status();
     const loginMode = env.AUTH_LOGIN_MODE;
     return {
       data: {

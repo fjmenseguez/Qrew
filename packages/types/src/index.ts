@@ -954,6 +954,8 @@ export interface TalentRecord extends TalentListItem {
   salaryAmount: number | null;
   salaryPeriod: SalaryPeriod;
   notes: string | null;
+  holidayCalendarId: string | null;
+  timesheetCopyLastWeek: boolean;
   skills: TalentSkillRecord[];
   certifications: CertificationRecord[];
   careerGoals: CareerGoalRecord[];
@@ -1531,6 +1533,42 @@ export interface TimesheetOptions {
   projects: TimesheetProjectOption[];
   basicItems: string[];
   ownTalentProfileId: string | null;
+  copyLastWeek: boolean;
+  holidayCalendarId: string | null;
+  holidayCalendars: HolidayCalendarRecord[];
+}
+
+export const INTEGRATION_PROVIDERS = {
+  HUMAND: 'HUMAND',
+  GOOGLE_SSO: 'GOOGLE_SSO',
+  DISTIBOT: 'DISTIBOT',
+} as const;
+
+export type IntegrationProviderKey = (typeof INTEGRATION_PROVIDERS)[keyof typeof INTEGRATION_PROVIDERS];
+
+export interface IntegrationSecretFlags {
+  [key: string]: boolean;
+}
+
+export interface IntegrationRecord {
+  provider: IntegrationProviderKey;
+  enabled: boolean;
+  settings: Record<string, string>;
+  configuredSecrets: IntegrationSecretFlags;
+  updatedAt: string | null;
+}
+
+export interface IntegrationSaveInput {
+  provider: IntegrationProviderKey;
+  enabled?: boolean;
+  settings?: Record<string, string>;
+  secrets?: Record<string, string>;
+}
+
+export interface HolidayCalendarRecord {
+  id: string;
+  name: string;
+  countries: string[];
 }
 
 export interface TimesheetQuickWeekResult {

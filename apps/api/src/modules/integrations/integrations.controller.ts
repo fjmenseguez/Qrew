@@ -1,0 +1,46 @@
+import { Body, Controller, Get, Inject, Put, UseGuards } from '@nestjs/common';
+import { ApiBody, ApiOperation, ApiTags } from '@nestjs/swagger';
+import type { IntegrationSaveInput } from '@qrew/types';
+import { PERMISSIONS } from '@qrew/types';
+import { AuthGuard } from '../../common/auth.guard.js';
+import { CurrentContext } from '../../common/current-context.js';
+import { PermissionGuard, RequirePermission } from '../../common/permission.guard.js';
+import type { RequestContext } from '../../common/request-context.js';
+import { ApiSessionAuth } from '../../common/swagger.js';
+import { IntegrationsService } from './integrations.service.js';
+
+@ApiTags('integrations')
+@ApiSessionAuth()
+@Controller('integrations')
+@UseGuards(AuthGuard, PermissionGuard)
+export class IntegrationsController {
+  constructor(@Inject(IntegrationsService) private readonly integrations: IntegrationsService) {}
+
+  @Get()
+  @RequirePermission(PERMISSIONS.SETTINGS_READ)
+  @ApiOperation({ summary: 'List tenant integrations. Secrets are never returned.' })
+  async list(@CurrentContext() context: RequestContext) {
+    return { data: await this.integrations.list(context.organizationId) };
+  }
+
+  @Put()
+  @RequirePermission(PERMISSIONS.SETTINGS_API_KEYS)
+  @ApiOperation({ summary: 'Create or update a tenant integration. Omit a secret to keep the stored value.' })
+  @ApiBody({
+    schema: {
+      type: 'object',
+      required: ['provider'],
+      properties: {
+        provider: { type: 'string', enum: ['HUMAND', 'GOOGLE_SSO', 'DISTIBOT'] },
+        enabled: { type: 'boolean' },
+        settings: { type: 'object' },
+        secrets: { type: 'object' },
+      },
+    },
+  })
+  async save(@CurrentContext() context: RequestContext, @Body() body: IntegrationSaveInput) {
+    return {
+      data: await this.integrations.save(context.organizationId, context.userId, body),
+    };
+  }
+}

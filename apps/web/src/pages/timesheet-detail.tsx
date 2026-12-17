@@ -135,6 +135,7 @@ export function TimesheetDetailPage() {
   const [cellDrafts, setCellDrafts] = useState<Record<string, string>>({});
 
   const [dayForm, setDayForm] = useState({ projectId: '', hours: '8', description: '' });
+  const [copyLastWeek, setCopyLastWeek] = useState(false);
 
   async function refreshMonth(nextSheet: TimesheetRecord) {
     const ym = nextSheet.periodStart.slice(0, 7);
@@ -169,6 +170,7 @@ export function TimesheetDetailPage() {
         .then((opts) => {
           setProjects(opts.projects);
           setBasicItems(opts.basicItems);
+          setCopyLastWeek(opts.copyLastWeek);
         })
         .catch(() => undefined);
     } catch (cause) {
@@ -189,6 +191,7 @@ export function TimesheetDetailPage() {
       .then((opts) => {
         setProjects(opts.projects);
         setBasicItems(opts.basicItems);
+        setCopyLastWeek(opts.copyLastWeek);
       })
       .catch(() => undefined);
   }, []);
@@ -522,14 +525,28 @@ export function TimesheetDetailPage() {
           </div>
 
           {editable ? (
-            <Button
-              type="button"
-              variant="secondary"
-              disabled={runningAction}
-              onClick={() => void onQuickWeek()}
-            >
-              Quick week
-            </Button>
+            <>
+              <label className="flex items-center gap-2 text-[12px] text-fg-secondary">
+                <input
+                  type="checkbox"
+                  checked={copyLastWeek}
+                  onChange={(event) => {
+                    const enabled = event.target.checked;
+                    setCopyLastWeek(enabled);
+                    void api.saveTimesheetPreferences({ copyLastWeek: enabled }).catch(() => undefined);
+                  }}
+                />
+                Friday copy last week
+              </label>
+              <Button
+                type="button"
+                variant="secondary"
+                disabled={runningAction}
+                onClick={() => void onQuickWeek()}
+              >
+                Quick week
+              </Button>
+            </>
           ) : null}
           {isNormalDraft ? (
             <Button
@@ -578,6 +595,19 @@ export function TimesheetDetailPage() {
           Admin edit mode active: you can adjust hours on this {sheet.status.toLowerCase()} timesheet. Changes are
           recorded in the approval history.
         </p>
+      ) : null}
+
+      {copyLastWeek &&
+      editable &&
+      !sheet.entries.some((entry) => entry.projectId || (entry.description && entry.description !== 'Holiday')) ? (
+        <div className="mt-3 flex flex-wrap items-center justify-between gap-3 rounded-[10px] border border-border bg-surface px-3 py-2">
+          <p className="text-[13px] text-fg">
+            Copy last week&apos;s hours into this week? You confirm before anything is saved.
+          </p>
+          <Button type="button" disabled={runningAction} onClick={() => void onQuickWeek()}>
+            Confirm copy
+          </Button>
+        </div>
       ) : null}
 
       {notice ? (

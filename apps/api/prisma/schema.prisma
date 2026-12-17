@@ -114,6 +114,8 @@ model Organization {
   auditLogs       AuditLog[]
   candidates      Candidate[]
   storageConfig   OrganizationStorageConfig?
+  integrations    OrganizationIntegration[]
+  holidayCalendars OrganizationHolidayCalendar[]
   jobs            Job[]
   skills          Skill[]
   pipelineStages  SubmissionPipelineStage[]
@@ -483,6 +485,47 @@ model OrganizationStorageConfig {
   organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
 
   @@map("organization_storage_configs")
+}
+
+enum IntegrationProvider {
+  HUMAND
+  GOOGLE_SSO
+  DISTIBOT
+}
+
+model OrganizationIntegration {
+  id               String              @id @db.Uuid
+  organizationId   String              @map("organization_id") @db.Uuid
+  provider         IntegrationProvider
+  enabled          Boolean             @default(true)
+  settings         Json                @default("{}")
+  encryptedSecrets String              @default("") @map("encrypted_secrets")
+  createdAt        DateTime            @default(now()) @map("created_at") @db.Timestamptz(6)
+  createdBy        String?             @map("created_by") @db.Uuid
+  updatedAt        DateTime            @updatedAt @map("updated_at") @db.Timestamptz(6)
+  updatedBy        String?             @map("updated_by") @db.Uuid
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+
+  @@unique([organizationId, provider])
+  @@map("organization_integrations")
+}
+
+model OrganizationHolidayCalendar {
+  id             String   @id @db.Uuid
+  organizationId String   @map("organization_id") @db.Uuid
+  name           String
+  countries      String[]
+  createdAt      DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  createdBy      String?  @map("created_by") @db.Uuid
+  updatedAt      DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+  updatedBy      String?  @map("updated_by") @db.Uuid
+
+  organization Organization   @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  talent       TalentProfile[]
+
+  @@unique([organizationId, name])
+  @@map("organization_holiday_calendars")
 }
 
 model Job {
@@ -1029,6 +1072,8 @@ model TalentProfile {
   managerUserId   String?         @map("manager_user_id") @db.Uuid
   location        String?
   timezone        String?
+  holidayCalendarId     String?   @map("holiday_calendar_id") @db.Uuid
+  timesheetCopyLastWeek Boolean   @default(false) @map("timesheet_copy_last_week")
   employmentType  EmploymentType  @default(FULL_TIME) @map("employment_type")
   hireDate             DateTime?       @map("hire_date") @db.Date
   status               TalentStatus    @default(ACTIVE)
@@ -1045,6 +1090,7 @@ model TalentProfile {
   deletedAt       DateTime?       @map("deleted_at") @db.Timestamptz(6)
 
   organization   Organization         @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  holidayCalendar OrganizationHolidayCalendar? @relation(fields: [holidayCalendarId], references: [id], onDelete: SetNull)
   candidate      Candidate?           @relation(fields: [candidateId], references: [id], onDelete: SetNull)
   placement      Placement?           @relation(fields: [placementId], references: [id], onDelete: SetNull)
   skills         TalentSkill[]
@@ -1060,6 +1106,7 @@ model TalentProfile {
   @@index([organizationId, lastName])
   @@index([organizationId, status])
   @@index([candidateId])
+  @@index([holidayCalendarId])
   @@map("talent_profiles")
 }
 

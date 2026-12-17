@@ -1,6 +1,6 @@
 import { FormEvent, useEffect, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
-import type { MemberRecord, TalentRecord } from '@qrew/types';
+import type { HolidayCalendarRecord, MemberRecord, TalentRecord } from '@qrew/types';
 import { FEATURE_KEYS } from '@qrew/types';
 import { ApiClientError } from '@qrew/api-client';
 import { Button } from '@qrew/ui';
@@ -22,6 +22,7 @@ export function TalentPersonDetailPage() {
   const [skillName, setSkillName] = useState('');
   const [certName, setCertName] = useState('');
   const [goalTitle, setGoalTitle] = useState('');
+  const [calendars, setCalendars] = useState<HolidayCalendarRecord[]>([]);
 
   async function load() {
     if (!id) {
@@ -40,6 +41,10 @@ export function TalentPersonDetailPage() {
     void api
       .members()
       .then(setMembers)
+      .catch(() => undefined);
+    void api
+      .listHolidayCalendars()
+      .then(setCalendars)
       .catch(() => undefined);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [id]);
@@ -115,6 +120,26 @@ export function TalentPersonDetailPage() {
           onChange={(event) => setPerson({ ...person, location: event.target.value })}
           className="h-10 rounded-[10px] border border-border px-3 text-[14px]"
         />
+        <select
+          value={person.holidayCalendarId ?? ''}
+          onChange={(event) => setPerson({ ...person, holidayCalendarId: event.target.value || null })}
+          className="h-10 rounded-[10px] border border-border px-3 text-[14px]"
+        >
+          <option value="">Holiday group (all countries)</option>
+          {calendars.map((calendar) => (
+            <option key={calendar.id} value={calendar.id}>
+              {calendar.name} ({calendar.countries.join(', ')})
+            </option>
+          ))}
+        </select>
+        <label className="flex items-center gap-2 text-[13px] text-fg-secondary">
+          <input
+            type="checkbox"
+            checked={person.timesheetCopyLastWeek}
+            onChange={(event) => setPerson({ ...person, timesheetCopyLastWeek: event.target.checked })}
+          />
+          Friday: offer to copy last week&apos;s timesheet
+        </label>
         <select
           value={person.status}
           onChange={(event) => setPerson({ ...person, status: event.target.value })}

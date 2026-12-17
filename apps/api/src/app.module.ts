@@ -45,6 +45,8 @@ import { TenantContextService } from './modules/tenancy/tenant-context.service.j
 import { SecretBox } from './modules/storage/secret-box.js';
 import { StorageService } from './modules/storage/storage.service.js';
 import { StorageController } from './modules/storage/storage.controller.js';
+import { IntegrationsService } from './modules/integrations/integrations.service.js';
+import { IntegrationsController } from './modules/integrations/integrations.controller.js';
 import { SearchController } from './modules/search/search.controller.js';
 import { SearchService } from './modules/search/search.service.js';
 import { AiController } from './modules/ai/ai.controller.js';
@@ -66,6 +68,7 @@ import { AiGatewayService } from './modules/ai/ai-gateway.service.js';
     AutomationController,
     AnalyticsController,
     StorageController,
+    IntegrationsController,
     SearchController,
     AiController,
   ],
@@ -95,6 +98,7 @@ import { AiGatewayService } from './modules/ai/ai-gateway.service.js';
     ApiKeyService,
     ResumeFileService,
     StorageService,
+    IntegrationsService,
     SearchService,
     AiGatewayService,
     { provide: SecretBox, useFactory: () => new SecretBox(() => loadEnv().STORAGE_ENCRYPTION_KEY) },

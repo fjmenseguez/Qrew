@@ -811,6 +811,10 @@ export class TalentService implements OnModuleInit {
         ? { salaryPeriod: this.optionalEnum(body.salaryPeriod, SALARY_PERIODS, 'salaryPeriod') }
         : {}),
       ...(body.notes !== undefined ? { notes: this.optionalString(body.notes) ?? null } : {}),
+      ...(body.holidayCalendarId !== undefined
+        ? { holidayCalendarId: this.optionalString(body.holidayCalendarId) ?? null }
+        : {}),
+      ...(body.timesheetCopyLastWeek !== undefined ? { timesheetCopyLastWeek: body.timesheetCopyLastWeek === true } : {}),
     };
   }
 
@@ -863,6 +867,8 @@ export class TalentService implements OnModuleInit {
     salaryAmount: { toNumber(): number } | number | null;
     salaryPeriod: string;
     notes: string | null;
+    holidayCalendarId: string | null;
+    timesheetCopyLastWeek: boolean;
     updatedAt: Date;
     skills: Array<{
       id: string;
@@ -947,6 +953,8 @@ export class TalentService implements OnModuleInit {
             : row.salaryAmount.toNumber(),
       salaryPeriod: (row.salaryPeriod as 'MONTHLY' | 'HOURLY' | 'WEEKLY') || 'MONTHLY',
       notes: row.notes,
+      holidayCalendarId: row.holidayCalendarId,
+      timesheetCopyLastWeek: row.timesheetCopyLastWeek,
       skills: row.skills.map((item) => this.toSkill(item)),
       certifications: row.certifications.map((item) => this.toCert(item)),
       careerGoals: row.careerGoals.map((item) => this.toGoal(item)),

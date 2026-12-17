@@ -13,7 +13,8 @@
     "db:migrate": "node scripts/prisma.mjs migrate deploy",
     "db:migrate:dev": "node scripts/prisma.mjs migrate dev",
     "db:seed": "node scripts/prisma.mjs db seed",
-    "bootstrap:admin": "tsx prisma/bootstrap-admin.ts"
+    "bootstrap:admin": "tsx prisma/bootstrap-admin.ts",
+    "set-invited-passwords": "tsx prisma/set-invited-passwords.ts"
   },
   "prisma": {
     "seed": "tsx prisma/seed.ts"

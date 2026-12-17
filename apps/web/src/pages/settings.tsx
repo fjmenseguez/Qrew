@@ -4,6 +4,8 @@ import { MODULE_KEYS, PERMISSIONS, ROLE_KEYS } from '@qrew/types';
 import { ApiClientError } from '@qrew/api-client';
 import { Button } from '@qrew/ui';
 import { api } from '../lib/api.js';
+import { HolidayCalendarsCard } from './holiday-calendars-card.js';
+import { IntegrationsSettingsCard } from './integrations-settings-card.js';
 import { StorageSettingsCard } from './storage-settings-card.js';
 import { TimesheetBasicItemsCard } from './timesheet-basic-items-card.js';
 import { TimesheetHolidaysCard } from './timesheet-holidays-card.js';
@@ -156,8 +158,10 @@ export function SettingsPage() {
         )}
       </article>
 
+      <IntegrationsSettingsCard />
       <StorageSettingsCard />
       <TimesheetBasicItemsCard />
+      <HolidayCalendarsCard />
       <TimesheetHolidaysCard />
 
       {canKeys ? (

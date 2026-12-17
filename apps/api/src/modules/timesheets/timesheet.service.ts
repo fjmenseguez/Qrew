@@ -3,6 +3,7 @@ import {
   FEATURE_KEYS,
   MODULE_KEYS,
   PERMISSIONS,
+  type HolidayCalendarRecord,
   type HumandImportResult,
   type OrganizationHolidayRecord,
   type TimesheetEntryRecord,
@@ -285,8 +286,26 @@ export class TimesheetService {
       }
     }
     const projects = [...byProject.values()].sort((a, b) => a.name.localeCompare(b.name));
+    const holidayCalendars = await this.listHolidayCalendars(context.organizationId);
+    let copyLastWeek = false;
+    let holidayCalendarId: string | null = null;
+    if (targetTalentId) {
+      const talent = await this.prisma.talentProfile.findFirst({
+        where: { id: targetTalentId, organizationId: context.organizationId, deletedAt: null },
+        select: { timesheetCopyLastWeek: true, holidayCalendarId: true },
+      });
+      copyLastWeek = talent?.timesheetCopyLastWeek ?? false;
+      holidayCalendarId = talent?.holidayCalendarId ?? null;
+    }
 
-    return { projects, basicItems, ownTalentProfileId };
+    return {
+      projects,
+      basicItems,
+      ownTalentProfileId,
+      copyLastWeek,
+      holidayCalendarId,
+      holidayCalendars,
+    };
   }
 
   private async isProjectAvailableOnDate(
@@ -350,20 +369,39 @@ export class TimesheetService {
       },
       include: this.include(),
     });
-    await this.autoPopulateHolidays(context.organizationId, created.id, periodStart, periodEnd);
+    await this.autoPopulateHolidays(context.organizationId, created.id, talentProfileId, periodStart, periodEnd);
     return this.get(context, created.id);
+  }
+
+  private async holidaysForTalent(
+    organizationId: string,
+    talentProfileId: string,
+    periodStart: Date,
+    periodEnd: Date,
+  ) {
+    const talent = await this.prisma.talentProfile.findFirst({
+      where: { id: talentProfileId, organizationId, deletedAt: null },
+      select: { holidayCalendar: { select: { countries: true } } },
+    });
+    const countries = talent?.holidayCalendar?.countries ?? [];
+    return this.prisma.organizationHoliday.findMany({
+      where: {
+        organizationId,
+        date: { gte: periodStart, lte: periodEnd },
+        ...(countries.length > 0 ? { OR: [{ country: { in: countries } }, { country: null }] } : {}),
+      },
+      orderBy: { date: 'asc' },
+    });
   }
 
   private async autoPopulateHolidays(
     organizationId: string,
     timesheetId: string,
+    talentProfileId: string,
     periodStart: Date,
     periodEnd: Date,
   ) {
-    const holidays = await this.prisma.organizationHoliday.findMany({
-      where: { organizationId, date: { gte: periodStart, lte: periodEnd } },
-      orderBy: { date: 'asc' },
-    });
+    const holidays = await this.holidaysForTalent(organizationId, talentProfileId, periodStart, periodEnd);
     for (const h of holidays) {
       const dow = h.date.getUTCDay();
       if (dow === 0 || dow === 6) continue;
@@ -516,6 +554,114 @@ export class TimesheetService {
     return { month: month.trim(), talentProfileId, days };
   }
 
+  async listHolidayCalendars(organizationId: string, actorUserId?: string): Promise<HolidayCalendarRecord[]> {
+    let rows = await this.prisma.organizationHolidayCalendar.findMany({
+      where: { organizationId },
+      orderBy: { name: 'asc' },
+    });
+    if (rows.length === 0) {
+      const defaults = [
+        { name: 'United States', countries: ['US'] },
+        { name: 'Argentina', countries: ['AR'] },
+        { name: 'Mexico', countries: ['MX'] },
+        { name: 'Peru (US holidays)', countries: ['US'] },
+      ];
+      for (const item of defaults) {
+        await this.prisma.organizationHolidayCalendar.create({
+          data: {
+            id: newId(),
+            organizationId,
+            name: item.name,
+            countries: item.countries,
+            createdBy: actorUserId ?? null,
+            updatedBy: actorUserId ?? null,
+          },
+        });
+      }
+      rows = await this.prisma.organizationHolidayCalendar.findMany({
+        where: { organizationId },
+        orderBy: { name: 'asc' },
+      });
+    }
+    return rows.map((row) => ({ id: row.id, name: row.name, countries: row.countries }));
+  }
+
+  async saveHolidayCalendar(
+    organizationId: string,
+    actorUserId: string,
+    body: { id?: string; name?: string; countries?: string[] },
+  ): Promise<HolidayCalendarRecord[]> {
+    const name = (body.name ?? '').trim();
+    const countries = [...new Set((body.countries ?? []).map((code) => code.trim().toUpperCase()).filter(Boolean))];
+    if (!name) {
+      throw validationError('Calendar name is required.');
+    }
+    if (countries.length === 0) {
+      throw validationError('Select at least one country code (US, AR, MX, …).');
+    }
+    if (body.id) {
+      const existing = await this.prisma.organizationHolidayCalendar.findFirst({
+        where: { id: body.id, organizationId },
+      });
+      if (!existing) {
+        throw notFound('Holiday calendar not found.');
+      }
+      await this.prisma.organizationHolidayCalendar.update({
+        where: { id: body.id },
+        data: { name, countries, updatedBy: actorUserId },
+      });
+    } else {
+      await this.prisma.organizationHolidayCalendar.create({
+        data: {
+          id: newId(),
+          organizationId,
+          name,
+          countries,
+          createdBy: actorUserId,
+          updatedBy: actorUserId,
+        },
+      });
+    }
+    return this.listHolidayCalendars(organizationId);
+  }
+
+  async deleteHolidayCalendar(organizationId: string, calendarId: string): Promise<HolidayCalendarRecord[]> {
+    const existing = await this.prisma.organizationHolidayCalendar.findFirst({
+      where: { id: calendarId, organizationId },
+    });
+    if (!existing) {
+      throw notFound('Holiday calendar not found.');
+    }
+    await this.prisma.organizationHolidayCalendar.delete({ where: { id: calendarId } });
+    return this.listHolidayCalendars(organizationId);
+  }
+
+  async saveTimesheetPreferences(
+    context: RequestContext,
+    body: { copyLastWeek?: boolean; holidayCalendarId?: string | null },
+  ) {
+    const talentProfileId = await this.resolveOwnTalentProfileId(context.organizationId, context.userId, false);
+    if (!talentProfileId) {
+      throw notFound('Unable to resolve employee profile.');
+    }
+    if (body.holidayCalendarId) {
+      const calendar = await this.prisma.organizationHolidayCalendar.findFirst({
+        where: { id: body.holidayCalendarId, organizationId: context.organizationId },
+      });
+      if (!calendar) {
+        throw notFound('Holiday calendar not found.');
+      }
+    }
+    await this.prisma.talentProfile.update({
+      where: { id: talentProfileId },
+      data: {
+        ...(body.copyLastWeek !== undefined ? { timesheetCopyLastWeek: body.copyLastWeek } : {}),
+        ...(body.holidayCalendarId !== undefined ? { holidayCalendarId: body.holidayCalendarId } : {}),
+      },
+    });
+    return this.options(context, talentProfileId);
+  }
+
   async listHolidays(
     organizationId: string,
     year?: number,
@@ -649,13 +795,12 @@ export class TimesheetService {
         throw forbidden('You can only edit your own timesheets.');
       }
     }
-    const holidays = await this.prisma.organizationHoliday.findMany({
-      where: {
-        organizationId: context.organizationId,
-        date: { gte: sheet.periodStart, lte: sheet.periodEnd },
-      },
-      orderBy: { date: 'asc' },
-    });
+    const holidays = await this.holidaysForTalent(
+      context.organizationId,
+      sheet.talentProfileId,
+      sheet.periodStart,
+      sheet.periodEnd,
+    );
 
     let addedCount = 0;
     for (const h of holidays) {
@@ -862,7 +1007,7 @@ export class TimesheetService {
         },
         include: this.include(),
       });
-      await this.autoPopulateHolidays(context.organizationId, row.id, periodStart, periodEnd);
+      await this.autoPopulateHolidays(context.organizationId, row.id, talentProfileId, periodStart, periodEnd);
       return this.get(context, row.id);
     } catch {
       throw conflict('A timesheet already exists for this person and week.');

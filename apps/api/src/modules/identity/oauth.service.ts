@@ -5,6 +5,7 @@ import { AUTH_PROVIDERS } from '@qrew/types';
 import { newId } from '../../common/ids.js';
 import { PrismaService } from '../../infrastructure/prisma.service.js';
 import { AuthService } from './auth.service.js';
+import { IntegrationsService } from '../integrations/integrations.service.js';
 import { decideUserLink, oauthRedirectUri, type SsoProvider } from './oauth-link.js';
 import { unauthenticated, validationError } from '../../common/app.exception.js';
 
@@ -13,21 +14,23 @@ export class OauthService {
   constructor(
     @Inject(PrismaService) private readonly prisma: PrismaService,
     @Inject(AuthService) private readonly auth: AuthService,
+    @Inject(IntegrationsService) private readonly integrations: IntegrationsService,
   ) {}
 
-  status() {
+  async status() {
     const env = loadEnv();
+    const google = await this.googleCredentials();
     return {
       password: true as const,
-      google: Boolean(env.GOOGLE_CLIENT_ID && env.GOOGLE_CLIENT_SECRET),
+      google: Boolean(google),
       microsoft: Boolean(env.MICROSOFT_CLIENT_ID && env.MICROSOFT_CLIENT_SECRET),
     };
   }
 
   async start(provider: string) {
-    const sso = this.requireProvider(provider);
+    const sso = await this.requireProvider(provider);
     const env = loadEnv();
-    const config = this.client(sso);
+    const config = await this.client(sso);
     const state = randomBytes(24).toString('base64url');
     const verifier = randomBytes(32).toString('base64url');
     const challenge = createHash('sha256').update(verifier).digest('base64url');
@@ -60,7 +63,7 @@ export class OauthService {
   }
 
   async finish(provider: string, code: string | undefined, state: string | undefined) {
-    const sso = this.requireProvider(provider);
+    const sso = await this.requireProvider(provider);
     if (!code || !state) {
       throw validationError('Missing OAuth code or state.');
     }
@@ -143,7 +146,7 @@ export class OauthService {
 
   private async exchange(provider: SsoProvider, code: string, verifier: string) {
     const env = loadEnv();
-    const config = this.client(provider);
+    const config = await this.client(provider);
     const body = new URLSearchParams({
       client_id: config.clientId,
       client_secret: config.clientSecret,
@@ -189,23 +192,37 @@ export class OauthService {
     };
   }
 
-  private requireProvider(provider: string): SsoProvider {
+  private async requireProvider(provider: string): Promise<SsoProvider> {
     if (provider !== AUTH_PROVIDERS.GOOGLE && provider !== AUTH_PROVIDERS.MICROSOFT) {
       throw validationError('Unsupported identity provider.');
     }
-    if (!this.status()[provider]) {
+    const status = await this.status();
+    if (!status[provider]) {
       const label = provider === AUTH_PROVIDERS.GOOGLE ? 'Google' : 'Microsoft';
       throw validationError(`${label} sign-in is not configured.`);
     }
     return provider;
   }
 
-  private client(provider: SsoProvider) {
+  private async googleCredentials() {
+    const fromOrg = await this.integrations.findGoogleSso();
+    if (fromOrg) {
+      return fromOrg;
+    }
+    const env = loadEnv();
+    if (env.GOOGLE_CLIENT_ID && env.GOOGLE_CLIENT_SECRET) {
+      return { clientId: env.GOOGLE_CLIENT_ID, clientSecret: env.GOOGLE_CLIENT_SECRET };
+    }
+    return null;
+  }
+
+  private async client(provider: SsoProvider) {
     const env = loadEnv();
     if (provider === AUTH_PROVIDERS.GOOGLE) {
+      const google = await this.googleCredentials();
       return {
-        clientId: env.GOOGLE_CLIENT_ID,
-        clientSecret: env.GOOGLE_CLIENT_SECRET,
+        clientId: google?.clientId ?? '',
+        clientSecret: google?.clientSecret ?? '',
         authorizeUrl: 'https://accounts.google.com/o/oauth2/v2/auth',
         tokenUrl: 'https://oauth2.googleapis.com/token',
         userInfoUrl: 'https://openidconnect.googleapis.com/v1/userinfo',

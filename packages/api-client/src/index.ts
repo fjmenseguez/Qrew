@@ -9,7 +9,10 @@ import type {
   InvitationPreview,
   PublicCareersJob,
   PublicCareersResponse,
+  HolidayCalendarRecord,
   HumandImportResult,
+  IntegrationRecord,
+  IntegrationSaveInput,
   OrganizationHolidayRecord,
   TimesheetMonthGrid,
   TimesheetMonthSummary,
@@ -269,6 +272,12 @@ export function createApiClient(baseUrl: string) {
       request<StorageConfigRecord>('/storage/config', { method: 'PUT', body: JSON.stringify(body) }),
     removeStorageConfig: () => request<{ removed: boolean }>('/storage/config', { method: 'DELETE' }),
     testStorageConfig: () => request<StorageTestResult>('/storage/config/test', { method: 'POST' }),
+    listIntegrations: () => request<IntegrationRecord[]>('/integrations'),
+    saveIntegration: (body: IntegrationSaveInput) =>
+      request<IntegrationRecord>('/integrations', {
+        method: 'PUT',
+        body: JSON.stringify(body),
+      }),
     uploadResumeFile: (candidateId: string, file: File, isPrimary = false) => {
       const form = new FormData();
       form.append('file', file);
@@ -665,6 +674,19 @@ export function createApiClient(baseUrl: string) {
       }),
     deleteHoliday: (holidayId: string) =>
       request<{ ok: boolean }>(`/timesheets/holidays/${holidayId}`, { method: 'DELETE' }),
+    listHolidayCalendars: () => request<HolidayCalendarRecord[]>('/timesheets/holiday-calendars'),
+    saveHolidayCalendar: (body: { id?: string; name: string; countries: string[] }) =>
+      request<HolidayCalendarRecord[]>('/timesheets/holiday-calendars', {
+        method: 'PUT',
+        body: JSON.stringify(body),
+      }),
+    deleteHolidayCalendar: (calendarId: string) =>
+      request<HolidayCalendarRecord[]>(`/timesheets/holiday-calendars/${calendarId}`, { method: 'DELETE' }),
+    saveTimesheetPreferences: (body: { copyLastWeek?: boolean; holidayCalendarId?: string | null }) =>
+      request<TimesheetOptions>('/timesheets/preferences', {
+        method: 'PUT',
+        body: JSON.stringify(body),
+      }),
     importHumandVacations: (body: {
       entries: Array<{ email: string; startDate: string; endDate: string; type?: string }>;
     }) =>

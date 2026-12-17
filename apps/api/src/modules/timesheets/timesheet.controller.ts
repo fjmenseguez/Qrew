@@ -88,6 +88,44 @@ export class TimesheetController {
     return { data: await this.timesheets.deleteHoliday(context.organizationId, holidayId) };
   }
 
+  @Get('holiday-calendars')
+  @ApiOperation({ summary: 'Holiday country groups used to assign calendars to people' })
+  async listHolidayCalendars(@CurrentContext() context: RequestContext) {
+    assertAnyPermission(context, [
+      PERMISSIONS.TIMESHEETS_READ,
+      PERMISSIONS.TIMESHEETS_EMPLOYEE_LOADER,
+      PERMISSIONS.SETTINGS_READ,
+      PERMISSIONS.TALENT_READ,
+    ]);
+    return { data: await this.timesheets.listHolidayCalendars(context.organizationId, context.userId) };
+  }
+
+  @Put('holiday-calendars')
+  @RequirePermission(PERMISSIONS.SETTINGS_UPDATE)
+  @ApiOperation({ summary: 'Create or update a holiday country group (e.g. Peru uses US holidays)' })
+  async saveHolidayCalendar(
+    @CurrentContext() context: RequestContext,
+    @Body() body: { id?: string; name?: string; countries?: string[] },
+  ) {
+    return { data: await this.timesheets.saveHolidayCalendar(context.organizationId, context.userId, body) };
+  }
+
+  @Delete('holiday-calendars/:calendarId')
+  @RequirePermission(PERMISSIONS.SETTINGS_UPDATE)
+  async deleteHolidayCalendar(@CurrentContext() context: RequestContext, @Param('calendarId') calendarId: string) {
+    return { data: await this.timesheets.deleteHolidayCalendar(context.organizationId, calendarId) };
+  }
+
+  @Put('preferences')
+  @ApiOperation({ summary: 'Save the current user timesheet preferences (copy last week, holiday calendar)' })
+  async savePreferences(
+    @CurrentContext() context: RequestContext,
+    @Body() body: { copyLastWeek?: boolean; holidayCalendarId?: string | null },
+  ) {
+    assertAnyPermission(context, [PERMISSIONS.TIMESHEETS_WRITE, PERMISSIONS.TIMESHEETS_EMPLOYEE_LOADER]);
+    return { data: await this.timesheets.saveTimesheetPreferences(context, body) };
+  }
+
   @Post('import-humand')
   @RequirePermission(PERMISSIONS.TIMESHEETS_APPROVE)
   @ApiOperation({ summary: 'Import employee vacations / time off from Humand export' })

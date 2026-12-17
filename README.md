@@ -168,6 +168,7 @@ DATABASE_URL="postgresql://..." pnpm --filter @qrew/api db:migrate
 | `pnpm lint` | Lint all packages |
 | `pnpm test` | Run all tests |
 | `pnpm format` / `pnpm format:check` | Prettier |
+| `pnpm --filter @qrew/api set-invited-passwords` | Set a password for invited users (`SET_PASSWORD` + `SET_PASSWORD_EMAILS`) |
 
 Upgrading an existing database: run `pnpm db:setup`. The seed syncs new permissions to existing organizations.
 

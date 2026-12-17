@@ -6,9 +6,13 @@ import { DocumentBuilder, SwaggerModule } from '@nestjs/swagger';
 import { SESSION_COOKIE } from '@qrew/types';
 import { AppModule } from './app.module.js';
 import { HttpExceptionFilter } from './common/http-exception.filter.js';
+import { runMigrations, shouldMigrateOnBoot } from './infrastructure/run-migrations.js';
 
 async function bootstrap() {
   const env = loadEnv();
+  if (shouldMigrateOnBoot()) {
+    await runMigrations();
+  }
   const app = await NestFactory.create(AppModule, {
     cors: { origin: env.WEB_ORIGIN, credentials: true },
   });

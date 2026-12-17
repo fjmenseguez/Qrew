@@ -6,7 +6,7 @@ import { newId } from '../../common/ids.js';
 import { PrismaService } from '../../infrastructure/prisma.service.js';
 import { AuthService } from './auth.service.js';
 import { IntegrationsService } from '../integrations/integrations.service.js';
-import { decideUserLink, oauthRedirectUri, type SsoProvider } from './oauth-link.js';
+import { decideUserLink, httpsAvatarUrl, oauthRedirectUri, type SsoProvider } from './oauth-link.js';
 import { unauthenticated, validationError } from '../../common/app.exception.js';
 
 @Injectable()
@@ -81,7 +81,7 @@ export class OauthService {
 
   private async upsertUser(
     provider: SsoProvider,
-    profile: { subject: string; email: string; name: string },
+    profile: { subject: string; email: string; name: string; avatarUrl: string | null },
   ) {
     const email = profile.email.trim().toLowerCase();
     if (!email) {
@@ -98,12 +98,12 @@ export class OauthService {
     });
 
     if (decision === 'existing-identity' && bySubject) {
-      await this.activateForSso(bySubject.userId, profile.name);
+      await this.activateForSso(bySubject.userId, profile.name, profile.avatarUrl);
       return bySubject.userId;
     }
 
     if (decision === 'link-email' && byEmail) {
-      await this.activateForSso(byEmail.id, profile.name);
+      await this.activateForSso(byEmail.id, profile.name, profile.avatarUrl);
       await this.prisma.userIdentity.upsert({
         where: { userId_provider: { userId: byEmail.id, provider } },
         update: { subject: profile.subject },
@@ -117,6 +117,7 @@ export class OauthService {
         id: newId(),
         email,
         name: profile.name || email,
+        avatarUrl: profile.avatarUrl,
         status: 'ACTIVE',
         emailVerifiedAt: new Date(),
         identities: {
@@ -127,18 +128,24 @@ export class OauthService {
     return user.id;
   }
 
-  private async activateForSso(userId: string, name: string) {
+  private async activateForSso(userId: string, name: string, avatarUrl: string | null) {
     const user = await this.prisma.user.findUnique({ where: { id: userId } });
     if (!user || user.status === 'SUSPENDED' || user.status === 'DEACTIVATED') {
       throw unauthenticated('This account is disabled.');
     }
-    if (user.status === 'INVITED' || !user.emailVerifiedAt) {
+    const activate = user.status === 'INVITED' || !user.emailVerifiedAt;
+    if (activate || avatarUrl) {
       await this.prisma.user.update({
         where: { id: user.id },
         data: {
-          status: 'ACTIVE',
-          emailVerifiedAt: user.emailVerifiedAt ?? new Date(),
-          name: user.name || name,
+          ...(activate
+            ? {
+                status: 'ACTIVE' as const,
+                emailVerifiedAt: user.emailVerifiedAt ?? new Date(),
+                name: user.name || name,
+              }
+            : {}),
+          ...(avatarUrl ? { avatarUrl } : {}),
         },
       });
     }
@@ -182,6 +189,7 @@ export class OauthService {
         subject: String(profile.sub ?? ''),
         email: String(profile.email ?? ''),
         name: String(profile.name ?? ''),
+        avatarUrl: httpsAvatarUrl(profile.picture),
       };
     }
 
@@ -189,6 +197,8 @@ export class OauthService {
       subject: String(profile.id ?? ''),
       email: String(profile.mail ?? profile.userPrincipalName ?? ''),
       name: String(profile.displayName ?? ''),
+      // Graph /me photo is binary and not a public URL; persist only if a https picture is present.
+      avatarUrl: httpsAvatarUrl(profile.picture),
     };
   }
 

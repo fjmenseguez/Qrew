@@ -775,6 +775,7 @@ export class AuthService {
     return {
       name: session.user.name,
       email: session.user.email,
+      avatarUrl: session.user.avatarUrl,
       roles: session.membership.roles,
       jobTitle: talent?.jobTitle ?? null,
       department: talent?.department ?? null,
@@ -805,11 +806,13 @@ export class AuthService {
         name: user.name,
         status: user.status,
         emailVerified: Boolean(user.emailVerifiedAt),
+        avatarUrl: user.avatarUrl,
       },
       organization: {
         id: organization.id,
         name: organization.name,
         slug: organization.slug,
+        logoUrl: loadEnv().TENANT_LOGO_URL.trim() || null,
       },
       membership: {
         id: context.membershipId,

@@ -16,6 +16,7 @@ import { useSession } from '../lib/session.js';
 
 const DAY_LABELS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
 const GENERAL_KEY = '__general__';
+const HOLIDAY_ROW = '__holiday__';
 const BASIC_PREFIX = 'basic:';
 const TASK_SEP = '::task::';
 const REGULAR_TASK = '1.Regular';
@@ -53,10 +54,13 @@ function looksLikeProjectLabel(description: string, project?: TimesheetProjectOp
 }
 
 function entryRowKey(
-  entry: { projectId: string | null; description: string | null },
+  entry: { projectId: string | null; description: string | null; locked?: boolean },
   basicItems: string[],
   projects: TimesheetProjectOption[],
 ): string {
+  if (entry.locked) {
+    return HOLIDAY_ROW;
+  }
   if (entry.projectId) {
     const project = projects.find((item) => item.id === entry.projectId);
     const regular = defaultTaskName(project);
@@ -219,6 +223,9 @@ export function TimesheetDetailPage() {
   const rowKeys = useMemo(() => {
     const keys = new Set<string>();
     const dismissed = new Set(dismissedRowKeys);
+    if (sheet?.entries.some((entry) => entry.locked)) {
+      keys.add(HOLIDAY_ROW);
+    }
     for (const project of projects) {
       const key = projectTaskRowKey(project.id, defaultTaskName(project));
       if (!dismissed.has(key)) {
@@ -269,6 +276,9 @@ export function TimesheetDetailPage() {
 
   async function commitCell(rowKey: string, workDate: string, rawHours: string) {
     if (!sheet) {
+      return;
+    }
+    if (rowKey === HOLIDAY_ROW) {
       return;
     }
     const cellId = `${rowKey}:${workDate}`;
@@ -330,7 +340,7 @@ export function TimesheetDetailPage() {
   }
 
   async function onDeleteRow(rowKey: string) {
-    if (!sheet || !editable) return;
+    if (!sheet || !editable || rowKey === HOLIDAY_ROW) return;
     setError(null);
     try {
       const matchingEntries = sheet.entries.filter((e) => entryRowKey(e, basicItems, projects) === rowKey);
@@ -599,7 +609,7 @@ export function TimesheetDetailPage() {
 
       {copyLastWeek &&
       editable &&
-      !sheet.entries.some((entry) => entry.projectId || (entry.description && entry.description !== 'Holiday')) ? (
+      !sheet.entries.some((entry) => !entry.locked && (entry.projectId || entry.description)) ? (
         <div className="mt-3 flex flex-wrap items-center justify-between gap-3 rounded-[10px] border border-border bg-surface px-3 py-2">
           <p className="text-[13px] text-fg">
             Copy last week&apos;s hours into this week? You confirm before anything is saved.
@@ -770,25 +780,33 @@ export function TimesheetDetailPage() {
             </thead>
             <tbody className="divide-y divide-border">
               {rowKeys.map((rowKey) => {
+                const isHolidayRow = rowKey === HOLIDAY_ROW;
                 const isBasic = rowKey.startsWith(BASIC_PREFIX);
-                const parsed = !isBasic && rowKey !== GENERAL_KEY ? parseProjectRowKey(rowKey) : null;
-                const rowLabel = isBasic
-                  ? rowKey.slice(BASIC_PREFIX.length)
-                  : rowKey === GENERAL_KEY
-                    ? 'General'
-                    : (projectMap.get(parsed?.projectId ?? rowKey) ?? `Project ${(parsed?.projectId ?? rowKey).slice(0, 6)}`);
+                const parsed = !isBasic && rowKey !== GENERAL_KEY && !isHolidayRow ? parseProjectRowKey(rowKey) : null;
+                const rowLabel = isHolidayRow
+                  ? 'Holiday'
+                  : isBasic
+                    ? rowKey.slice(BASIC_PREFIX.length)
+                    : rowKey === GENERAL_KEY
+                      ? 'General'
+                      : (projectMap.get(parsed?.projectId ?? rowKey) ?? `Project ${(parsed?.projectId ?? rowKey).slice(0, 6)}`);
                 const rowTask = parsed?.taskName ?? null;
                 const rowMinutes = sheet.entries
                   .filter((e) => entryRowKey(e, basicItems, projects) === rowKey)
                   .reduce((sum, e) => sum + e.minutes, 0);
 
                 return (
-                  <tr key={rowKey}>
+                  <tr key={rowKey} className={isHolidayRow ? 'bg-muted/40' : undefined}>
                     <td className="px-4 py-3 font-medium text-fg">
                       <span>{rowLabel}</span>
                       {rowTask && rowTask !== rowLabel ? (
                         <span className="ml-2 rounded-full border border-border bg-muted px-2 py-0.5 text-[11px] font-normal text-fg-secondary">
                           {rowTask}
+                        </span>
+                      ) : null}
+                      {isHolidayRow ? (
+                        <span className="ml-2 rounded-full border border-border px-2 py-0.5 text-[10px] uppercase text-fg-muted">
+                          Locked
                         </span>
                       ) : null}
                       {isBasic ? (
@@ -799,9 +817,11 @@ export function TimesheetDetailPage() {
                     </td>
                     {weekDays.map((day) => {
                       const cellId = `${rowKey}:${day.date}`;
-                      const cellMinutes = sheet.entries
-                        .filter((e) => entryRowKey(e, basicItems, projects) === rowKey && e.workDate === day.date)
-                        .reduce((sum, e) => sum + e.minutes, 0);
+                      const cellEntries = sheet.entries.filter(
+                        (e) => entryRowKey(e, basicItems, projects) === rowKey && e.workDate === day.date,
+                      );
+                      const cellMinutes = cellEntries.reduce((sum, e) => sum + e.minutes, 0);
+                      const holidayTitle = cellEntries[0]?.description ?? undefined;
                       const displayValue =
                         cellDrafts[cellId] !== undefined
                           ? cellDrafts[cellId]
@@ -811,7 +831,7 @@ export function TimesheetDetailPage() {
 
                       return (
                         <td key={day.date} className="px-2 py-2 text-center">
-                          {editable ? (
+                          {editable && !isHolidayRow ? (
                             <input
                               type="number"
                               step="0.5"
@@ -833,7 +853,12 @@ export function TimesheetDetailPage() {
                               className="h-9 w-16 rounded-[8px] border border-border bg-surface text-center text-[13px] text-fg focus:border-brand focus:outline-none"
                             />
                           ) : (
-                            <span className="text-fg-secondary">{cellMinutes > 0 ? formatHours(cellMinutes) : '—'}</span>
+                            <span
+                              className="text-fg-secondary"
+                              title={isHolidayRow ? holidayTitle : undefined}
+                            >
+                              {cellMinutes > 0 ? formatHours(cellMinutes) : '—'}
+                            </span>
                           )}
                         </td>
                       );
@@ -841,13 +866,17 @@ export function TimesheetDetailPage() {
                     <td className="px-4 py-3 text-right font-semibold text-fg">{formatHours(rowMinutes)}</td>
                     {editable ? (
                       <td className="px-3 py-3 text-right">
-                        <button
-                          type="button"
-                          onClick={() => void onDeleteRow(rowKey)}
-                          className="text-[12px] text-danger hover:underline"
-                        >
-                          Delete
-                        </button>
+                        {isHolidayRow ? (
+                          <span className="text-[12px] text-fg-muted">—</span>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={() => void onDeleteRow(rowKey)}
+                            className="text-[12px] text-danger hover:underline"
+                          >
+                            Delete
+                          </button>
+                        )}
                       </td>
                     ) : null}
                   </tr>
@@ -1030,10 +1059,12 @@ export function TimesheetDetailPage() {
                       ) : null}
                       <span className="ml-2 text-fg-secondary">· {row.description}</span>
                     </span>
-                    {editable ? (
+                    {editable && !row.locked ? (
                       <button type="button" className="text-danger" onClick={() => void onRemoveEntry(row.id)}>
                         Remove
                       </button>
+                    ) : row.locked ? (
+                      <span className="text-[12px] text-fg-muted">Locked</span>
                     ) : null}
                   </li>
                 ))}

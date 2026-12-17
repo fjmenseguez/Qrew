@@ -1151,6 +1151,7 @@ export interface TimesheetEntryRecord {
   minutes: number;
   description: string | null;
   billable: boolean;
+  locked: boolean;
 }
 
 export interface TimesheetDecisionRecord {
@@ -1399,6 +1400,7 @@ export interface SessionUser {
   name: string;
   status: 'INVITED' | 'ACTIVE' | 'SUSPENDED' | 'DEACTIVATED';
   emailVerified: boolean;
+  avatarUrl: string | null;
 }
 
 export interface InvitationPreview {
@@ -1420,6 +1422,7 @@ export interface SessionOrganization {
   id: string;
   name: string;
   slug: string;
+  logoUrl: string | null;
 }
 
 export interface SessionMembership {
@@ -1440,6 +1443,7 @@ export interface AuthSession {
 export interface MyProfileRecord {
   name: string;
   email: string;
+  avatarUrl: string | null;
   roles: string[];
   jobTitle: string | null;
   department: string | null;

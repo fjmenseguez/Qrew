@@ -20,6 +20,7 @@ import {
 import { useEffect, useRef, useState } from 'react';
 import { NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom';
 import { Button, useTheme } from '@qrew/ui';
+import { BrandMark } from '../components/brand-mark.js';
 import { api } from '../lib/api.js';
 import { useSession } from '../lib/session.js';
 
@@ -34,7 +35,12 @@ export function AppShell() {
   const [searchResults, setSearchResults] = useState<GlobalSearchItem[]>([]);
   const [searchOpen, setSearchOpen] = useState(false);
   const [searching, setSearching] = useState(false);
+  const [avatarFailed, setAvatarFailed] = useState(false);
   const searchBoxRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    setAvatarFailed(false);
+  }, [session?.user.avatarUrl]);
 
   useEffect(() => {
     const trimmed = searchQuery.trim();
@@ -157,13 +163,13 @@ export function AppShell() {
       </a>
 
       <header className="sticky top-0 z-40 flex h-14 items-center gap-4 border-b border-border bg-header px-4">
-        <div className="flex w-[232px] items-center gap-2">
-          <span className="flex h-7 w-7 items-center justify-center rounded-[8px] bg-brand text-[11px] font-bold text-on-brand">
-            Q
-          </span>
-          <span className="text-[13px] font-semibold tracking-[0.14em] text-nav">DISTILLERY</span>
-          <span className="text-[13px] font-semibold tracking-[0.16em] text-brand">QREW</span>
-        </div>
+        <NavLink to="/" className="flex h-14 w-[232px] min-w-0 items-center" aria-label="Qrew home">
+          <BrandMark
+            size="header"
+            tenantSrc={session.organization.logoUrl}
+            tenantAlt={session.organization.name}
+          />
+        </NavLink>
 
         <div className="flex flex-1 justify-center">
           <div ref={searchBoxRef} className="relative w-full max-w-[420px]">
@@ -226,7 +232,9 @@ export function AppShell() {
 
         <div className="relative flex items-center gap-2">
           <span className="rounded-full bg-nav px-2.5 py-1 text-[11px] font-medium text-on-brand">
-            {session.membership.roles[0] ?? 'member'}
+            {session.membership.roles.length > 0
+              ? session.membership.roles.join(' · ')
+              : 'member'}
           </span>
           <button
             type="button"
@@ -234,15 +242,36 @@ export function AppShell() {
             onClick={() => setMenuOpen((open) => !open)}
             aria-expanded={menuOpen}
           >
-            <span className="flex h-8 w-8 items-center justify-center rounded-full bg-success text-[12px] font-semibold text-on-brand">
-              {initials}
-            </span>
+            {session.user.avatarUrl && !avatarFailed ? (
+              <img
+                src={session.user.avatarUrl}
+                alt=""
+                referrerPolicy="no-referrer"
+                className="h-8 w-8 rounded-full object-cover"
+                onError={() => setAvatarFailed(true)}
+              />
+            ) : (
+              <span className="flex h-8 w-8 items-center justify-center rounded-full bg-success text-[12px] font-semibold text-on-brand">
+                {initials}
+              </span>
+            )}
             <span className="pr-2 text-left text-[13px] font-medium text-fg">{session.user.name}</span>
           </button>
           {menuOpen ? (
             <div className="absolute right-0 top-12 w-56 rounded-[16px] border border-border bg-surface p-2">
               <p className="px-2 py-1 text-[12px] text-fg-muted">{session.user.email}</p>
               <p className="px-2 pb-2 text-[12px] text-fg-secondary">{session.organization.name}</p>
+              <Button
+                variant="ghost"
+                className="w-full justify-start"
+                onClick={() => {
+                  setMenuOpen(false);
+                  navigate('/profile');
+                }}
+              >
+                <UserRound className="h-4 w-4" />
+                View profile
+              </Button>
               <Button variant="ghost" className="w-full justify-start" onClick={toggleTheme}>
                 {theme === 'dark' ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />}
                 {theme === 'dark' ? 'Switch to light' : 'Switch to dark'}

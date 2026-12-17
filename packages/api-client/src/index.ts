@@ -713,7 +713,10 @@ export function createApiClient(baseUrl: string) {
         method: 'POST',
         body: JSON.stringify(periodStart ? { periodStart } : {}),
       }),
-    updateMember: (id: string, body: { status?: 'ACTIVE' | 'DISABLED'; roleKey?: string }) =>
+    updateMember: (
+      id: string,
+      body: { status?: 'ACTIVE' | 'DISABLED'; roleKey?: string; roleKeys?: string[] },
+    ) =>
       request<MemberRecord>(`/organization/members/${id}`, {
         method: 'PATCH',
         body: JSON.stringify(body),

@@ -14,6 +14,12 @@ const ROLE_OPTIONS = [
   { key: ROLE_KEYS.EMPLOYEE, label: 'Employee' },
 ];
 
+function formatRoles(keys: string[]) {
+  return keys
+    .map((key) => ROLE_OPTIONS.find((opt) => opt.key === key)?.label ?? key)
+    .join(', ');
+}
+
 export function UsersPage() {
   const { session } = useSession();
   const canUpdate = session?.permissions.includes(PERMISSIONS.MEMBERSHIP_UPDATE) ?? false;
@@ -21,7 +27,7 @@ export function UsersPage() {
   const [error, setError] = useState<string | null>(null);
   const [busyId, setBusyId] = useState<string | null>(null);
   const [email, setEmail] = useState('');
-  const [roleKey, setRoleKey] = useState<string>(ROLE_KEYS.EMPLOYEE);
+  const [inviteRoles, setInviteRoles] = useState<string[]>([ROLE_KEYS.EMPLOYEE]);
   const [inviteToken, setInviteToken] = useState<string | null>(null);
   const [inviteSentEmail, setInviteSentEmail] = useState<string | null>(null);
 
@@ -40,8 +46,12 @@ export function UsersPage() {
 
   async function onInvite(event: FormEvent) {
     event.preventDefault();
+    if (inviteRoles.length === 0) {
+      setError('Select at least one role for the invitation.');
+      return;
+    }
     try {
-      const invitation = await api.invite(email, roleKey);
+      const invitation = await api.invite(email, inviteRoles[0] ?? ROLE_KEYS.EMPLOYEE);
       setInviteToken(invitation.token ?? null);
       setInviteSentEmail(invitation.email);
       setEmail('');
@@ -51,17 +61,34 @@ export function UsersPage() {
     }
   }
 
-  async function onChangeRole(member: MemberRecord, nextRole: string) {
+  async function onChangeRoles(member: MemberRecord, nextKeys: string[]) {
+    if (nextKeys.length === 0) {
+      setError('Each user must keep at least one role.');
+      return;
+    }
     setBusyId(member.id);
     setError(null);
     try {
-      await api.updateMember(member.id, { roleKey: nextRole });
+      await api.updateMember(member.id, { roleKeys: nextKeys });
       await load();
     } catch (cause) {
-      setError(cause instanceof ApiClientError ? cause.message : 'Unable to update role.');
+      setError(cause instanceof ApiClientError ? cause.message : 'Unable to update roles.');
     } finally {
       setBusyId(null);
     }
+  }
+
+  function toggleMemberRole(member: MemberRecord, roleKey: string) {
+    const current = new Set(member.roles);
+    if (current.has(roleKey)) {
+      if (current.size === 1) {
+        return;
+      }
+      current.delete(roleKey);
+    } else {
+      current.add(roleKey);
+    }
+    void onChangeRoles(member, [...current]);
   }
 
   async function onToggleStatus(member: MemberRecord) {
@@ -100,39 +127,48 @@ export function UsersPage() {
         <div>
           <h1 className="text-[22px] font-semibold text-fg">Users</h1>
           <p className="mt-1 text-[13px] text-fg-secondary">
-            Memberships for {session?.organization.name}. Accounts are global; access is tenant-scoped.
+            Memberships for {session?.organization.name}. Users can hold several roles (for example
+            Employee and Recruiter).
           </p>
         </div>
       </div>
 
       {session?.permissions.includes(PERMISSIONS.MEMBERSHIP_INVITE) ? (
-        <form onSubmit={onInvite} className="mt-4 flex flex-wrap gap-2">
-          <input
-            type="email"
-            required
-            value={email}
-            onChange={(event) => setEmail(event.target.value)}
-            placeholder="Invite by email…"
-            className="h-9 w-full max-w-sm rounded-[10px] border border-border bg-surface px-3 text-[13px]"
-          />
-          <select
-            value={roleKey}
-            onChange={(event) => setRoleKey(event.target.value)}
-            className="h-9 rounded-[10px] border border-border bg-surface px-3 text-[13px] text-fg"
-          >
+        <form onSubmit={onInvite} className="mt-4 space-y-3">
+          <div className="flex flex-wrap gap-2">
+            <input
+              type="email"
+              required
+              value={email}
+              onChange={(event) => setEmail(event.target.value)}
+              placeholder="Invite by email…"
+              className="h-9 w-full max-w-sm rounded-[10px] border border-border bg-surface px-3 text-[13px]"
+            />
+            <Button type="submit" disabled={inviteRoles.length === 0}>
+              + Add user
+            </Button>
+          </div>
+          <fieldset className="flex flex-wrap gap-3">
+            <legend className="mb-1 w-full text-[12px] text-fg-secondary">Initial role</legend>
             {ROLE_OPTIONS.map((opt) => (
-              <option key={opt.key} value={opt.key}>
+              <label key={opt.key} className="flex items-center gap-2 text-[13px] text-fg-secondary">
+                <input
+                  type="radio"
+                  name="invite-role"
+                  checked={inviteRoles[0] === opt.key}
+                  onChange={() => setInviteRoles([opt.key])}
+                />
                 {opt.label}
-              </option>
+              </label>
             ))}
-          </select>
-          <Button type="submit">+ Add user</Button>
+          </fieldset>
         </form>
       ) : null}
 
       {inviteSentEmail ? (
         <div className="mt-3 rounded-[10px] border border-border bg-surface px-3 py-2 text-[13px] text-fg-secondary">
-          Invitation sent to <span className="font-medium text-fg">{inviteSentEmail}</span>.
+          Invitation sent to <span className="font-medium text-fg">{inviteSentEmail}</span>. You can add
+          more roles after they join.
           {inviteToken ? (
             <span className="ml-2">
               Dev link:{' '}
@@ -164,7 +200,7 @@ export function UsersPage() {
             <thead>
               <tr className="text-fg-secondary">
                 <th className="px-5 py-2 font-medium">User</th>
-                <th className="px-5 py-2 font-medium">Role</th>
+                <th className="px-5 py-2 font-medium">Roles</th>
                 <th className="px-5 py-2 font-medium">Status</th>
                 <th className="px-5 py-2 font-medium">Joined</th>
                 {canUpdate ? <th className="px-5 py-2 text-right font-medium">Actions</th> : null}
@@ -173,7 +209,6 @@ export function UsersPage() {
             <tbody>
               {members.map((member) => {
                 const isSelf = member.userId === session?.user.id;
-                const currentRole = member.roles[0] ?? ROLE_KEYS.EMPLOYEE;
                 return (
                   <tr key={member.id} className="border-t border-border">
                     <td className="px-5 py-3">
@@ -185,20 +220,28 @@ export function UsersPage() {
                     </td>
                     <td className="px-5 py-3">
                       {canUpdate && !isSelf ? (
-                        <select
-                          disabled={busyId === member.id}
-                          value={currentRole}
-                          onChange={(event) => void onChangeRole(member, event.target.value)}
-                          className="h-8 rounded-[8px] border border-border bg-surface px-2 text-[13px] text-fg"
-                        >
-                          {ROLE_OPTIONS.map((opt) => (
-                            <option key={opt.key} value={opt.key}>
-                              {opt.label}
-                            </option>
-                          ))}
-                        </select>
+                        <div className="flex flex-wrap gap-1.5">
+                          {ROLE_OPTIONS.map((opt) => {
+                            const active = member.roles.includes(opt.key);
+                            return (
+                              <button
+                                key={opt.key}
+                                type="button"
+                                disabled={busyId === member.id}
+                                onClick={() => toggleMemberRole(member, opt.key)}
+                                className={`rounded-full border px-2.5 py-0.5 text-[12px] transition-colors ${
+                                  active
+                                    ? 'border-brand bg-brand-soft text-fg'
+                                    : 'border-border bg-surface text-fg-muted hover:bg-muted'
+                                } disabled:opacity-50`}
+                              >
+                                {opt.label}
+                              </button>
+                            );
+                          })}
+                        </div>
                       ) : (
-                        <span className="text-fg-secondary">{member.roles.join(', ')}</span>
+                        <span className="text-fg-secondary">{formatRoles(member.roles)}</span>
                       )}
                     </td>
                     <td className="px-5 py-3">

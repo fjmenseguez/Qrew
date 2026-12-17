@@ -65,17 +65,23 @@ export class OrganizationController {
   async updateMember(
     @CurrentContext() context: RequestContext,
     @Param('id') id: string,
-    @Body() body: { status?: 'ACTIVE' | 'DISABLED'; roleKey?: string },
+    @Body() body: { status?: 'ACTIVE' | 'DISABLED'; roleKey?: string; roleKeys?: string[] },
   ) {
-    if (!body.status && !body.roleKey) {
-      throw validationError('status or roleKey is required.');
+    const roleKeys =
+      body.roleKeys?.length
+        ? body.roleKeys
+        : body.roleKey?.trim()
+          ? [body.roleKey.trim()]
+          : null;
+    if (!body.status && !roleKeys) {
+      throw validationError('status, roleKey, or roleKeys is required.');
     }
-    if (body.roleKey) {
-      const roleUpdated = await this.memberships.setRole(
+    if (roleKeys) {
+      const roleUpdated = await this.memberships.setRoles(
         context.organizationId,
         context.userId,
         id,
-        body.roleKey,
+        roleKeys,
       );
       if (!roleUpdated) {
         throw notFound();

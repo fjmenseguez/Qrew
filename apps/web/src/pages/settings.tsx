@@ -6,7 +6,6 @@ import { Button } from '@qrew/ui';
 import { api } from '../lib/api.js';
 import { HolidayCalendarsCard } from './holiday-calendars-card.js';
 import { IntegrationsSettingsCard } from './integrations-settings-card.js';
-import { MyProfileCard } from './my-profile-card.js';
 import { SettingsSection } from './settings-section.js';
 import { StorageSettingsCard } from './storage-settings-card.js';
 import { TimesheetBasicItemsCard } from './timesheet-basic-items-card.js';
@@ -73,8 +72,6 @@ export function SettingsPage() {
       </p>
 
       {error ? <p className="mt-3 text-[13px] text-danger">{error}</p> : null}
-
-      <MyProfileCard />
 
       <SettingsSection title="Organization">
         <p className="text-[13px] text-fg-secondary">

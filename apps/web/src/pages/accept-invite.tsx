@@ -3,6 +3,7 @@ import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { ApiClientError } from '@qrew/api-client';
 import type { InvitationPreview } from '@qrew/types';
 import { Button } from '@qrew/ui';
+import { BrandMark } from '../components/brand-mark.js';
 import { PasswordInput } from '../components/password-input.js';
 import { api } from '../lib/api.js';
 import { useSession } from '../lib/session.js';
@@ -71,12 +72,8 @@ export function AcceptInvitePage() {
   return (
     <div className="flex min-h-screen items-center justify-center bg-canvas px-4">
       <div className="w-full max-w-md rounded-[16px] border border-border bg-surface p-8">
-        <div className="mb-6 flex items-center gap-2">
-          <span className="flex h-7 w-7 items-center justify-center rounded-[8px] bg-brand text-[11px] font-bold text-on-brand">
-            Q
-          </span>
-          <span className="text-[13px] font-semibold tracking-[0.14em] text-nav">DISTILLERY</span>
-          <span className="text-[13px] font-semibold tracking-[0.16em] text-brand">QREW</span>
+        <div className="mb-6">
+          <BrandMark size="auth" />
         </div>
 
         <h1 className="text-[22px] font-semibold text-fg">Accept invitation</h1>

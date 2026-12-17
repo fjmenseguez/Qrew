@@ -3,6 +3,7 @@ import { notFound, unauthenticated } from '../../common/app.exception.js';
 import type { RequestContext } from '../../common/request-context.js';
 import { PrismaService } from '../../infrastructure/prisma.service.js';
 import { EntitlementService } from '../entitlements/entitlement.service.js';
+import { sortRoleKeys } from './membership-roles.js';
 
 @Injectable()
 export class TenantContextService {
@@ -42,7 +43,7 @@ export class TenantContextService {
       throw notFound();
     }
 
-    const roles = membership.roles.map((item) => item.role.key);
+    const roles = sortRoleKeys(membership.roles.map((item) => item.role.key));
     const permissions = [
       ...new Set(membership.roles.flatMap((item) => item.role.permissions.map((row) => row.permissionKey))),
     ];

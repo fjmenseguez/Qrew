@@ -435,8 +435,9 @@ export class TimesheetService {
           workDate: h.date,
           projectId: null,
           minutes: 480,
-          description: 'Holiday',
+          description: h.name || 'Holiday',
           billable: false,
+          locked: true,
         },
       });
     }
@@ -861,7 +862,7 @@ export class TimesheetService {
         (e) =>
           e.workDate.toISOString().slice(0, 10) === h.date.toISOString().slice(0, 10) &&
           !e.projectId &&
-          (e.description === 'Holiday' || e.description === h.name),
+          (e.locked || e.description === 'Holiday' || e.description === h.name),
       );
       if (already) continue;
       const dayTotal = sheet.entries
@@ -876,8 +877,9 @@ export class TimesheetService {
           workDate: h.date,
           projectId: null,
           minutes: 480,
-          description: 'Holiday',
+          description: h.name || 'Holiday',
           billable: false,
+          locked: true,
         },
       });
       addedCount += 1;
@@ -1152,6 +1154,9 @@ export class TimesheetService {
     if (!entry) {
       throw notFound('Entry not found.');
     }
+    if (entry.locked) {
+      throw validationError('Holiday hours are locked and cannot be changed.');
+    }
     await this.prisma.timesheetEntry.delete({ where: { id: entryId } });
     if (sheet.status === 'SUBMITTED' || sheet.status === 'APPROVED') {
       await this.prisma.timesheetDecision.create({
@@ -1266,6 +1271,9 @@ export class TimesheetService {
     }
 
     for (const prevEntry of prevSheet.entries) {
+      if (prevEntry.locked) {
+        continue;
+      }
       const targetDate = new Date(prevEntry.workDate);
       targetDate.setUTCDate(targetDate.getUTCDate() + 7);
       const targetIso = targetDate.toISOString().slice(0, 10);
@@ -1479,6 +1487,7 @@ export class TimesheetService {
       minutes: number;
       description: string | null;
       billable: boolean;
+      locked: boolean;
       project: { name: string } | null;
     }>;
     history: Array<{ id: string; action: string; note: string | null; actorUserId: string | null; createdAt: Date }>;
@@ -1493,6 +1502,7 @@ export class TimesheetService {
         minutes: item.minutes,
         description: item.description,
         billable: item.billable,
+        locked: item.locked,
       })),
       history: row.history.map((item) => ({
         id: item.id,

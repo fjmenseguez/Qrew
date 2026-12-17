@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { AUTH_PROVIDERS } from '@qrew/types';
-import { decideUserLink, oauthRedirectUri } from './oauth-link.js';
+import { decideUserLink, httpsAvatarUrl, oauthRedirectUri } from './oauth-link.js';
 
 describe('oauth identity linking', () => {
   it('reuses a user already linked to the provider subject', () => {
@@ -22,5 +22,17 @@ describe('oauth identity linking', () => {
     expect(oauthRedirectUri('http://localhost:5173/', AUTH_PROVIDERS.MICROSOFT)).toBe(
       'http://localhost:5173/api/v1/auth/oauth/microsoft/callback',
     );
+  });
+
+  it('accepts public https avatar URLs from Google userinfo', () => {
+    expect(httpsAvatarUrl('https://lh3.googleusercontent.com/a/photo=s96-c')).toBe(
+      'https://lh3.googleusercontent.com/a/photo=s96-c',
+    );
+  });
+
+  it('rejects non-https and Graph-style non-URLs', () => {
+    expect(httpsAvatarUrl('http://lh3.googleusercontent.com/a/photo')).toBeNull();
+    expect(httpsAvatarUrl('not-a-url')).toBeNull();
+    expect(httpsAvatarUrl(undefined)).toBeNull();
   });
 });

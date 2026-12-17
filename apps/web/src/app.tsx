@@ -37,6 +37,7 @@ import { DeliveryLayout } from './pages/delivery-layout.js';
 import { DeliveryProjectDetailPage } from './pages/delivery-project-detail.js';
 import { DeliveryProjectsPage } from './pages/delivery-projects.js';
 import { FinancePage } from './pages/finance-page.js';
+import { MyProfilePage } from './pages/my-profile.js';
 import { SettingsPage } from './pages/settings.js';
 import { TimesheetDetailPage } from './pages/timesheet-detail.js';
 import { TimesheetsPage } from './pages/timesheets-page.js';
@@ -70,6 +71,7 @@ export function App() {
       <Route element={<RequireSession />}>
         <Route element={<AppShell />}>
           <Route path="/" element={<DashboardPage />} />
+          <Route path="/profile" element={<MyProfilePage />} />
           <Route path="/users" element={<UsersPage />} />
           <Route path="/settings" element={<SettingsPage />} />
           <Route path="/recruiting" element={<RecruitingLayout />}>

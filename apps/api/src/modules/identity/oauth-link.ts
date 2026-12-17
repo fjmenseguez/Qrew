@@ -18,3 +18,23 @@ export function decideUserLink(input: {
 export function oauthRedirectUri(webOrigin: string, provider: SsoProvider) {
   return `${webOrigin.replace(/\/$/, '')}/api/v1/auth/oauth/${provider}/callback`;
 }
+
+/** Public HTTPS photo URLs only (Google userinfo `picture`). Graph photo blobs are not public. */
+export function httpsAvatarUrl(value: unknown): string | null {
+  if (typeof value !== 'string') {
+    return null;
+  }
+  const trimmed = value.trim();
+  if (!trimmed || trimmed.length > 2048) {
+    return null;
+  }
+  try {
+    const url = new URL(trimmed);
+    if (url.protocol !== 'https:') {
+      return null;
+    }
+    return url.toString();
+  } catch {
+    return null;
+  }
+}

@@ -1,7 +1,11 @@
 import { Inject, Injectable } from '@nestjs/common';
+import { ROLE_KEYS } from '@qrew/types';
 import { PrismaService } from '../../infrastructure/prisma.service.js';
 import { AuditService } from '../audit/audit.service.js';
 import { validationError } from '../../common/app.exception.js';
+import { sortRoleKeys } from './membership-roles.js';
+
+const ASSIGNABLE_ROLE_KEYS = new Set<string>(Object.values(ROLE_KEYS));
 
 @Injectable()
 export class MembershipService {
@@ -26,7 +30,7 @@ export class MembershipService {
       name: row.user.name,
       email: row.user.email,
       status: row.status,
-      roles: row.roles.map((item) => item.role.key),
+      roles: sortRoleKeys(row.roles.map((item) => item.role.key)),
       joinedAt: row.createdAt.toISOString(),
     }));
   }
@@ -80,28 +84,69 @@ export class MembershipService {
     membershipId: string,
     roleKey: string,
   ) {
-    const membership = await this.findById(organizationId, membershipId);
+    return this.setRoles(organizationId, actorUserId, membershipId, [roleKey]);
+  }
+
+  async setRoles(
+    organizationId: string,
+    actorUserId: string,
+    membershipId: string,
+    roleKeys: string[],
+  ) {
+    const membership = await this.prisma.membership.findFirst({
+      where: { id: membershipId, organizationId },
+      include: { roles: { include: { role: true } } },
+    });
     if (!membership) {
       return null;
     }
-    const role = await this.prisma.role.findUnique({
-      where: { organizationId_key: { organizationId, key: roleKey } },
-    });
-    if (!role) {
-      throw validationError(`Unknown role: ${roleKey}`);
+
+    const normalized = [...new Set(roleKeys.map((key) => key.trim().toLowerCase()).filter(Boolean))];
+    if (normalized.length === 0) {
+      throw validationError('Select at least one role.');
     }
-    if (membership.userId === actorUserId && roleKey !== 'admin') {
-      throw validationError('You cannot remove your own admin role.');
+    for (const key of normalized) {
+      if (!ASSIGNABLE_ROLE_KEYS.has(key)) {
+        throw validationError(`Unknown role: ${key}`);
+      }
+    }
+
+    const roles = await this.prisma.role.findMany({
+      where: { organizationId, key: { in: normalized } },
+    });
+    if (roles.length !== normalized.length) {
+      const found = new Set(roles.map((row) => row.key));
+      const missing = normalized.filter((key) => !found.has(key));
+      throw validationError(`Unknown role: ${missing[0]}`);
+    }
+
+    const currentKeys = membership.roles.map((row) => row.role.key);
+    const removingAdmin =
+      currentKeys.includes(ROLE_KEYS.ADMIN) && !normalized.includes(ROLE_KEYS.ADMIN);
+    if (membership.userId === actorUserId && removingAdmin) {
+      const adminCount = await this.prisma.membershipRole.count({
+        where: {
+          role: { organizationId, key: ROLE_KEYS.ADMIN },
+          membership: { organizationId, status: 'ACTIVE', NOT: { id: membership.id } },
+        },
+      });
+      if (adminCount === 0) {
+        throw validationError('You cannot remove your own admin role while you are the only admin.');
+      }
     }
 
     await this.prisma.$transaction(async (tx) => {
       await tx.membershipRole.deleteMany({ where: { membershipId: membership.id } });
-      await tx.membershipRole.create({
-        data: { membershipId: membership.id, roleId: role.id },
+      await tx.membershipRole.createMany({
+        data: roles.map((role) => ({ membershipId: membership.id, roleId: role.id })),
       });
       await tx.membership.update({
         where: { id: membership.id },
         data: { updatedBy: actorUserId },
+      });
+      await tx.session.updateMany({
+        where: { userId: membership.userId, organizationId, revokedAt: null },
+        data: { revokedAt: new Date() },
       });
     });
 
@@ -111,7 +156,7 @@ export class MembershipService {
       action: 'membership.role_updated',
       resourceType: 'membership',
       resourceId: membership.id,
-      metadata: { roleKey },
+      metadata: { roleKeys: normalized },
     });
 
     return membership;

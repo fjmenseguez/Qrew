@@ -354,6 +354,16 @@ export class TimesheetService {
       include: this.include(),
     });
     if (existing) {
+      if (existing.status === 'DRAFT') {
+        await this.autoPopulateHolidays(
+          context.organizationId,
+          existing.id,
+          talentProfileId,
+          existing.periodStart,
+          existing.periodEnd,
+        );
+        return this.get(context, existing.id);
+      }
       return this.toRecord(existing);
     }
     const periodEnd = new Date(periodStart);
@@ -381,14 +391,11 @@ export class TimesheetService {
     periodEnd: Date,
   ) {
     const countries = await this.holidayCountriesForTalent(organizationId, talentProfileId);
-    if (countries.length === 0) {
-      return [];
-    }
     return this.prisma.organizationHoliday.findMany({
       where: {
         organizationId,
         date: { gte: periodStart, lte: periodEnd },
-        country: { in: countries },
+        ...(countries.length > 0 ? { country: { in: countries } } : {}),
       },
       orderBy: { date: 'asc' },
     });
@@ -425,9 +432,33 @@ export class TimesheetService {
     periodEnd: Date,
   ) {
     const holidays = await this.holidaysForTalent(organizationId, talentProfileId, periodStart, periodEnd);
+    const existing = await this.prisma.timesheetEntry.findMany({
+      where: { timesheetId },
+      select: { workDate: true, projectId: true, description: true, locked: true, minutes: true },
+    });
+    const usedDates = new Set(
+      existing
+        .filter(
+          (entry) =>
+            entry.locked ||
+            (!entry.projectId &&
+              (entry.description === 'Holiday' || holidays.some((h) => h.name === entry.description))),
+        )
+        .map((entry) => entry.workDate.toISOString().slice(0, 10)),
+    );
+    const minutesByDate = new Map<string, number>();
+    for (const entry of existing) {
+      const iso = entry.workDate.toISOString().slice(0, 10);
+      minutesByDate.set(iso, (minutesByDate.get(iso) ?? 0) + entry.minutes);
+    }
+    const seenHolidayDates = new Set<string>();
     for (const h of holidays) {
-      const dow = h.date.getUTCDay();
+      const iso = h.date.toISOString().slice(0, 10);
+      const dow = new Date(`${iso}T12:00:00Z`).getUTCDay();
       if (dow === 0 || dow === 6) continue;
+      if (usedDates.has(iso) || seenHolidayDates.has(iso)) continue;
+      seenHolidayDates.add(iso);
+      if ((minutesByDate.get(iso) ?? 0) + 480 > MAX_MINUTES_PER_DAY) continue;
       await this.prisma.timesheetEntry.create({
         data: {
           id: newId(),
@@ -854,41 +885,19 @@ export class TimesheetService {
       sheet.periodEnd,
     );
 
-    let addedCount = 0;
-    for (const h of holidays) {
-      const dow = h.date.getUTCDay();
-      if (dow === 0 || dow === 6) continue;
-      const already = sheet.entries.some(
-        (e) =>
-          e.workDate.toISOString().slice(0, 10) === h.date.toISOString().slice(0, 10) &&
-          !e.projectId &&
-          (e.locked || e.description === 'Holiday' || e.description === h.name),
-      );
-      if (already) continue;
-      const dayTotal = sheet.entries
-        .filter((e) => e.workDate.toISOString().slice(0, 10) === h.date.toISOString().slice(0, 10))
-        .reduce((sum, e) => sum + e.minutes, 0);
-      if (dayTotal + 480 > MAX_MINUTES_PER_DAY) continue;
-
-      await this.prisma.timesheetEntry.create({
-        data: {
-          id: newId(),
-          timesheetId: id,
-          workDate: h.date,
-          projectId: null,
-          minutes: 480,
-          description: h.name || 'Holiday',
-          billable: false,
-          locked: true,
-        },
-      });
-      addedCount += 1;
-    }
-
-    if (addedCount > 0) {
-      await this.prisma.timesheet.update({ where: { id }, data: { updatedBy: context.userId } });
-    }
-    return { timesheet: await this.get(context, id), addedCount };
+    const before = sheet.entries.filter((entry) => entry.locked).length;
+    await this.autoPopulateHolidays(
+      context.organizationId,
+      id,
+      sheet.talentProfileId,
+      sheet.periodStart,
+      sheet.periodEnd,
+    );
+    const timesheet = await this.get(context, id);
+    return {
+      timesheet,
+      addedCount: Math.max(0, timesheet.entries.filter((entry) => entry.locked).length - before),
+    };
   }
 
   async importHumandVacations(

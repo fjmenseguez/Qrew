@@ -161,7 +161,15 @@ export function TimesheetDetailPage() {
       return;
     }
     try {
-      const loaded = await api.getTimesheet(id);
+      let loaded = await api.getTimesheet(id);
+      if (loaded.status === 'DRAFT') {
+        try {
+          const applied = await api.applyTimesheetHolidays(loaded.id);
+          loaded = applied.timesheet;
+        } catch {
+          // Keep the sheet even if holiday fill is unavailable (e.g. submitted race).
+        }
+      }
       setSheet(loaded);
       setSelectedDay((prev) =>
         prev && prev >= loaded.periodStart && prev <= loaded.periodEnd ? prev : loaded.periodStart,

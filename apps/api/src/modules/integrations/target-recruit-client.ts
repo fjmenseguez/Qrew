@@ -39,6 +39,22 @@ export class TargetRecruitClient {
     await this.query(`SELECT Id FROM Organization LIMIT 1`);
   }
 
+  async listQueryableSobjects(): Promise<string[]> {
+    const json = await this.requestJson(`/services/data/${SALESFORCE_API_VERSION}/sobjects`);
+    const rows = Array.isArray(json.sobjects) ? json.sobjects : [];
+    const names: string[] = [];
+    for (const row of rows) {
+      if (!row || typeof row !== 'object') {
+        continue;
+      }
+      const item = row as { name?: unknown; queryable?: unknown };
+      if (item.queryable === true && typeof item.name === 'string' && item.name.trim()) {
+        names.push(item.name);
+      }
+    }
+    return names;
+  }
+
   async query(soql: string): Promise<SalesforceQueryPage> {
     const encoded = encodeURIComponent(soql).replace(/%20/g, '+');
     return this.parseQuery(await this.requestJson(`/services/data/${SALESFORCE_API_VERSION}/query?q=${encoded}`));

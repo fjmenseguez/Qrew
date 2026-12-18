@@ -35,16 +35,16 @@ export class EntitlementService {
     }));
   }
 
-  async enabledModuleKeys(organizationId: string) {
+  async enabledModuleKeys(organizationId: string): Promise<string[]> {
     const modules = await this.listModules(organizationId);
     return modules.filter((module) => module.enabled).map((module) => module.key);
   }
 
-  async enabledFeatureKeys(organizationId: string) {
+  async enabledFeatureKeys(organizationId: string): Promise<string[]> {
     const rows = await this.prisma.organizationFeature.findMany({
       where: { organizationId, enabled: true },
     });
-    return rows.map((row) => row.featureKey);
+    return rows.map((row) => String(row.featureKey));
   }
 
   async assertModule(organizationId: string, moduleKey: string) {

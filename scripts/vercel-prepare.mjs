@@ -17,21 +17,31 @@ function copyDir(from, to) {
   cpSync(from, to, { recursive: true });
 }
 
-/** Schema + SQL only — seed/bootstrap .ts imports apps/api/src and breaks Vercel function compile. */
+function copyIfExists(from, to) {
+  if (!existsSync(from)) {
+    return false;
+  }
+  mkdirSync(dirname(to), { recursive: true });
+  cpSync(from, to, { recursive: true });
+  return true;
+}
+
+/** Schema + Prisma 8 contract/migrations for `db migrate` on long-running boots. */
 function copyPrismaMigrateFiles() {
   const from = join(root, 'apps', 'api', 'prisma');
   const to = join(bundleRoot, 'prisma');
   const schema = join(from, 'schema.prisma');
-  const migrations = join(from, 'migrations');
-  if (!existsSync(schema) || !existsSync(migrations)) {
-    throw new Error('vercel-prepare: missing prisma schema or migrations');
+  if (!existsSync(schema)) {
+    throw new Error('vercel-prepare: missing prisma schema');
   }
   mkdirSync(to, { recursive: true });
   copyFileSync(schema, join(to, 'schema.prisma'));
-  copyDir(migrations, join(to, 'migrations'));
+  copyIfExists(join(root, 'apps', 'api', 'prisma.config.ts'), join(bundleRoot, 'prisma.config.ts'));
+  copyIfExists(join(root, 'apps', 'api', 'migrations'), join(bundleRoot, 'migrations'));
+  copyIfExists(join(root, 'packages', 'database', 'src', 'prisma'), join(bundleRoot, 'prisma-contract'));
 }
 
-function copyWorkspacePackage(name, { includeGenerated = false } = {}) {
+function copyWorkspacePackage(name) {
   const pkgRoot = join(root, 'packages', name);
   const dist = join(pkgRoot, 'dist');
   const pkgJson = join(pkgRoot, 'package.json');
@@ -47,19 +57,14 @@ function copyWorkspacePackage(name, { includeGenerated = false } = {}) {
   mkdirSync(to, { recursive: true });
   copyFileSync(pkgJson, join(to, 'package.json'));
   copyDir(dist, join(to, 'dist'));
-  if (includeGenerated) {
-    copyDir(join(pkgRoot, 'generated'), join(to, 'generated'));
-  }
 }
 
 rmSync(bundleRoot, { recursive: true, force: true });
 mkdirSync(bundleRoot, { recursive: true });
 
-// Without this, Node treats compiled `api-dist/*.js` as CommonJS on Vercel (repo root has no "type": "module").
 writeFileSync(join(bundleRoot, 'package.json'), JSON.stringify({ private: true, type: 'module' }, null, 2) + '\n');
 
 copyDir(join(root, 'apps', 'api', 'dist'), join(bundleRoot, 'api-dist'));
-copyDir(join(root, 'packages', 'database', 'generated'), join(bundleRoot, 'prisma-generated'));
 copyPrismaMigrateFiles();
 mkdirSync(join(bundleRoot, 'scripts'), { recursive: true });
 copyFileSync(join(root, 'apps', 'api', 'scripts', 'prisma.mjs'), join(bundleRoot, 'scripts', 'prisma.mjs'));
@@ -75,7 +80,7 @@ try {
 }
 
 for (const name of ['config', 'types', 'database', 'mail', 'automation']) {
-  copyWorkspacePackage(name, { includeGenerated: name === 'database' });
+  copyWorkspacePackage(name);
 }
 
 const handlerSrc = join(root, 'apps', 'api', 'dist', 'vercel-handler.js');

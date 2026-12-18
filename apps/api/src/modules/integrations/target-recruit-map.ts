@@ -1,9 +1,11 @@
 import {
   ACCOUNT_CORE_SOQL_FIELDS,
+  CLOSING_REPORT_SOBJECT_CANDIDATES,
   CLOSING_REPORT_CORE_SOQL_FIELDS,
   CONTACT_CORE_SOQL_FIELDS,
   DOCUMENTED_TR1_REST_PATHS,
   JOB_CORE_SOQL_FIELDS,
+  JOB_SOBJECT_CANDIDATES,
   OPTIONAL_ACCOUNT_FIELDS,
   OPTIONAL_CLOSING_REPORT_FIELDS,
   OPTIONAL_CONTACT_FIELDS,
@@ -199,8 +201,11 @@ export function mergeDiscoveredPaths(summary: TargetRecruitOasSummary): TargetRe
   };
 }
 
-export function soqlFieldsForJob(summary: TargetRecruitOasSummary | null): string[] {
-  return selectSoqlFields([...JOB_CORE_SOQL_FIELDS], OPTIONAL_TR1_JOB_FIELDS, summary, 'TR1__Job__c');
+export function soqlFieldsForJob(
+  summary: TargetRecruitOasSummary | null,
+  sobject = 'TR1__Job__c',
+): string[] {
+  return selectSoqlFields([...JOB_CORE_SOQL_FIELDS], OPTIONAL_TR1_JOB_FIELDS, summary, sobject);
 }
 
 export function soqlFieldsForContact(summary: TargetRecruitOasSummary | null): string[] {
@@ -211,12 +216,15 @@ export function soqlFieldsForAccount(summary: TargetRecruitOasSummary | null): s
   return selectSoqlFields([...ACCOUNT_CORE_SOQL_FIELDS], OPTIONAL_ACCOUNT_FIELDS, summary, 'Account');
 }
 
-export function soqlFieldsForClosingReport(summary: TargetRecruitOasSummary | null): string[] {
+export function soqlFieldsForClosingReport(
+  summary: TargetRecruitOasSummary | null,
+  sobject = 'TR1__Closing_Report__c',
+): string[] {
   return selectSoqlFields(
     [...CLOSING_REPORT_CORE_SOQL_FIELDS],
     OPTIONAL_CLOSING_REPORT_FIELDS,
     summary,
-    'TR1__Closing_Report__c',
+    sobject,
   );
 }
 
@@ -237,6 +245,44 @@ export function timesheetHourSobjects(summary: TargetRecruitOasSummary | null): 
     /timesheet|timecard|time.?entry|hours/i.test(name),
   );
   return unique([...fromOas, ...TIMESHEET_SOBJECT_CANDIDATES]);
+}
+
+function isJobLikeSobject(name: string): boolean {
+  if (/timesheet|hour|entry|closing|contact|account/i.test(name)) {
+    return false;
+  }
+  return /job|vacanc|opening|requisition/i.test(name);
+}
+
+function isClosingReportLikeSobject(name: string): boolean {
+  return /closing.?report|placement|assignment/i.test(name) && !/timesheet/i.test(name);
+}
+
+function sobjectsAvailableInOrg(candidates: string[], described: string[]): string[] {
+  if (described.length === 0) {
+    return candidates;
+  }
+  const allowed = new Set(described);
+  return candidates.filter((name) => allowed.has(name));
+}
+
+export function jobSobjects(summary: TargetRecruitOasSummary | null, described: string[] = []): string[] {
+  const fromDescribed = described.filter(isJobLikeSobject);
+  const fromOas = (summary?.objects ?? []).filter(isJobLikeSobject);
+  const merged = unique([...fromDescribed, ...fromOas, ...JOB_SOBJECT_CANDIDATES]);
+  const available = sobjectsAvailableInOrg(merged, described);
+  return available.length > 0 ? available : fromDescribed;
+}
+
+export function closingReportSobjects(
+  summary: TargetRecruitOasSummary | null,
+  described: string[] = [],
+): string[] {
+  const fromDescribed = described.filter(isClosingReportLikeSobject);
+  const fromOas = (summary?.objects ?? []).filter(isClosingReportLikeSobject);
+  const merged = unique([...fromDescribed, ...fromOas, ...CLOSING_REPORT_SOBJECT_CANDIDATES]);
+  const available = sobjectsAvailableInOrg(merged, described);
+  return available.length > 0 ? available : fromDescribed;
 }
 
 function selectSoqlFields(

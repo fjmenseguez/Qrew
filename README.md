@@ -132,7 +132,7 @@ Each organization can create API keys in Settings. The secret is shown once and 
 
 The web app and the API can run in a single Vercel project:
 
-- `vercel.json` builds `@qrew/api` and `@qrew/web`, runs `prisma migrate deploy` against `DATABASE_URL` during the Vercel build (so a new environment gets schema updates without a manual migrate), serves `apps/web/dist`, and routes `/api/*` to the Serverless function in `api/index.js`.
+- `vercel.json` builds `@qrew/api` and `@qrew/web`, runs Prisma 8 `db migrate` against `DATABASE_URL` during the Vercel build (so a new environment gets schema updates without a manual migrate), serves `apps/web/dist`, and routes `/api/*` to the Serverless function in `api/index.js`.
 - Use Supabase Postgres for `DATABASE_URL`.
 - Leave `REDIS_URL` **empty** on Vercel. A localhost or unreachable Redis URL makes the API hang until `FUNCTION_INVOCATION_TIMEOUT`. The `worker` is not deployed on Vercel.
 
@@ -151,7 +151,7 @@ Environment variables to set in Vercel:
 | `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` | Required for **Continue with Google** (`AUTH_LOGIN_MODE` `ALL` or `SSO_ONLY`). In Google Cloud Console, set redirect URI to `https://<your-app>.vercel.app/api/v1/auth/oauth/google/callback`. |
 | `MICROSOFT_CLIENT_ID`, `MICROSOFT_CLIENT_SECRET`, `MICROSOFT_TENANT` | Optional Microsoft SSO |
 
-Vercel applies migrations on each Production/Preview **build** (`db:migrate`). `migrate deploy` fails the build if `DATABASE_URL` is missing or points at localhost on Vercel. The serverless function does **not** run migrate on cold start (the Prisma CLI is not a full migrator there). A long-running API process (`pnpm --filter @qrew/api start` or Docker) migrates on boot. Do not run the seed in production, because it creates demo tenants.
+Vercel applies migrations on each Production/Preview **build** (`db:migrate`). The command first tries `prisma db sign` (for a database that already matches the contract, such as production after Prisma 6) then `prisma db migrate`. It fails the build if `DATABASE_URL` is missing or points at localhost on Vercel. The serverless function does **not** run migrate on cold start. A long-running API process (`pnpm --filter @qrew/api start` or Docker) migrates on boot. After a schema change: edit `apps/api/prisma/schema.prisma`, then `pnpm --filter @qrew/api prisma:generate` (`contract emit`), `prisma migration plan --name <change>`, and `db:migrate`. Do not run the seed in production, because it creates demo tenants.
 
 To migrate a database without deploying:
 

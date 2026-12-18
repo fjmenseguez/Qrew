@@ -4,7 +4,7 @@ import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 /**
- * Apply pending Prisma migrations (`migrate deploy`) on long-running process boot.
+ * Apply pending Prisma 8 migrations (`db migrate`) on long-running process boot.
  * Vercel serverless skips this unless MIGRATE_ON_BOOT=true: the Prisma CLI/schema
  * engine is incomplete in the function, and a failed deploy was taking the API down.
  * Vercel still runs `db:migrate` in the build against DATABASE_URL.
@@ -58,7 +58,7 @@ export function runMigrations(): Promise<void> {
 
   return new Promise((resolvePromise, reject) => {
     console.info('[api] applying database migrations');
-    const child = spawn(process.execPath, [prismaScript, 'migrate', 'deploy'], {
+    const child = spawn(process.execPath, [prismaScript, 'db', 'migrate'], {
       env: process.env,
       stdio: 'inherit',
     });
@@ -69,7 +69,7 @@ export function runMigrations(): Promise<void> {
         resolvePromise();
         return;
       }
-      reject(new Error(`prisma migrate deploy failed (${signal ?? code})`));
+      reject(new Error(`prisma db migrate failed (${signal ?? code})`));
     });
   });
 }

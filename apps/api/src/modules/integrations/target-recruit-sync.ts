@@ -13,6 +13,8 @@ import {
   soqlFieldsForTimesheetHours,
   stripInvalidSoqlField,
   timesheetHourSobjects,
+  jobSobjects,
+  closingReportSobjects,
   type TargetRecruitAccountDraft,
   type TargetRecruitAllocationDraft,
   type TargetRecruitCandidateDraft,
@@ -218,17 +220,52 @@ export async function queryWithOptionalFields(
   }
 }
 
+async function queryFirstAvailableSobject(
+  client: TargetRecruitClient,
+  names: string[],
+  fieldsFor: (sobject: string) => string[],
+  deadline: number,
+  afterId: string | undefined,
+  missingMessage: string,
+) {
+  let lastError: Error | null = null;
+  for (const sobject of names) {
+    try {
+      return await queryWithOptionalFields(
+        client,
+        fieldsFor(sobject),
+        soqlPagedFrom(sobject, afterId),
+        deadline,
+      );
+    } catch (error) {
+      lastError = error instanceof Error ? error : new Error(String(error));
+      if (!/sObject type|INVALID_TYPE|does not exist|not supported/i.test(lastError.message)) {
+        throw lastError;
+      }
+    }
+  }
+  throw lastError ?? new Error(missingMessage);
+}
+
 export async function fetchJobs(
   client: TargetRecruitClient,
   summary: TargetRecruitOasSummary | null,
   deadline: number,
   afterId?: string,
+  described: string[] = [],
 ) {
-  return queryWithOptionalFields(
+  const names = jobSobjects(summary, described);
+  return queryFirstAvailableSobject(
     client,
-    soqlFieldsForJob(summary),
-    soqlPagedFrom('TR1__Job__c', afterId),
+    names,
+    (sobject) => soqlFieldsForJob(summary, sobject),
     deadline,
+    afterId,
+    names.length === 0
+      ? `No queryable Job sObject. Visible custom objects: ${
+          described.filter((name) => name.includes('__c')).slice(0, 12).join(', ') || 'none'
+        }. Grant the connected Salesforce user access to TargetRecruit jobs.`
+      : `No queryable Job sObject. Tried: ${names.join(', ')}.`,
   );
 }
 
@@ -296,12 +333,18 @@ export async function fetchClosingReports(
   summary: TargetRecruitOasSummary | null,
   deadline: number,
   afterId?: string,
+  described: string[] = [],
 ) {
-  return queryWithOptionalFields(
+  const names = closingReportSobjects(summary, described);
+  return queryFirstAvailableSobject(
     client,
-    soqlFieldsForClosingReport(summary),
-    soqlPagedFrom('TR1__Closing_Report__c', afterId),
+    names,
+    (sobject) => soqlFieldsForClosingReport(summary, sobject),
     deadline,
+    afterId,
+    names.length === 0
+      ? 'No queryable Closing Report sObject in this Salesforce org. Grant the connected user access to TargetRecruit placements.'
+      : `No queryable Closing Report sObject. Tried: ${names.join(', ')}.`,
   );
 }
 

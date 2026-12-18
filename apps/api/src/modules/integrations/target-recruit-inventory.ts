@@ -74,6 +74,14 @@ export const OPTIONAL_CLOSING_REPORT_FIELDS = [
 
 export const CLOSING_REPORT_CORE_SOQL_FIELDS = ['Id', 'Name', 'LastModifiedDate'] as const;
 
+export const JOB_SOBJECT_CANDIDATES = ['TR1__Job__c', 'Job__c', 'TR1__Vacancy__c'] as const;
+
+export const CLOSING_REPORT_SOBJECT_CANDIDATES = [
+  'TR1__Closing_Report__c',
+  'Closing_Report__c',
+  'TR1__Placement__c',
+] as const;
+
 export const TIMESHEET_SOBJECT_CANDIDATES = [
   'TR1__Timesheet_Hours__c',
   'TR1__Timesheet_Entry__c',

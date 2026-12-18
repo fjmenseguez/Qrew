@@ -13,6 +13,7 @@ import {
   parseOasSummary,
   redactSecret,
   salesforceAuthorizationHeader,
+  jobSobjects,
   soqlFieldsForJob,
   stripInvalidSoqlField,
   summarizeOas,
@@ -79,6 +80,16 @@ describe('summarizeOas', () => {
     });
     expect(merged.paths).toEqual([...DOCUMENTED_TR1_REST_PATHS]);
     expect(merged.objects).toEqual(expect.arrayContaining(['TR1__Closing_Report__c']));
+  });
+});
+
+describe('jobSobjects', () => {
+  it('does not query TR1__Job__c when describe says the org cannot see it', () => {
+    expect(jobSobjects(null, ['Account', 'Contact', 'Job__c', 'Opportunity'])).toEqual(['Job__c']);
+  });
+
+  it('falls back to well-known names when describe has not run', () => {
+    expect(jobSobjects(null, [])).toEqual(expect.arrayContaining(['TR1__Job__c', 'Job__c']));
   });
 });
 

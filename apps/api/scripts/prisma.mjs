@@ -19,14 +19,29 @@ try {
   // Vercel injects DATABASE_URL; dotenv is optional in the function bundle.
 }
 
-const args = process.argv.slice(2);
-const generating = args[0] === 'generate';
-const needsLiveDatabase = args[0] === 'migrate' || args[0] === 'db';
+function mapArgs(raw) {
+  if (raw[0] === 'generate') {
+    return ['contract', 'emit'];
+  }
+  if (raw[0] === 'migrate' && raw[1] === 'deploy') {
+    return ['db', 'migrate'];
+  }
+  if (raw[0] === 'migrate' && raw[1] === 'dev') {
+    return ['db', 'update'];
+  }
+  if (raw[0] === 'db' && raw[1] === 'seed') {
+    throw new Error('Prisma 8 has no seed command. Run: pnpm --filter @qrew/api exec tsx prisma/seed.ts');
+  }
+  return raw;
+}
+
+const args = mapArgs(process.argv.slice(2));
+const needsLiveDatabase = args[0] === 'db' && args[1] !== undefined && args[1] !== 'seed';
 const databaseUrl = process.env.DATABASE_URL?.trim() ?? '';
 
 if (needsLiveDatabase) {
   if (!databaseUrl) {
-    console.error('[prisma] DATABASE_URL is required for migrate deploy.');
+    console.error('[prisma] DATABASE_URL is required for Prisma 8 db commands.');
     process.exit(1);
   }
   if (process.env.VERCEL === '1' && /localhost|127\.0\.0\.1/i.test(databaseUrl)) {
@@ -36,26 +51,35 @@ if (needsLiveDatabase) {
 } else {
   process.env.DATABASE_URL ??= 'postgresql://qrew:qrew@localhost:5433/qrew?schema=public';
 }
-const generatedClient = resolve(repoRoot, 'packages/database/generated/prisma/client.js');
 
 const require = createRequire(import.meta.url);
-const prismaCli = require.resolve('prisma/build/index.js');
-let stderr = '';
-const child = spawn(process.execPath, [prismaCli, ...args], {
-  cwd: apiRoot,
-  stdio: ['inherit', 'inherit', 'pipe'],
-  env: process.env,
-});
-child.stderr.on('data', (chunk) => {
-  stderr += chunk.toString();
-  process.stderr.write(chunk);
-});
-child.on('exit', (code, signal) => {
-  if (generating && code !== 0 && /EPERM/i.test(stderr) && existsSync(generatedClient)) {
-    console.warn(
-      'Prisma generate skipped: the query engine is locked by a running process (usually `pnpm dev`). Using the existing client.',
-    );
-    process.exit(0);
+const prismaCli = require.resolve('prisma/package.json').replace(/package\.json$/, 'dist/prisma.js');
+
+function run(cliArgs) {
+  return new Promise((resolvePromise, reject) => {
+    const child = spawn(process.execPath, [prismaCli, ...cliArgs], {
+      cwd: apiRoot,
+      stdio: 'inherit',
+      env: process.env,
+    });
+    child.on('error', reject);
+    child.on('exit', (code, signal) => {
+      if (signal) {
+        reject(new Error(`prisma ${cliArgs.join(' ')} interrupted (${signal})`));
+        return;
+      }
+      resolvePromise(code ?? 1);
+    });
+  });
+}
+
+if (args[0] === 'db' && args[1] === 'migrate') {
+  const signed = await run(['db', 'sign']);
+  if (signed !== 0) {
+    console.warn('[prisma] db sign skipped or failed; applying Prisma 8 migrations (empty or unsigned database).');
   }
-  process.exit(signal ? 1 : (code ?? 1));
-});
+  const migrated = await run(['db', 'migrate']);
+  process.exit(migrated);
+}
+
+process.exit(await run(args));

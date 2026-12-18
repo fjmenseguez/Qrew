@@ -9,15 +9,12 @@
     "start": "node dist/main.js",
     "lint": "eslint .",
     "test": "vitest run",
-    "prisma:generate": "node scripts/prisma.mjs generate",
-    "db:migrate": "node scripts/prisma.mjs migrate deploy",
-    "db:migrate:dev": "node scripts/prisma.mjs migrate dev",
-    "db:seed": "node scripts/prisma.mjs db seed",
+    "prisma:generate": "node scripts/prisma.mjs contract emit",
+    "db:migrate": "node scripts/prisma.mjs db migrate",
+    "db:migrate:dev": "node scripts/prisma.mjs db update",
+    "db:seed": "tsx prisma/seed.ts",
     "bootstrap:admin": "tsx prisma/bootstrap-admin.ts",
     "set-invited-passwords": "tsx prisma/set-invited-passwords.ts"
-  },
-  "prisma": {
-    "seed": "tsx prisma/seed.ts"
   },
   "dependencies": {
     "@aws-sdk/client-s3": "^3.1189.0",
@@ -26,7 +23,11 @@
     "@nestjs/core": "^11.1.6",
     "@nestjs/platform-express": "^11.1.6",
     "@nestjs/swagger": "^11.2.0",
-    "@prisma/client": "^6.15.0",
+    "@prisma/orm-family-sql": "8.0.0-rc.29",
+    "@prisma/orm-framework": "8.0.0-rc.29",
+    "@prisma/orm-postgres": "8.0.0-rc.29",
+    "@prisma/orm-target-postgres": "8.0.0-rc.29",
+    "@prisma/orm-toolchain": "8.0.0-rc.29",
     "@qrew/automation": "workspace:*",
     "@qrew/config": "workspace:*",
     "@qrew/database": "workspace:*",
@@ -38,8 +39,10 @@
     "dotenv": "^16.6.1",
     "googleapis": "^191.0.0",
     "ioredis": "^5.7.0",
+    "pg": "8.23.1",
     "reflect-metadata": "^0.2.2",
     "rxjs": "^7.8.2",
+    "temporal-polyfill": "1.0.9",
     "uuid": "^13.0.0"
   },
   "devDependencies": {
@@ -49,8 +52,9 @@
     "@types/express": "^5.0.3",
     "@types/multer": "^2.3.0",
     "@types/node": "^22.18.1",
+    "@types/pg": "8.20.0",
     "eslint": "^9.35.0",
-    "prisma": "^6.15.0",
+    "prisma": "8.0.0-rc.45",
     "tsx": "^4.20.5",
     "typescript": "^5.9.2",
     "vitest": "^3.2.4"

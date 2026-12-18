@@ -11,15 +11,14 @@
       "default": "./dist/index.js"
     }
   },
-  "files": ["dist", "generated"],
+  "files": [
+    "dist"
+  ],
   "scripts": {
     "build": "tsc -p tsconfig.json",
     "dev": "tsc -p tsconfig.json --watch",
     "lint": "eslint .",
     "test": "vitest run"
-  },
-  "dependencies": {
-    "@prisma/client": "^6.15.0"
   },
   "devDependencies": {
     "@qrew/eslint-config": "workspace:*",
@@ -28,5 +27,14 @@
     "eslint": "^9.35.0",
     "typescript": "^5.9.2",
     "vitest": "^3.2.4"
+  },
+  "dependencies": {
+    "@prisma/orm-family-sql": "8.0.0-rc.29",
+    "@prisma/orm-framework": "8.0.0-rc.29",
+    "@prisma/orm-postgres": "8.0.0-rc.29",
+    "@prisma/orm-target-postgres": "8.0.0-rc.29",
+    "@prisma/orm-toolchain": "8.0.0-rc.29",
+    "pg": "8.23.1",
+    "temporal-polyfill": "1.0.9"
   }
 }

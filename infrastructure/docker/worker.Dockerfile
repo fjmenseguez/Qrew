@@ -18,7 +18,9 @@ RUN pnpm install --frozen-lockfile --filter @qrew/worker... --filter @qrew/api
 
 COPY packages ./packages
 COPY apps/api/prisma ./apps/api/prisma
+COPY apps/api/prisma.config.ts ./apps/api/prisma.config.ts
 COPY apps/api/scripts ./apps/api/scripts
+COPY apps/api/migrations ./apps/api/migrations
 COPY apps/worker ./apps/worker
 
 RUN pnpm --filter @qrew/api prisma:generate

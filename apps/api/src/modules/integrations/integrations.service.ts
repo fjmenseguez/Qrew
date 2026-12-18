@@ -507,6 +507,18 @@ export class IntegrationsService {
     };
 
     const withinBudget = () => hasWorkBudget(deadline);
+    let describedSobjects: string[] = [];
+    if (withinBudget()) {
+      try {
+        describedSobjects = await client.listQueryableSobjects();
+      } catch (error) {
+        failStep(
+          'sobjects',
+          error,
+          'Could not list Salesforce sObjects. Check API access for the connected user.',
+        );
+      }
+    }
     let cursor: { step: TargetRecruitSyncStep; afterId: string; cycleDone?: boolean } = {
       ...parseTargetRecruitCursor(settings),
       cycleDone: false,
@@ -542,7 +554,7 @@ export class IntegrationsService {
           let lastId = cursor.afterId;
           try {
             if (step === 'jobs') {
-              const jobs = await fetchJobs(client, summary, deadline, cursor.afterId);
+              const jobs = await fetchJobs(client, summary, deadline, cursor.afterId, describedSobjects);
               fetched = jobs.fetched;
               timedOut = timedOut || jobs.timedOut;
               lastId = lastSalesforceId(jobs.records) || lastId;
@@ -569,7 +581,13 @@ export class IntegrationsService {
               }
             } else if (step === 'allocations') {
               const emails = await loadTalentIndex();
-              const reports = await fetchClosingReports(client, summary, deadline, cursor.afterId);
+              const reports = await fetchClosingReports(
+                client,
+                summary,
+                deadline,
+                cursor.afterId,
+                describedSobjects,
+              );
               fetched = reports.fetched;
               timedOut = timedOut || reports.timedOut;
               lastId = lastSalesforceId(reports.records) || lastId;

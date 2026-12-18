@@ -32,6 +32,20 @@ describe('TargetRecruitClient', () => {
     expect(JSON.stringify(summary)).not.toContain(API_KEY);
   });
 
+  it('lists queryable sObjects from the Salesforce describe catalog', async () => {
+    const client = new TargetRecruitClient(INSTANCE, API_KEY, async (url) => {
+      expect(String(url)).toContain('/services/data/v61.0/sobjects');
+      return jsonResponse(200, {
+        sobjects: [
+          { name: 'Account', queryable: true },
+          { name: 'TR1__Job__c', queryable: false },
+          { name: 'Job__c', queryable: true },
+        ],
+      });
+    });
+    await expect(client.listQueryableSobjects()).resolves.toEqual(['Account', 'Job__c']);
+  });
+
   it('falls through to a short timeout error without leaking the key', async () => {
     const client = new TargetRecruitClient(
       INSTANCE,

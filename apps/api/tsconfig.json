@@ -5,7 +5,8 @@
     "rootDir": "src",
     "experimentalDecorators": true,
     "emitDecoratorMetadata": true,
-    "useDefineForClassFields": false
+    "useDefineForClassFields": false,
+    "noImplicitAny": false
   },
   "include": ["src"],
   "exclude": ["src/**/*.test.ts", "src/generated"]

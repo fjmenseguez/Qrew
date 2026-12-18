@@ -43,9 +43,13 @@ export class TenantContextService {
       throw notFound();
     }
 
-    const roles = sortRoleKeys(membership.roles.map((item) => item.role.key));
+    const roles = sortRoleKeys(membership.roles.map((item) => String(item.role.key)));
     const permissions = [
-      ...new Set(membership.roles.flatMap((item) => item.role.permissions.map((row) => row.permissionKey))),
+      ...new Set(
+        membership.roles.flatMap((item) =>
+          item.role.permissions.map((row: { permissionKey: string }) => row.permissionKey),
+        ),
+      ),
     ];
     const modules = await this.entitlements.enabledModuleKeys(organizationId);
     const features = await this.entitlements.enabledFeatureKeys(organizationId);
@@ -55,8 +59,8 @@ export class TenantContextService {
       userId,
       organizationId,
       membershipId: membership.id,
-      roles,
-      permissions,
+      roles: roles as string[],
+      permissions: permissions as string[],
       modules,
       features,
     };

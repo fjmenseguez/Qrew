@@ -976,13 +976,6 @@ export class TimesheetService {
         throw forbidden('You can only edit your own timesheets.');
       }
     }
-    const holidays = await this.holidaysForTalent(
-      context.organizationId,
-      sheet.talentProfileId,
-      sheet.periodStart,
-      sheet.periodEnd,
-    );
-
     const before = sheet.entries.filter((entry) => entry.locked).length;
     await this.autoPopulateHolidays(
       context.organizationId,

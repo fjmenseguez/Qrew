@@ -3,6 +3,7 @@
 import { and, not, or } from '@prisma/orm-postgres/orm-client';
 import { createOrm, type QrewOrm } from './client.js';
 import type { PrismaModels } from './prisma-models.js';
+import contractJson from './prisma/contract.json' with { type: 'json' };
 
 export namespace Prisma {
   export type InputJsonValue = string | number | boolean | null | { [key: string]: unknown } | unknown[];
@@ -542,11 +543,24 @@ function wrapCollection(collection: Collection): ModelDelegate {
   } as ModelDelegate;
 }
 
+const contractRoots = contractJson.roots as Record<string, { model: string }>;
+
+function collectionForModel(orm: AnyRecord, model: string): Collection | undefined {
+  const table = Object.entries(contractRoots).find(([, row]) => row.model === model)?.[0];
+  const collection = orm[model] ?? (table ? orm[table] : undefined);
+  return collection as Collection | undefined;
+}
+
 function wrapOrm(orm: QrewOrm['orm']['public']) {
   const models: AnyRecord = {};
-  for (const name of Object.keys(orm) as (keyof typeof orm)[]) {
-    const camel = String(name).charAt(0).toLowerCase() + String(name).slice(1);
-    models[camel] = wrapCollection(orm[name] as unknown as Collection);
+  const publicOrm = orm as unknown as AnyRecord;
+  for (const { model } of Object.values(contractRoots)) {
+    const collection = collectionForModel(publicOrm, model);
+    if (!collection) {
+      continue;
+    }
+    const camel = model.charAt(0).toLowerCase() + model.slice(1);
+    models[camel] = wrapCollection(collection);
   }
   return models;
 }
@@ -568,6 +582,20 @@ export class PrismaClient {
       'postgresql://qrew:qrew@localhost:5433/qrew?schema=public';
     this.db = createOrm(url);
     Object.assign(this, wrapOrm(this.db.orm.public));
+    return new Proxy(this, {
+      get(target, prop, receiver) {
+        if (typeof prop === 'string' && !(prop in target) && !prop.startsWith('$')) {
+          const model = prop.charAt(0).toUpperCase() + prop.slice(1);
+          const collection = collectionForModel(target.db.orm.public as unknown as AnyRecord, model);
+          if (collection) {
+            const wrapped = wrapCollection(collection);
+            (target as AnyRecord)[prop] = wrapped;
+            return wrapped;
+          }
+        }
+        return Reflect.get(target, prop, receiver);
+      },
+    });
   }
 
   async $connect() {

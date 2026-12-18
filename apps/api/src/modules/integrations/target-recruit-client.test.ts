@@ -83,4 +83,36 @@ describe('TargetRecruitClient', () => {
     const page = await client.queryAll('SELECT Id FROM TR1__Job__c', { deadline: Date.now() + 5_000 });
     expect(page.records).toHaveLength(2);
   });
+
+  it('exchanges consumer key and secret for an access token before REST calls', async () => {
+    const clientId = '3MVG9consumer-key';
+    const clientSecret = 'connected-app-secret';
+    const accessToken = 'session-access-token';
+    const calls: Array<{ url: string; method: string; authorization: string | null; body: string }> = [];
+    const client = new TargetRecruitClient(
+      INSTANCE,
+      clientId,
+      async (url, init) => {
+        calls.push({
+          url: String(url),
+          method: String(init?.method ?? 'GET'),
+          authorization: new Headers(init?.headers).get('Authorization'),
+          body: typeof init?.body === 'string' ? init.body : String(init?.body ?? ''),
+        });
+        if (String(url).includes('/services/oauth2/token')) {
+          return jsonResponse(200, { access_token: accessToken, instance_url: INSTANCE });
+        }
+        return jsonResponse(200, { records: [{ Id: 'org' }], done: true, totalSize: 1 });
+      },
+      8_000,
+      clientSecret,
+    );
+    await client.queryOrganization();
+    expect(calls[0]?.url).toBe(`${INSTANCE}/services/oauth2/token`);
+    expect(calls[0]?.method).toBe('POST');
+    expect(calls[0]?.body).toContain('grant_type=client_credentials');
+    expect(calls[0]?.body).toContain(clientId);
+    expect(calls[1]?.authorization).toBe(`Bearer ${accessToken}`);
+    expect(JSON.stringify(calls[1])).not.toContain(clientSecret);
+  });
 });

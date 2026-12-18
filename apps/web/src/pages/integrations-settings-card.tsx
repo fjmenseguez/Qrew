@@ -40,7 +40,7 @@ const CATALOG: Array<{
   {
     provider: INTEGRATION_PROVIDERS.TARGET_RECRUIT,
     title: 'TargetRecruit (Bullhorn Recruitment Cloud)',
-    help: 'Salesforce instance URL and API key (session/token). Jobs and candidates sync from TR1__Job__c and Contact. Does not overwrite Humand employees.',
+    help: 'Connected App consumer key + secret and instance URL. Qrew requests an OAuth token (client credentials), then syncs TR1__Job__c and Contact. Does not overwrite Humand employees.',
     settings: [
       {
         name: 'instanceUrl',
@@ -48,7 +48,10 @@ const CATALOG: Array<{
         placeholder: 'https://xxx.my.salesforce.com',
       },
     ],
-    secrets: [{ name: 'apiKey', label: 'API key (Authorization: Bearer …)' }],
+    secrets: [
+      { name: 'apiKey', label: 'API key (consumer key)' },
+      { name: 'apiSecret', label: 'API secret (consumer secret)' },
+    ],
   },
   {
     provider: INTEGRATION_PROVIDERS.GOOGLE_SSO,

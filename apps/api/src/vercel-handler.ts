@@ -67,7 +67,7 @@ async function importFromApiDist<T>(relativePath: string): Promise<T> {
   return import(href) as Promise<T>;
 }
 
-const BOOTSTRAP_DEADLINE_MS = 12_000;
+const BOOTSTRAP_DEADLINE_MS = 45_000;
 
 let cachedServer: express.Express | null = null;
 let bootstrapError: Error | null = null;
@@ -100,6 +100,14 @@ async function getServer(): Promise<express.Express> {
     wirePrismaGeneratedPath();
     console.info('[api] prisma engine', process.env.PRISMA_QUERY_ENGINE_LIBRARY ?? 'not found');
     const env = loadEnv();
+    const { runMigrations, shouldMigrateOnBoot } = await importFromApiDist<{
+      runMigrations: () => Promise<void>;
+      shouldMigrateOnBoot: () => boolean;
+    }>('infrastructure/run-migrations.js');
+    if (shouldMigrateOnBoot()) {
+      await runMigrations();
+      console.info('[api] migrations applied', `${Date.now() - started}ms`);
+    }
     const { AppModule } = await importFromApiDist<{ AppModule: new () => unknown }>('app.module.js');
     const { HttpExceptionFilter } = await importFromApiDist<{
       HttpExceptionFilter: new () => import('@nestjs/common').ExceptionFilter;

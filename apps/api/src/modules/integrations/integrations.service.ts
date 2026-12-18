@@ -374,8 +374,12 @@ export class IntegrationsService {
     const settings = this.asStringMap(row.settings);
     const secrets = this.readSecrets(row.encryptedSecrets);
     const apiKey = secrets.apiKey?.trim() || '';
+    const apiSecret = secrets.apiSecret?.trim() || '';
     if (!apiKey) {
       return { ...empty, message: 'Save a Salesforce API key first.' };
+    }
+    if (!apiSecret) {
+      return { ...empty, message: 'Save a Salesforce API secret first.' };
     }
     let instanceUrl: string;
     try {
@@ -383,7 +387,7 @@ export class IntegrationsService {
     } catch (error) {
       return { ...empty, message: error instanceof Error ? error.message : 'Invalid instance URL.' };
     }
-    const client = new TargetRecruitClient(instanceUrl, apiKey, fetch, 15_000);
+    const client = new TargetRecruitClient(instanceUrl, apiKey, fetch, 15_000, apiSecret);
     const summary = parseOasSummary(settings.oasSummary);
     const deadline = Date.now() + 45_000;
     const actor = actorUserId ?? row.updatedBy ?? row.createdBy ?? null;
@@ -670,11 +674,15 @@ export class IntegrationsService {
     const settings = this.asStringMap(row.settings);
     const secrets = this.readSecrets(row.encryptedSecrets);
     const apiKey = secrets.apiKey?.trim() || '';
+    const apiSecret = secrets.apiSecret?.trim() || '';
     if (!apiKey) {
       throw new Error('Save a Salesforce API key first.');
     }
+    if (!apiSecret) {
+      throw new Error('Save a Salesforce API secret first.');
+    }
     const instanceUrl = normalizeSalesforceInstanceUrl(settings.instanceUrl);
-    const client = new TargetRecruitClient(instanceUrl, apiKey, fetch, 6_000);
+    const client = new TargetRecruitClient(instanceUrl, apiKey, fetch, 6_000, apiSecret);
     try {
       const summary = await client.fetchOasSummary();
       await this.prisma.organizationIntegration.update({

@@ -2,8 +2,9 @@
  * Colocate compiled API + workspace packages next to the Vercel function entry (api/).
  * Serverless isolation often misses monorepo paths outside api/.
  */
+import { createRequire } from 'node:module';
 import { copyFileSync, cpSync, existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 
 const root = process.cwd();
 const bundleRoot = join(root, 'api', '_bundle');
@@ -45,6 +46,19 @@ writeFileSync(join(bundleRoot, 'package.json'), JSON.stringify({ private: true, 
 
 copyDir(join(root, 'apps', 'api', 'dist'), join(bundleRoot, 'api-dist'));
 copyDir(join(root, 'packages', 'database', 'generated'), join(bundleRoot, 'prisma-generated'));
+copyDir(join(root, 'apps', 'api', 'prisma'), join(bundleRoot, 'prisma'));
+mkdirSync(join(bundleRoot, 'scripts'), { recursive: true });
+copyFileSync(join(root, 'apps', 'api', 'scripts', 'prisma.mjs'), join(bundleRoot, 'scripts', 'prisma.mjs'));
+try {
+  const require = createRequire(join(root, 'apps', 'api', 'package.json'));
+  const prismaRoot = dirname(require.resolve('prisma/package.json'));
+  copyDir(prismaRoot, join(bundleRoot, 'node_modules', 'prisma'));
+} catch (error) {
+  console.warn(
+    'vercel-prepare: could not copy prisma CLI into the function bundle',
+    error instanceof Error ? error.message : error,
+  );
+}
 
 for (const name of ['config', 'types', 'database', 'mail', 'automation']) {
   copyWorkspacePackage(name, { includeGenerated: name === 'database' });

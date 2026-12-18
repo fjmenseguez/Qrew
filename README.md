@@ -151,7 +151,7 @@ Environment variables to set in Vercel:
 | `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` | Required for **Continue with Google** (`AUTH_LOGIN_MODE` `ALL` or `SSO_ONLY`). In Google Cloud Console, set redirect URI to `https://<your-app>.vercel.app/api/v1/auth/oauth/google/callback`. |
 | `MICROSOFT_CLIENT_ID`, `MICROSOFT_CLIENT_SECRET`, `MICROSOFT_TENANT` | Optional Microsoft SSO |
 
-Vercel applies migrations on each Production/Preview **build** (`db:migrate`). A long-running API process (`pnpm --filter @qrew/api start` or Docker) also migrates on boot. Do not run the seed in production, because it creates demo tenants.
+Vercel applies migrations on each Production/Preview **build** (`db:migrate`) and again on API cold start when `DATABASE_URL` is set. `migrate deploy` fails the build if `DATABASE_URL` is missing or points at localhost on Vercel. A long-running API process (`pnpm --filter @qrew/api start` or Docker) also migrates on boot. Do not run the seed in production, because it creates demo tenants.
 
 To migrate a database without deploying:
 

@@ -4,28 +4,49 @@ import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 /**
- * Apply pending Prisma migrations (`migrate deploy`). Used on long-running
- * process boot. Vercel serverless skips this — migrate runs in the Vercel build.
+ * Apply pending Prisma migrations (`migrate deploy`) whenever DATABASE_URL is set.
+ * Vercel build also runs `db:migrate`; boot is the safety net if a function
+ * starts against a database that missed the build step.
  */
-export function shouldMigrateOnBoot(): boolean {
-  if (process.env.MIGRATE_ON_BOOT === 'false') {
+export function shouldMigrateOnBoot(
+  env: NodeJS.ProcessEnv = process.env,
+): boolean {
+  if (env.MIGRATE_ON_BOOT === 'false') {
     return false;
   }
-  if (process.env.VERCEL === '1') {
-    return false;
-  }
-  return Boolean(process.env.DATABASE_URL?.trim());
+  return Boolean(env.DATABASE_URL?.trim());
+}
+
+export function prismaScriptCandidates(here: string, cwd: string): string[] {
+  return [
+    resolve(here, '../../scripts/prisma.mjs'),
+    resolve(here, '../scripts/prisma.mjs'),
+    resolve(here, '../../../scripts/prisma.mjs'),
+    resolve(cwd, 'api/_bundle/scripts/prisma.mjs'),
+    resolve(cwd, 'scripts/prisma.mjs'),
+    resolve(cwd, 'apps/api/scripts/prisma.mjs'),
+  ];
+}
+
+export function findPrismaScript(
+  here = dirname(fileURLToPath(import.meta.url)),
+  cwd = process.cwd(),
+): string | null {
+  return prismaScriptCandidates(here, cwd).find((file) => existsSync(file)) ?? null;
 }
 
 export function runMigrations(): Promise<void> {
-  const here = dirname(fileURLToPath(import.meta.url));
-  const candidates = [
-    resolve(here, '../scripts/prisma.mjs'),
-    resolve(here, '../../scripts/prisma.mjs'),
-  ];
-  const prismaScript = candidates.find((file) => existsSync(file));
+  const prismaScript = findPrismaScript();
   if (!prismaScript) {
-    throw new Error(`prisma.mjs not found. Tried: ${candidates.join(', ')}`);
+    const message = `prisma.mjs not found. Tried: ${prismaScriptCandidates(
+      dirname(fileURLToPath(import.meta.url)),
+      process.cwd(),
+    ).join(', ')}`;
+    if (process.env.VERCEL === '1') {
+      console.warn(`[api] ${message}; relying on Vercel build migrate`);
+      return Promise.resolve();
+    }
+    return Promise.reject(new Error(message));
   }
 
   return new Promise((resolvePromise, reject) => {

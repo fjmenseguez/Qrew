@@ -32,6 +32,7 @@ import { RecruitingLayout } from './pages/recruiting-layout.js';
 import { AnalyticsDashboardPage } from './pages/analytics-dashboard.js';
 import { AnalyticsIndexRedirect, AnalyticsLayout } from './pages/analytics-layout.js';
 import { AnalyticsReportsPage } from './pages/analytics-reports.js';
+import { AnalyticsTimesheetsPage } from './pages/analytics-timesheets.js';
 import { AutomationPage } from './pages/automation-page.js';
 import { DeliveryLayout } from './pages/delivery-layout.js';
 import { DeliveryProjectDetailPage } from './pages/delivery-project-detail.js';
@@ -126,6 +127,7 @@ export function App() {
           <Route path="/analytics" element={<AnalyticsLayout />}>
             <Route index element={<AnalyticsIndexRedirect />} />
             <Route path="reports" element={<AnalyticsReportsPage />} />
+            <Route path="timesheets" element={<AnalyticsTimesheetsPage />} />
             <Route path=":source" element={<AnalyticsDashboardPage />} />
           </Route>
         </Route>

@@ -343,6 +343,8 @@ export class IntegrationsService {
       location: draft.location,
       timezone: draft.timezone,
       department: draft.department,
+      ...(draft.jobTitle ? { jobTitle: draft.jobTitle } : {}),
+      ...(draft.seniority ? { seniority: draft.seniority } : {}),
       employmentType: draft.employmentType,
       status: draft.status,
       ...(hireDate ? { hireDate } : {}),

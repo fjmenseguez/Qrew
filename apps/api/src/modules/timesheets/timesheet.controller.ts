@@ -9,6 +9,7 @@ import { ModuleGuard, RequireModule } from '../../common/module.guard.js';
 import { PermissionGuard, RequirePermission } from '../../common/permission.guard.js';
 import type { RequestContext } from '../../common/request-context.js';
 import { ApiSessionAuth } from '../../common/swagger.js';
+import { TimesheetReportService } from './timesheet-report.service.js';
 import { TimesheetService } from './timesheet.service.js';
 
 function assertAnyPermission(context: RequestContext, allowed: string[]) {
@@ -23,7 +24,10 @@ function assertAnyPermission(context: RequestContext, allowed: string[]) {
 @UseGuards(AuthGuard, ModuleGuard, PermissionGuard, FeatureGuard)
 @RequireModule(MODULE_KEYS.TIMESHEETS)
 export class TimesheetController {
-  constructor(@Inject(TimesheetService) private readonly timesheets: TimesheetService) {}
+  constructor(
+    @Inject(TimesheetService) private readonly timesheets: TimesheetService,
+    @Inject(TimesheetReportService) private readonly reports: TimesheetReportService,
+  ) {}
 
   @Get('snapshot')
   @RequirePermission(PERMISSIONS.TIMESHEETS_READ)
@@ -190,6 +194,15 @@ export class TimesheetController {
   ) {
     assertAnyPermission(context, [PERMISSIONS.TIMESHEETS_READ, PERMISSIONS.TIMESHEETS_EMPLOYEE_LOADER]);
     return { data: await this.timesheets.monthGrid(context, talentProfileId, month) };
+  }
+
+  @Get('hours-report')
+  @RequirePermission(PERMISSIONS.TIMESHEETS_READ)
+  @ApiOperation({
+    summary: 'Hours by account and item, missing loaders, and billable amount for the month',
+  })
+  async hoursReport(@CurrentContext() context: RequestContext, @Query('month') month?: string) {
+    return { data: await this.reports.hoursReport(context, month) };
   }
 
   @Get()

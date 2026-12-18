@@ -140,7 +140,7 @@ export function SettingsPage() {
                       })
                   }
                   className={`h-6 w-11 rounded-full transition-colors duration-150 ${
-                    feature.enabled ? 'bg-brand' : 'bg-muted'
+                    feature.enabled ? 'bg-brand' : 'bg-border'
                   } disabled:opacity-40`}
                   aria-pressed={feature.enabled}
                 >

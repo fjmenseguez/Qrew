@@ -1179,6 +1179,41 @@ export interface TimesheetSnapshot {
   rejectedCount: number;
 }
 
+export interface TimesheetHoursReportRow {
+  hours: number;
+  billableHours: number;
+  billAmount: number | null;
+}
+
+export interface TimesheetHoursAccountRow extends TimesheetHoursReportRow {
+  accountId: string | null;
+  accountName: string;
+}
+
+export interface TimesheetHoursItemRow extends TimesheetHoursReportRow {
+  item: string;
+}
+
+export interface TimesheetHoursPersonRow extends TimesheetHoursReportRow {
+  talentProfileId: string;
+  name: string;
+  logged: boolean;
+  allocatedWithoutHours: string[];
+}
+
+export interface TimesheetHoursReport {
+  month: string;
+  includeAmounts: boolean;
+  totals: TimesheetHoursReportRow & {
+    peopleLogged: number;
+    peopleMissing: number;
+    allocatedWithoutHours: number;
+  };
+  accounts: TimesheetHoursAccountRow[];
+  items: TimesheetHoursItemRow[];
+  people: TimesheetHoursPersonRow[];
+}
+
 export interface FinanceRateRecord {
   id: string;
   scopeType: string;

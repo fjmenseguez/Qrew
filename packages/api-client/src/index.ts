@@ -80,6 +80,7 @@ import type {
   TalentSnapshot,
   TimesheetListItem,
   TimesheetRecord,
+  TimesheetHoursReport,
   TimesheetSnapshot,
   AnalyticsDashboard,
   AnalyticsExportDownload,
@@ -595,6 +596,8 @@ export function createApiClient(baseUrl: string) {
         body: JSON.stringify(body),
       }),
     timesheetSnapshot: () => request<TimesheetSnapshot>('/timesheets/snapshot'),
+    timesheetHoursReport: (month?: string) =>
+      request<TimesheetHoursReport>(`/timesheets/hours-report${query({ month })}`),
     listTimesheets: (params: { status?: string; talentProfileId?: string; page?: string; pageSize?: string } = {}) =>
       requestEnvelope<TimesheetListItem[]>(`/timesheets${query(params)}`),
     createTimesheet: (body: Record<string, unknown>) =>

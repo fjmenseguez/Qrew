@@ -12,6 +12,8 @@ export type HumandTalentDraft = {
   employmentType: 'FULL_TIME' | 'CONTRACT';
   status: 'ACTIVE' | 'TERMINATED';
   holidayCalendarHint: string | null;
+  jobTitle: string | null;
+  seniority: string | null;
   humandUserId: number | null;
   employeeInternalId: string | null;
   salaryAmount: number | null;
@@ -111,6 +113,24 @@ function segmentationItem(segmentations: unknown, group: string): string | null 
   return null;
 }
 
+function firstNamedString(
+  fields: unknown,
+  segmentations: unknown,
+  names: string[],
+): string | null {
+  for (const name of names) {
+    const fromField = asString(fieldValue(fields, name));
+    if (fromField) {
+      return fromField;
+    }
+    const fromSeg = segmentationItem(segmentations, name);
+    if (fromSeg) {
+      return fromSeg;
+    }
+  }
+  return null;
+}
+
 function isoDate(value: unknown): string | null {
   const text = asString(value);
   if (!text) {
@@ -161,6 +181,14 @@ export function mapHumandUser(raw: unknown): HumandTalentDraft | null {
     holidayCalendarHint:
       asString(fieldValue(user.fields, 'Applicable Holidays')) ??
       segmentationItem(user.segmentations, 'Applicable Holidays'),
+    jobTitle: firstNamedString(user.fields, user.segmentations, [
+      'Job Title',
+      'Title',
+      'Position',
+      'Role',
+      'Job',
+    ]),
+    seniority: firstNamedString(user.fields, user.segmentations, ['Seniority']),
     humandUserId: typeof user.id === 'number' ? user.id : null,
     employeeInternalId: asString(user.employeeInternalId)?.toLowerCase() ?? email,
     salaryAmount,

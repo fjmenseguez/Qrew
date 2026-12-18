@@ -30,6 +30,7 @@ import { StaffingService } from './modules/staffing/staffing.service.js';
 import { DeliveryController } from './modules/delivery/delivery.controller.js';
 import { DeliveryService } from './modules/delivery/delivery.service.js';
 import { TimesheetController } from './modules/timesheets/timesheet.controller.js';
+import { TimesheetReportService } from './modules/timesheets/timesheet-report.service.js';
 import { TimesheetService } from './modules/timesheets/timesheet.service.js';
 import { FinanceController } from './modules/finance/finance.controller.js';
 import { FinanceService } from './modules/finance/finance.service.js';
@@ -94,6 +95,7 @@ import { AiGatewayService } from './modules/ai/ai-gateway.service.js';
     StaffingService,
     DeliveryService,
     TimesheetService,
+    TimesheetReportService,
     FinanceService,
     AutomationService,
     AnalyticsService,

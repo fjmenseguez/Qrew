@@ -11,7 +11,6 @@ import { FEATURE_KEYS, PERMISSIONS } from '@qrew/types';
 import { ApiClientError } from '@qrew/api-client';
 import { Button } from '@qrew/ui';
 import { ChevronLeft, ChevronRight } from 'lucide-react';
-import { BlockingSpinner } from '../components/blocking-spinner.js';
 import { api } from '../lib/api.js';
 import { useSession } from '../lib/session.js';
 
@@ -83,18 +82,35 @@ function addDays(isoDate: string, days: number): string {
   return date.toISOString().slice(0, 10);
 }
 
-function startOfCurrentWeekIso(): string {
-  const now = new Date();
-  const utc = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate()));
-  const day = utc.getUTCDay();
+function startOfWeekIso(isoDate: string): string {
+  const date = new Date(`${isoDate}T00:00:00Z`);
+  const day = date.getUTCDay();
   const diff = day === 0 ? -6 : 1 - day;
-  utc.setUTCDate(utc.getUTCDate() + diff);
-  return utc.toISOString().slice(0, 10);
+  return addDays(isoDate, diff);
+}
+
+function todayIso(): string {
+  return new Date().toISOString().slice(0, 10);
+}
+
+function shiftMonth(isoDate: string, months: number): string {
+  const [year, month, day] = isoDate.split('-').map(Number);
+  if (!year || !month || !day) {
+    return isoDate;
+  }
+  const next = new Date(Date.UTC(year, month - 1 + months, 1));
+  const lastDay = new Date(Date.UTC(next.getUTCFullYear(), next.getUTCMonth() + 1, 0)).getUTCDate();
+  next.setUTCDate(Math.min(day, lastDay));
+  return next.toISOString().slice(0, 10);
 }
 
 function formatHours(minutes: number): string {
   const hours = minutes / 60;
   return Number.isInteger(hours) ? `${hours}h` : `${hours.toFixed(1)}h`;
+}
+
+function ModuleSkeleton({ className }: { className: string }) {
+  return <div className={`animate-pulse rounded-[16px] border border-border bg-surface ${className}`} />;
 }
 
 function formatMonthLabel(ym: string): string {
@@ -129,7 +145,10 @@ export function TimesheetDetailPage() {
   const [quickSkipped, setQuickSkipped] = useState<TimesheetQuickWeekResult['skipped']>([]);
   const [switchingWeek, setSwitchingWeek] = useState(false);
   const [runningAction, setRunningAction] = useState(false);
-  const [pageLoading, setPageLoading] = useState(true);
+  const [sheetLoading, setSheetLoading] = useState(true);
+  const [optionsLoading, setOptionsLoading] = useState(true);
+  const [monthLoading, setMonthLoading] = useState(false);
+  const [monthStale, setMonthStale] = useState(true);
   const [submitPrompt, setSubmitPrompt] = useState(false);
 
   const [viewMode, setViewMode] = useState<'day' | 'week' | 'month'>('week');
@@ -144,23 +163,35 @@ export function TimesheetDetailPage() {
   const [dayForm, setDayForm] = useState({ projectId: '', hours: '8', description: '' });
   const [copyLastWeek, setCopyLastWeek] = useState(false);
 
-  async function refreshMonth(nextSheet: TimesheetRecord) {
-    const ym = nextSheet.periodStart.slice(0, 7);
+  async function loadMonth(nextSheet: TimesheetRecord, ym: string) {
+    setMonthLoading(true);
     try {
       const view = await api.getTimesheetMonthView(nextSheet.talentProfileId, ym);
       setMonthSummary(view.summary);
       setMonthGrid(view.grid);
+      setMonthStale(false);
     } catch {
       setMonthSummary(null);
       setMonthGrid(null);
+    } finally {
+      setMonthStale(false);
+      setMonthLoading(false);
     }
+  }
+
+  function markMonthStale() {
+    setMonthStale(true);
   }
 
   async function load() {
     if (!id) {
       return;
     }
-    setPageLoading(true);
+    setSheetLoading(true);
+    setOptionsLoading(true);
+    setMonthSummary(null);
+    setMonthGrid(null);
+    setMonthStale(true);
     try {
       const loaded = await api.getTimesheet(id);
       setSheet(loaded);
@@ -169,17 +200,16 @@ export function TimesheetDetailPage() {
       );
       setCellDrafts({});
       setError(null);
-      const [opts] = await Promise.all([
-        api.getTimesheetOptions(loaded.talentProfileId, loaded.periodStart),
-        refreshMonth(loaded),
-      ]);
+      setSheetLoading(false);
+      const opts = await api.getTimesheetOptions(loaded.talentProfileId, loaded.periodStart);
       setProjects(opts.projects);
       setBasicItems(opts.basicItems);
       setCopyLastWeek(opts.copyLastWeek);
     } catch (cause) {
       setError(cause instanceof ApiClientError ? cause.message : 'Unable to load timesheet.');
     } finally {
-      setPageLoading(false);
+      setSheetLoading(false);
+      setOptionsLoading(false);
     }
   }
 
@@ -189,6 +219,18 @@ export function TimesheetDetailPage() {
     void load();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [id]);
+
+  useEffect(() => {
+    if (viewMode !== 'month' || !sheet || monthLoading) {
+      return;
+    }
+    const ym = (selectedDay || sheet.periodStart).slice(0, 7);
+    if (monthGrid?.month === ym && monthSummary?.month === ym && !monthStale) {
+      return;
+    }
+    void loadMonth(sheet, ym);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [viewMode, sheet?.id, selectedDay, monthStale]);
 
   const weekDays = useMemo(() => {
     if (!sheet) {
@@ -243,6 +285,9 @@ export function TimesheetDetailPage() {
     if (!sheet || switchingWeek) {
       return;
     }
+    if (targetPeriodStart === sheet.periodStart) {
+      return;
+    }
     setSwitchingWeek(true);
     setError(null);
     try {
@@ -253,6 +298,17 @@ export function TimesheetDetailPage() {
     } finally {
       setSwitchingWeek(false);
     }
+  }
+
+  function applyDateSelection(isoDate: string) {
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(isoDate) || !sheet) {
+      return;
+    }
+    setSelectedDay(isoDate);
+    if (viewMode === 'month') {
+      setMonthStale(true);
+    }
+    void goToWeek(startOfWeekIso(isoDate));
   }
 
   async function commitCell(rowKey: string, workDate: string, rawHours: string) {
@@ -307,7 +363,7 @@ export function TimesheetDetailPage() {
         delete next[cellId];
         return next;
       });
-      void refreshMonth(updated);
+      markMonthStale();
     } catch (cause) {
       setError(cause instanceof ApiClientError ? cause.message : 'Unable to save hours.');
     } finally {
@@ -334,7 +390,7 @@ export function TimesheetDetailPage() {
         }
         return next;
       });
-      void refreshMonth(updated);
+      markMonthStale();
     } catch (cause) {
       setError(cause instanceof ApiClientError ? cause.message : 'Unable to delete row.');
     }
@@ -360,7 +416,7 @@ export function TimesheetDetailPage() {
       });
       setSheet(updated);
       setDayForm((current) => ({ ...current, description: '' }));
-      void refreshMonth(updated);
+      markMonthStale();
     } catch (cause) {
       setError(cause instanceof ApiClientError ? cause.message : 'Unable to add entry.');
     }
@@ -373,7 +429,7 @@ export function TimesheetDetailPage() {
     try {
       const updated = await api.removeTimesheetEntry(sheet.id, entryId);
       setSheet(updated);
-      void refreshMonth(updated);
+      markMonthStale();
     } catch (cause) {
       setError(cause instanceof ApiClientError ? cause.message : 'Unable to remove entry.');
     }
@@ -392,7 +448,7 @@ export function TimesheetDetailPage() {
       setNotice(
         mode === 'partial' ? 'Timesheet submitted through today.' : 'Timesheet submitted for approval.',
       );
-      void refreshMonth(updated);
+      markMonthStale();
     } catch (cause) {
       setError(cause instanceof ApiClientError ? cause.message : 'Unable to submit.');
     } finally {
@@ -412,7 +468,15 @@ export function TimesheetDetailPage() {
     return <p className="text-[13px] text-danger">{error}</p>;
   }
   if (!sheet) {
-    return <BlockingSpinner label="Loading timesheet" />;
+    return (
+      <div>
+        <Link to="/timesheets" className="text-[13px] text-fg-secondary hover:text-fg">
+          ← Timesheets
+        </Link>
+        <ModuleSkeleton className="mt-3 h-16" />
+        <ModuleSkeleton className="mt-4 h-72" />
+      </div>
+    );
   }
 
   const editable = sheet.status === 'DRAFT' || sheet.status === 'REJECTED' || canAdminEdit;
@@ -438,7 +502,7 @@ export function TimesheetDetailPage() {
           ? `Quick Week copied ${res.copiedCount} ${res.copiedCount === 1 ? 'entry' : 'entries'} from last week.`
           : 'No new entries were copied from last week.',
       );
-      void refreshMonth(res.timesheet);
+      markMonthStale();
     } catch (cause) {
       setError(cause instanceof ApiClientError ? cause.message : 'Unable to run Quick Week.');
     } finally {
@@ -462,11 +526,8 @@ export function TimesheetDetailPage() {
     }
   }
 
-  const blocking = pageLoading || runningAction || switchingWeek;
-
   return (
     <div className="relative">
-      {blocking ? <BlockingSpinner label="Loading timesheet" /> : null}
       {submitPrompt ? (
         <div
           className="fixed inset-0 z-50 flex items-center justify-center bg-canvas"
@@ -496,7 +557,7 @@ export function TimesheetDetailPage() {
           </article>
         </div>
       ) : null}
-      <div className={blocking || submitPrompt ? 'pointer-events-none' : undefined}>
+      <div className={submitPrompt ? 'pointer-events-none' : undefined}>
       <Link to="/timesheets" className="text-[13px] text-fg-secondary hover:text-fg">
         ← Timesheets
       </Link>
@@ -511,13 +572,42 @@ export function TimesheetDetailPage() {
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
+          <label className="flex h-8 items-center gap-2 rounded-[10px] border border-border bg-surface px-2.5 text-[13px] text-fg-secondary">
+            <span className="sr-only">Go to date</span>
+            <input
+              type="date"
+              value={selectedDay || sheet.periodStart}
+              disabled={switchingWeek}
+              onChange={(event) => applyDateSelection(event.target.value)}
+              className="h-7 bg-transparent text-[13px] text-fg focus:outline-none"
+              aria-label={
+                viewMode === 'day'
+                  ? 'Select a day'
+                  : viewMode === 'month'
+                    ? 'Select a month'
+                    : 'Select a week'
+              }
+            />
+          </label>
+
           <div className="inline-flex items-center rounded-[10px] border border-border bg-surface p-0.5 text-[13px]">
             <button
               type="button"
               disabled={switchingWeek}
-              onClick={() => void goToWeek(addDays(sheet.periodStart, -7))}
+              onClick={() => {
+                const current = selectedDay || sheet.periodStart;
+                if (viewMode === 'day') {
+                  applyDateSelection(addDays(current, -1));
+                } else if (viewMode === 'month') {
+                  applyDateSelection(shiftMonth(current, -1));
+                } else {
+                  void goToWeek(addDays(sheet.periodStart, -7));
+                }
+              }}
               className="flex h-8 items-center gap-1 rounded-[8px] px-2.5 text-fg-secondary hover:bg-muted hover:text-fg disabled:opacity-50"
-              aria-label="Previous week"
+              aria-label={
+                viewMode === 'day' ? 'Previous day' : viewMode === 'month' ? 'Previous month' : 'Previous week'
+              }
             >
               <ChevronLeft className="h-4 w-4" />
               Prev
@@ -525,17 +615,26 @@ export function TimesheetDetailPage() {
             <button
               type="button"
               disabled={switchingWeek}
-              onClick={() => void goToWeek(startOfCurrentWeekIso())}
+              onClick={() => applyDateSelection(todayIso())}
               className="h-8 rounded-[8px] px-2.5 text-fg-secondary hover:bg-muted hover:text-fg disabled:opacity-50"
             >
-              This week
+              Today
             </button>
             <button
               type="button"
               disabled={switchingWeek}
-              onClick={() => void goToWeek(addDays(sheet.periodStart, 7))}
+              onClick={() => {
+                const current = selectedDay || sheet.periodStart;
+                if (viewMode === 'day') {
+                  applyDateSelection(addDays(current, 1));
+                } else if (viewMode === 'month') {
+                  applyDateSelection(shiftMonth(current, 1));
+                } else {
+                  void goToWeek(addDays(sheet.periodStart, 7));
+                }
+              }}
               className="flex h-8 items-center gap-1 rounded-[8px] px-2.5 text-fg-secondary hover:bg-muted hover:text-fg disabled:opacity-50"
-              aria-label="Next week"
+              aria-label={viewMode === 'day' ? 'Next day' : viewMode === 'month' ? 'Next month' : 'Next week'}
             >
               Next
               <ChevronRight className="h-4 w-4" />
@@ -660,41 +759,6 @@ export function TimesheetDetailPage() {
         </div>
       ) : null}
 
-      {monthSummary ? (
-        <article className="mt-4 rounded-[16px] border border-border bg-surface p-4">
-          <div className="flex flex-wrap items-center justify-between gap-4">
-            <div>
-              <p className="text-[12px] font-medium uppercase tracking-wide text-fg-muted">
-                Monthly capacity · {formatMonthLabel(monthSummary.month)}
-              </p>
-              <p className="mt-1 text-[13px] text-fg-secondary">
-                {monthSummary.workingDays} working days · {monthSummary.hoursPerWorkday}h / day ·{' '}
-                {formatHours(monthSummary.targetMinutes)} target
-              </p>
-            </div>
-            <div className="flex items-center gap-6 text-right">
-              <div>
-                <p className="text-[12px] text-fg-muted">Logged</p>
-                <p className="text-[20px] font-semibold text-fg">{formatHours(monthSummary.loggedMinutes)}</p>
-              </div>
-              <div>
-                <p className="text-[12px] text-fg-muted">Remaining in month</p>
-                <p
-                  className={`text-[20px] font-semibold ${
-                    monthSummary.remainingMinutes === 0 ? 'text-success' : 'text-brand'
-                  }`}
-                >
-                  {formatHours(monthSummary.remainingMinutes)}
-                </p>
-              </div>
-            </div>
-          </div>
-          <div className="mt-3 h-2 w-full overflow-hidden rounded-full bg-muted">
-            <div className="h-full rounded-full bg-brand transition-all" style={{ width: `${monthPct}%` }} />
-          </div>
-        </article>
-      ) : null}
-
       {error ? (
         <p role="alert" className="mt-3 text-[13px] text-danger">
           {error}
@@ -708,14 +772,51 @@ export function TimesheetDetailPage() {
       ) : null}
 
       {viewMode === 'month' ? (
-        <article className="mt-4 rounded-[16px] border border-border bg-surface p-5">
+        <div className="mt-4 space-y-4">
+          {monthLoading && !monthSummary ? (
+            <ModuleSkeleton className="h-28" />
+          ) : monthSummary ? (
+            <article className="rounded-[16px] border border-border bg-surface p-4">
+              <div className="flex flex-wrap items-center justify-between gap-4">
+                <div>
+                  <p className="text-[12px] font-medium uppercase tracking-wide text-fg-muted">
+                    Monthly capacity · {formatMonthLabel(monthSummary.month)}
+                  </p>
+                  <p className="mt-1 text-[13px] text-fg-secondary">
+                    {monthSummary.workingDays} working days · {monthSummary.hoursPerWorkday}h / day ·{' '}
+                    {formatHours(monthSummary.targetMinutes)} target
+                  </p>
+                </div>
+                <div className="flex items-center gap-6 text-right">
+                  <div>
+                    <p className="text-[12px] text-fg-muted">Logged</p>
+                    <p className="text-[20px] font-semibold text-fg">{formatHours(monthSummary.loggedMinutes)}</p>
+                  </div>
+                  <div>
+                    <p className="text-[12px] text-fg-muted">Remaining in month</p>
+                    <p
+                      className={`text-[20px] font-semibold ${
+                        monthSummary.remainingMinutes === 0 ? 'text-success' : 'text-brand'
+                      }`}
+                    >
+                      {formatHours(monthSummary.remainingMinutes)}
+                    </p>
+                  </div>
+                </div>
+              </div>
+              <div className="mt-3 h-2 w-full overflow-hidden rounded-full bg-muted">
+                <div className="h-full rounded-full bg-brand transition-all" style={{ width: `${monthPct}%` }} />
+              </div>
+            </article>
+          ) : null}
+        <article className="rounded-[16px] border border-border bg-surface p-5">
           <div className="mb-3 flex items-center justify-between">
             <h2 className="text-[14px] font-semibold text-fg">
               {monthGrid ? formatMonthLabel(monthGrid.month) : 'Monthly view'}
             </h2>
             <p className="text-[12px] text-fg-muted">Click any day to jump to that week</p>
           </div>
-          {!monthGrid ? (
+          {monthLoading || !monthGrid ? (
             <div className="h-48 animate-pulse rounded-[12px] bg-muted" />
           ) : (
             <div className="grid grid-cols-7 gap-2">
@@ -779,7 +880,11 @@ export function TimesheetDetailPage() {
             </div>
           )}
         </article>
+        </div>
       ) : viewMode === 'week' ? (
+        sheetLoading || switchingWeek ? (
+          <ModuleSkeleton className="mt-4 h-72" />
+        ) : (
         <article className="mt-4 overflow-x-auto rounded-[16px] border border-border bg-surface">
           <table className="w-full min-w-[720px] text-left text-[13px]">
             <thead>
@@ -928,7 +1033,10 @@ export function TimesheetDetailPage() {
             </tfoot>
           </table>
 
-          {editable && (projects.length > 0 || basicItems.length > 0) ? (
+          {editable && optionsLoading ? (
+            <div className="h-12 animate-pulse border-t border-border bg-muted" />
+          ) : null}
+          {editable && !optionsLoading && (projects.length > 0 || basicItems.length > 0) ? (
             <div className="flex flex-wrap items-center gap-2 border-t border-border px-4 py-3">
               <select
                 value={addProjectId}
@@ -996,6 +1104,7 @@ export function TimesheetDetailPage() {
             </div>
           ) : null}
         </article>
+        )
       ) : (
         <div className="mt-4 space-y-4">
           <div className="grid grid-cols-7 gap-2">

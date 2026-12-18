@@ -1,3 +1,5 @@
+/* Prisma 6 query API on Prisma 8: no generated row types, so any + merging is intentional. */
+/* eslint-disable @typescript-eslint/no-explicit-any, @typescript-eslint/no-namespace, @typescript-eslint/no-empty-object-type, @typescript-eslint/no-unsafe-declaration-merging */
 import { and, not, or } from '@prisma/orm-postgres/orm-client';
 import { createOrm, type QrewOrm } from './client.js';
 import type { PrismaModels } from './prisma-models.js';

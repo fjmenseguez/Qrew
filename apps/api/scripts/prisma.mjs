@@ -118,8 +118,7 @@ async function migrateDeploy() {
     process.exit(migrated.code);
   }
 
-  const existingSchema =
-    signed.sawMismatch || signed.sawUnsigned || (signed.sawVerifyFailed && !signed.sawMissing);
+  const existingSchema = signed.sawMismatch || (signed.sawUnsigned && !signed.sawMissing);
   if (existingSchema) {
     const dbName = databaseNameFromUrl(process.env.DATABASE_URL ?? '');
     console.warn(

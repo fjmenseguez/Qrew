@@ -7,7 +7,6 @@ import type { PrismaModels } from './prisma-models.js';
 import contractJson from './prisma/contract.json' with { type: 'json' };
 
 const DECIMAL_FIELDS = new Set(['annualRevenue', 'billRate', 'payRate', 'clientBillRate', 'salaryAmount']);
-let openClients = 0;
 
 export namespace Prisma {
   export type InputJsonValue = string | number | boolean | null | { [key: string]: unknown } | unknown[];
@@ -322,28 +321,29 @@ function applyInclude(collection: Collection, include: unknown): { query: Collec
   return { query, countKeys };
 }
 
-function orderExpr(row: AnyRecord, orderBy: unknown): unknown {
-  if (Array.isArray(orderBy)) {
-    return orderBy.map((item) => orderExpr(row, item));
+function orderClause(row: AnyRecord, field: string, direction: unknown): unknown {
+  const column = row[field] as AnyRecord;
+  if (direction === 'desc') {
+    return (column.desc as () => unknown)();
   }
-  if (!isPlainObject(orderBy)) {
-    return undefined;
-  }
-  const exprs = Object.entries(orderBy).map(([field, direction]) => {
-    const column = row[field] as AnyRecord;
-    if (direction === 'desc') {
-      return (column.desc as () => unknown)();
-    }
-    return (column.asc as () => unknown)();
-  });
-  return exprs.length === 1 ? exprs[0] : exprs;
+  return (column.asc as () => unknown)();
 }
 
 function applyOrder(collection: Collection, orderBy: unknown): Collection {
   if (!orderBy) {
     return collection;
   }
-  return collection.orderBy((row) => orderExpr(row, orderBy));
+  const items = Array.isArray(orderBy) ? orderBy : [orderBy];
+  let query = collection;
+  for (const item of items) {
+    if (!isPlainObject(item)) {
+      continue;
+    }
+    for (const [field, direction] of Object.entries(item)) {
+      query = query.orderBy((row) => orderClause(row, field, direction));
+    }
+  }
+  return query;
 }
 
 function mapCountRows(rows: unknown, countKeys: string[]): unknown {
@@ -686,15 +686,15 @@ async function runRawSelect1(db: QrewOrm) {
 export interface PrismaClient extends PrismaModels {}
 
 export class PrismaClient {
-  private readonly db: QrewOrm;
+  private db: QrewOrm;
+  private readonly url: string;
 
   constructor(options?: { datasources?: { db?: { url?: string } } }) {
-    const url =
+    this.url =
       options?.datasources?.db?.url ??
       process.env.DATABASE_URL ??
       'postgresql://qrew:qrew@localhost:5433/qrew?schema=public';
-    this.db = createOrm(url);
-    openClients += 1;
+    this.db = createOrm(this.url);
     Object.assign(this, wrapOrm(this.db.orm.public));
     return new Proxy(this, {
       get(target, prop, receiver) {
@@ -717,11 +717,8 @@ export class PrismaClient {
   }
 
   async $disconnect() {
-    openClients -= 1;
-    if (openClients <= 0) {
-      openClients = 0;
-      await this.db.close();
-    }
+    // Prisma 6 reopened the pool on the next query. Prisma 8's postgres driver stays
+    // closed, and isolation tests share one client across describes in the same file.
   }
 
   async $queryRaw(strings: TemplateStringsArray, ...values: unknown[]) {

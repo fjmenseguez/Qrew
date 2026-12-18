@@ -1,4 +1,5 @@
 import { FormEvent, useEffect, useState } from 'react';
+import { CardSkeleton } from '../components/page-skeleton.js';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import type {
   AccountContractAdmin,
@@ -166,7 +167,7 @@ export function CrmAccountDetailPage() {
   }
 
   if (!account && !error) {
-    return <div className="h-48 animate-pulse rounded-[16px] border border-border bg-surface" />;
+    return <CardSkeleton className="h-48" />;
   }
   if (!account) {
     return <p className="text-[13px] text-danger">{error}</p>;

@@ -1,4 +1,5 @@
 import { useEffect, useState, type ReactNode } from 'react';
+import { ModuleSkeleton } from '../components/page-skeleton.js';
 import { ChevronRight } from 'lucide-react';
 import type {
   TimesheetHoursAccountRow,
@@ -108,7 +109,7 @@ export function AnalyticsTimesheetsPage() {
         </label>
       </div>
       {error ? <p className="mt-3 text-[13px] text-danger">{error}</p> : null}
-      {loading ? <div className="mt-4 h-24 animate-pulse rounded-[16px] border border-border bg-surface" /> : null}
+      {loading ? <div className="mt-4"><ModuleSkeleton className="h-24" /></div> : null}
       {report && !loading ? (
         <>
           <div className="mt-4 grid grid-cols-2 gap-3 xl:grid-cols-5">

@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+  accountTargetMinutes,
   countWorkingDays,
   isFridayUtc,
   keepOnPartialSubmit,
@@ -39,6 +40,13 @@ describe('keepOnPartialSubmit', () => {
     expect(keepOnPartialSubmit(false, '2026-12-16', '2026-12-16')).toBe(true);
     expect(keepOnPartialSubmit(false, '2026-12-18', '2026-12-16')).toBe(false);
     expect(keepOnPartialSubmit(true, '2026-12-18', '2026-12-16')).toBe(true);
+  });
+});
+
+describe('accountTargetMinutes', () => {
+  it('splits period target by allocation percent', () => {
+    expect(accountTargetMinutes(184 * 60, 50)).toBe(92 * 60);
+    expect(accountTargetMinutes(184 * 60, 100)).toBe(184 * 60);
   });
 });
 

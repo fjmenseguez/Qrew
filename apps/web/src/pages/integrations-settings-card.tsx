@@ -1,4 +1,5 @@
 import { FormEvent, useEffect, useState } from 'react';
+import { ModuleSkeleton } from '../components/page-skeleton.js';
 import {
   INTEGRATION_PROVIDERS,
   PERMISSIONS,
@@ -160,7 +161,7 @@ export function IntegrationsSettingsCard() {
     >
       {error ? <p className="text-[13px] text-danger">{error}</p> : null}
       {rows === null ? (
-        <div className="h-24 animate-pulse rounded-[10px] bg-muted" />
+        <ModuleSkeleton className="h-24 rounded-[10px]" />
       ) : (
         <div className="space-y-4">
           {CATALOG.map((item) => {

@@ -1,4 +1,5 @@
 import { FormEvent, useEffect, useState } from 'react';
+import { TableSkeleton } from '../components/page-skeleton.js';
 import { Link } from 'react-router-dom';
 import type { Pagination, TalentListItem } from '@qrew/types';
 import { ApiClientError } from '@qrew/api-client';
@@ -208,7 +209,7 @@ export function TalentPeoplePage() {
           {heading} {pagination ? `(${pagination.total})` : ''}
         </div>
         {!rows ? (
-          <div className="h-24 animate-pulse bg-muted" />
+          <TableSkeleton />
         ) : rows.length === 0 ? (
           <div className="px-5 py-10 text-center">
             <p className="text-[13px] text-fg-secondary">No people match these filters.</p>

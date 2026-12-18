@@ -1,5 +1,6 @@
 import { useRef, useState, type DragEvent, type KeyboardEvent, type ReactNode } from 'react';
 import { cn } from '@qrew/ui';
+import { ModuleSkeleton } from './page-skeleton.js';
 
 const KANBAN_MIME = 'application/x-qrew-kanban';
 
@@ -139,10 +140,10 @@ export function KanbanBoard<T>({
       <div className="mt-4 flex gap-3 overflow-x-auto pb-4" aria-busy="true" aria-label={ariaLabel}>
         {Array.from({ length: 4 }).map((_, index) => (
           <div key={index} className="w-64 shrink-0">
-            <div className="mb-2 h-3 w-28 animate-pulse rounded-full bg-muted" />
+            <ModuleSkeleton className="mb-2 h-3 w-28 rounded-full" />
             <div className="flex flex-col gap-2">
-              <div className="h-20 animate-pulse rounded-[16px] border border-border bg-surface" />
-              <div className="h-20 animate-pulse rounded-[16px] border border-border bg-surface" />
+              <ModuleSkeleton className="h-20" />
+              <ModuleSkeleton className="h-20" />
             </div>
           </div>
         ))}

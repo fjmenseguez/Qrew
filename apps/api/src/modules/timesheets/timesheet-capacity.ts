@@ -52,3 +52,8 @@ export function monthlyHoursCapacity(
 ): number {
   return Math.max(1, workingDays * clampHoursPerWorkday(hoursPerWorkday));
 }
+
+export function accountTargetMinutes(periodTargetMinutes: number, allocationPercent: number): number {
+  const percent = Number.isFinite(allocationPercent) ? Math.max(0, allocationPercent) : 0;
+  return Math.round((periodTargetMinutes * percent) / 100);
+}

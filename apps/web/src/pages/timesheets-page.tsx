@@ -1,4 +1,5 @@
 import { FormEvent, useEffect, useState } from 'react';
+import { TableSkeleton } from '../components/page-skeleton.js';
 import { Link, useNavigate } from 'react-router-dom';
 import type { TimesheetListItem } from '@qrew/types';
 import { PERMISSIONS } from '@qrew/types';
@@ -118,7 +119,7 @@ export function TimesheetsPage() {
           {canManageAll ? 'All timesheets' : 'My timesheets'} {rows ? `(${rows.length})` : ''}
         </div>
         {!rows ? (
-          <div className="h-24 animate-pulse bg-muted" />
+          <TableSkeleton />
         ) : rows.length === 0 ? (
           <div className="px-5 py-10 text-center">
             <p className="text-[13px] text-fg-secondary">No timesheets yet.</p>

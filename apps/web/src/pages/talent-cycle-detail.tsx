@@ -1,4 +1,5 @@
 import { FormEvent, useEffect, useState } from 'react';
+import { CardSkeleton } from '../components/page-skeleton.js';
 import { Link, useParams } from 'react-router-dom';
 import type { PerformanceCycleRecord, PerformanceReviewRecord, TalentListItem } from '@qrew/types';
 import { PERMISSIONS } from '@qrew/types';
@@ -52,7 +53,7 @@ export function TalentCycleDetailPage() {
   }
 
   if (!cycle && !error) {
-    return <div className="h-40 animate-pulse rounded-[16px] border border-border bg-surface" />;
+    return <CardSkeleton />;
   }
   if (!cycle) {
     return <p className="text-[13px] text-danger">{error}</p>;

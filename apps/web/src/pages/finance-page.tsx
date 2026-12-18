@@ -1,4 +1,5 @@
 import { FormEvent, useEffect, useState } from 'react';
+import { TableSkeleton } from '../components/page-skeleton.js';
 import type { FinanceForecastBucket, FinanceRateRecord, FinanceSnapshot } from '@qrew/types';
 import { FEATURE_KEYS, PERMISSIONS } from '@qrew/types';
 import { ApiClientError } from '@qrew/api-client';
@@ -88,7 +89,7 @@ export function FinancePage() {
           </article>
         </div>
       ) : (
-        <div className="mt-4 h-24 animate-pulse rounded-[16px] bg-muted" />
+        <div className="mt-4"><TableSkeleton /></div>
       )}
       {canWrite ? (
         <form onSubmit={onCreate} className="mt-4 grid gap-2 rounded-[16px] border border-border bg-surface p-5 md:grid-cols-4">
@@ -136,7 +137,7 @@ export function FinancePage() {
       <article className="mt-4 rounded-[16px] border border-border bg-surface">
         <div className="border-b border-border px-5 py-3 text-[14px] font-semibold">Rates</div>
         {!rates ? (
-          <div className="h-24 animate-pulse bg-muted" />
+          <TableSkeleton />
         ) : rates.length === 0 ? (
           <p className="px-5 py-8 text-center text-[13px] text-fg-secondary">No rates yet.</p>
         ) : (

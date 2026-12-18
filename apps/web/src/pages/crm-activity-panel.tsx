@@ -1,4 +1,5 @@
 import { FormEvent, useEffect, useState } from 'react';
+import { ModuleSkeleton } from '../components/page-skeleton.js';
 import type { CrmActivityRecord } from '@qrew/types';
 import { ApiClientError } from '@qrew/api-client';
 import { Button } from '@qrew/ui';
@@ -86,7 +87,7 @@ export function CrmActivityPanel(props: { subjectType: string; subjectId: string
         />
       </form>
       {!rows ? (
-        <div className="h-16 animate-pulse bg-muted" />
+        <ModuleSkeleton className="h-16" />
       ) : rows.length === 0 ? (
         <p className="px-5 pb-5 text-[13px] text-fg-secondary">No activity yet.</p>
       ) : (

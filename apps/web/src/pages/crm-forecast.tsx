@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { ModuleSkeleton } from '../components/page-skeleton.js';
 import { Link } from 'react-router-dom';
 import type { ForecastRecord } from '@qrew/types';
 import { PERMISSIONS } from '@qrew/types';
@@ -34,7 +35,7 @@ export function CrmForecastPage() {
       {!forecast ? (
         <div className="mt-4 grid grid-cols-2 gap-3 xl:grid-cols-4">
           {Array.from({ length: 6 }).map((_, index) => (
-            <div key={index} className="h-[92px] animate-pulse rounded-[16px] border border-border bg-surface" />
+            <ModuleSkeleton key={index} className="h-[92px]" />
           ))}
         </div>
       ) : (

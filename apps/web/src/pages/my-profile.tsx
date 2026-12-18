@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { ModuleSkeleton } from '../components/page-skeleton.js';
 import type { MyProfileRecord } from '@qrew/types';
 import { ApiClientError } from '@qrew/api-client';
 import { api } from '../lib/api.js';
@@ -52,7 +53,7 @@ export function MyProfilePage() {
       {error ? <p className="mt-3 text-[13px] text-danger">{error}</p> : null}
 
       <div className="mt-4 rounded-[16px] border border-border bg-surface px-5 py-4">
-        {!profile && !error ? <div className="h-24 animate-pulse rounded-[10px] bg-muted" /> : null}
+        {!profile && !error ? <ModuleSkeleton className="h-24 rounded-[10px]" /> : null}
         {profile ? (
           <div className="mb-4 flex items-center gap-3">
             {avatarUrl && !avatarFailed ? (

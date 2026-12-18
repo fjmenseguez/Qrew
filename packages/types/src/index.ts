@@ -1154,6 +1154,8 @@ export interface TimesheetEntryRecord {
   workDate: string;
   projectId: string | null;
   projectName: string | null;
+  accountId?: string | null;
+  accountName?: string | null;
   minutes: number;
   description: string | null;
   billable: boolean;
@@ -1622,6 +1624,15 @@ export interface TimesheetMonthSummary {
   remainingMinutes: number;
 }
 
+export interface TimesheetAccountCapacity {
+  accountId: string | null;
+  accountName: string;
+  allocationPercent: number;
+  targetMinutes: number;
+  loggedMinutes: number;
+  remainingMinutes: number;
+}
+
 export interface TimesheetProjectOption {
   id: string;
   name: string;
@@ -1639,6 +1650,7 @@ export interface TimesheetOptions {
   copyLastWeek: boolean;
   holidayCalendarId: string | null;
   holidayCalendars: HolidayCalendarRecord[];
+  hoursPerWorkday: number;
 }
 
 export const INTEGRATION_PROVIDERS = {
@@ -1717,6 +1729,7 @@ export interface TimesheetMonthGrid {
 export interface TimesheetMonthView {
   summary: TimesheetMonthSummary;
   grid: TimesheetMonthGrid;
+  accountCapacities: TimesheetAccountCapacity[];
 }
 
 export interface OrganizationHolidayRecord {

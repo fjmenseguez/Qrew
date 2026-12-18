@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { ModuleSkeleton } from '../components/page-skeleton.js';
 import type { StaffingForecastBucket } from '@qrew/types';
 import { ApiClientError } from '@qrew/api-client';
 import { api } from '../lib/api.js';
@@ -25,7 +26,7 @@ export function StaffingForecastPage() {
       {!rows ? (
         <div className="mt-4 grid grid-cols-2 gap-3 xl:grid-cols-4">
           {Array.from({ length: 4 }).map((_, index) => (
-            <div key={index} className="h-[92px] animate-pulse rounded-[16px] border border-border bg-surface" />
+            <ModuleSkeleton key={index} className="h-[92px]" />
           ))}
         </div>
       ) : rows.length === 0 ? (

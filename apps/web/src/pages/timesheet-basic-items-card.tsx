@@ -1,4 +1,5 @@
 import { FormEvent, useEffect, useState } from 'react';
+import { ModuleSkeleton } from '../components/page-skeleton.js';
 import { PERMISSIONS } from '@qrew/types';
 import { ApiClientError } from '@qrew/api-client';
 import { Button } from '@qrew/ui';
@@ -59,7 +60,7 @@ export function TimesheetBasicItemsCard() {
       ) : null}
 
       {items === null ? (
-        <div className="mt-4 h-12 animate-pulse rounded-[10px] bg-muted" />
+        <ModuleSkeleton className="mt-4 h-12" />
       ) : (
         <div className="mt-4 flex flex-wrap gap-2">
           {items.map((item) => (

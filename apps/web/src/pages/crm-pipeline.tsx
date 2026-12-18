@@ -1,4 +1,5 @@
 import { FormEvent, useEffect, useState } from 'react';
+import { CardSkeleton } from '../components/page-skeleton.js';
 import type { OpportunityStageRecord } from '@qrew/types';
 import { OPPORTUNITY_OUTCOMES, PERMISSIONS, SUBMISSION_RAILS } from '@qrew/types';
 import { ApiClientError } from '@qrew/api-client';
@@ -80,7 +81,7 @@ export function CrmPipelinePage() {
   }
 
   if (!stages) {
-    return <div className="h-40 animate-pulse rounded-[16px] border border-border bg-surface" />;
+    return <CardSkeleton />;
   }
 
   return (

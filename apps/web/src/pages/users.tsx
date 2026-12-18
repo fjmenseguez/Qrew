@@ -1,4 +1,5 @@
 import { FormEvent, useEffect, useState } from 'react';
+import { TableSkeleton } from '../components/page-skeleton.js';
 import type { MemberRecord } from '@qrew/types';
 import { PERMISSIONS, ROLE_KEYS } from '@qrew/types';
 import { ApiClientError } from '@qrew/api-client';
@@ -194,7 +195,7 @@ export function UsersPage() {
           All users {members ? `(${members.length})` : ''}
         </div>
         {!members ? (
-          <div className="h-24 animate-pulse" />
+          <TableSkeleton />
         ) : (
           <table className="w-full text-left text-[13px]">
             <thead>

@@ -1,4 +1,5 @@
 import { FormEvent, useEffect, useState } from 'react';
+import { CardSkeleton } from '../components/page-skeleton.js';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import type { HolidayCalendarRecord, MemberRecord, TalentRecord } from '@qrew/types';
 import { canViewTalentCompensation, FEATURE_KEYS } from '@qrew/types';
@@ -69,7 +70,7 @@ export function TalentPersonDetailPage() {
   }
 
   if (!person && !error) {
-    return <div className="h-40 animate-pulse rounded-[16px] border border-border bg-surface" />;
+    return <CardSkeleton />;
   }
   if (!person) {
     return <p className="text-[13px] text-danger">{error}</p>;

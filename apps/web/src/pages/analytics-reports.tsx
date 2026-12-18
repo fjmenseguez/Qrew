@@ -1,4 +1,5 @@
 import { FormEvent, useEffect, useState } from 'react';
+import { ModuleSkeleton } from '../components/page-skeleton.js';
 import type { AnalyticsExportRecord, AnalyticsSavedReportRecord } from '@qrew/types';
 import { ANALYTICS_SOURCES, FEATURE_KEYS, MODULE_KEYS, PERMISSIONS } from '@qrew/types';
 import { ApiClientError } from '@qrew/api-client';
@@ -110,7 +111,7 @@ export function AnalyticsReportsPage() {
       ) : null}
 
       {reports === null ? (
-        <div className="mt-4 h-[120px] animate-pulse rounded-[16px] border border-border bg-surface" />
+        <ModuleSkeleton className="mt-4 h-[120px]" />
       ) : reports.length === 0 ? (
         <div className="mt-4 rounded-[16px] border border-border bg-surface px-4 py-6">
           <p className="text-[13px] text-fg-secondary">No saved reports yet.</p>

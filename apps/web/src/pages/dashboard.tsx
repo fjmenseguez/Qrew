@@ -15,6 +15,7 @@ import type {
 import { MODULE_KEYS, PERMISSIONS } from '@qrew/types';
 import { ApiClientError } from '@qrew/api-client';
 import { Button } from '@qrew/ui';
+import { ModuleSkeleton } from '../components/page-skeleton.js';
 import { api } from '../lib/api.js';
 import { healthLabel, healthTone } from '../lib/health.js';
 import { useSession } from '../lib/session.js';
@@ -269,10 +270,7 @@ export function DashboardPage() {
           {loading ? (
             <div className="mt-3 grid grid-cols-2 gap-3 xl:grid-cols-4">
               {metrics.map((metric) => (
-                <div
-                  key={metric.key}
-                  className="h-[92px] animate-pulse rounded-[16px] border border-border bg-surface"
-                />
+                <ModuleSkeleton key={metric.key} className="h-[92px]" />
               ))}
             </div>
           ) : null}

@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { CardSkeleton } from '../components/page-skeleton.js';
 import { Link } from 'react-router-dom';
 import type { TalentMatrixRecord } from '@qrew/types';
 import { ApiClientError } from '@qrew/api-client';
@@ -24,7 +25,7 @@ export function TalentMatrixPage() {
       <p className="mt-1 text-[13px] text-fg-secondary">Levels by person and skill for this organization.</p>
       {error ? <p className="mt-3 text-[13px] text-danger">{error}</p> : null}
       {!matrix ? (
-        <div className="mt-4 h-40 animate-pulse rounded-[16px] border border-border bg-surface" />
+        <CardSkeleton className="mt-4 h-40" />
       ) : matrix.people.length === 0 ? (
         <article className="mt-4 rounded-[16px] border border-border bg-surface px-5 py-10 text-center">
           <p className="text-[13px] text-fg-secondary">Add people and skills to see the matrix.</p>

@@ -1,4 +1,5 @@
 import { FormEvent, useEffect, useState } from 'react';
+import { CardSkeleton } from '../components/page-skeleton.js';
 import { Link, useParams } from 'react-router-dom';
 import type { StaffingMatchRecord, StaffingRequestRecord } from '@qrew/types';
 import { FEATURE_KEYS } from '@qrew/types';
@@ -50,7 +51,7 @@ export function StaffingRequestDetailPage() {
   }
 
   if (!request && !error) {
-    return <div className="h-40 animate-pulse rounded-[16px] border border-border bg-surface" />;
+    return <CardSkeleton />;
   }
   if (!request) {
     return <p className="text-[13px] text-danger">{error}</p>;

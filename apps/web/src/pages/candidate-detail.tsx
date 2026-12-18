@@ -1,4 +1,5 @@
 import { FormEvent, useEffect, useState } from 'react';
+import { CardSkeleton } from '../components/page-skeleton.js';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import type { CandidateRecord } from '@qrew/types';
 import { ApiClientError } from '@qrew/api-client';
@@ -59,7 +60,7 @@ export function CandidateDetailPage() {
   }
 
   if (!candidate && !error) {
-    return <div className="h-40 animate-pulse rounded-[16px] border border-border bg-surface" />;
+    return <CardSkeleton />;
   }
 
   if (!candidate) {

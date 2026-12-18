@@ -3,6 +3,7 @@ import type { ApiKeyCreatedRecord, ApiKeyRecord, FeatureEntitlement, ModuleEntit
 import { MODULE_KEYS, PERMISSIONS, ROLE_KEYS } from '@qrew/types';
 import { ApiClientError } from '@qrew/api-client';
 import { Button } from '@qrew/ui';
+import { ModuleSkeleton } from '../components/page-skeleton.js';
 import { api } from '../lib/api.js';
 import { HolidayCalendarsCard } from './holiday-calendars-card.js';
 import { IntegrationsSettingsCard } from './integrations-settings-card.js';
@@ -72,6 +73,8 @@ export function SettingsPage() {
       </p>
 
       {error ? <p className="mt-3 text-[13px] text-danger">{error}</p> : null}
+
+      {!organization ? <ModuleSkeleton className="mt-4 h-24" /> : null}
 
       <SettingsSection title="Organization">
         <p className="text-[13px] text-fg-secondary">

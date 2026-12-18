@@ -1,4 +1,5 @@
 import { FormEvent, useEffect, useState } from 'react';
+import { CardSkeleton } from '../components/page-skeleton.js';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import type { AccountRecord, CandidateListItem, JobRecord, SubmissionRecord } from '@qrew/types';
 import { MODULE_KEYS } from '@qrew/types';
@@ -106,7 +107,7 @@ export function JobDetailPage() {
   }
 
   if (!job && !error) {
-    return <div className="h-40 animate-pulse rounded-[16px] border border-border bg-surface" />;
+    return <CardSkeleton />;
   }
   if (!job) {
     return <p className="text-[13px] text-danger">{error}</p>;

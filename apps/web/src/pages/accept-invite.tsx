@@ -1,4 +1,5 @@
 import { FormEvent, useEffect, useState } from 'react';
+import { ModuleSkeleton } from '../components/page-skeleton.js';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { ApiClientError } from '@qrew/api-client';
 import type { InvitationPreview } from '@qrew/types';
@@ -79,7 +80,7 @@ export function AcceptInvitePage() {
         <h1 className="text-[22px] font-semibold text-fg">Accept invitation</h1>
 
         {loading ? (
-          <div className="mt-4 h-24 animate-pulse rounded-[10px] bg-canvas" />
+          <ModuleSkeleton className="mt-4 h-24 rounded-[10px]" />
         ) : preview ? (
           <form onSubmit={onSubmit}>
             <p className="mt-1 text-[13px] text-fg-secondary">

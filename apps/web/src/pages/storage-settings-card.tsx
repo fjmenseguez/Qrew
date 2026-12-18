@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { ModuleSkeleton } from '../components/page-skeleton.js';
 import { ApiClientError } from '@qrew/api-client';
 import { PERMISSIONS, STORAGE_PROVIDERS, type StorageConfigRecord, type StorageProviderKey, type StorageTestResult } from '@qrew/types';
 import { Button } from '@qrew/ui';
@@ -206,8 +207,8 @@ export function StorageSettingsCard() {
 
       {loading ? (
         <div className="mt-4 space-y-2" aria-busy="true" aria-label="Loading file storage">
-          <div className="h-9 w-full animate-pulse rounded-[10px] bg-muted" />
-          <div className="h-9 w-full animate-pulse rounded-[10px] bg-muted" />
+          <ModuleSkeleton className="h-9 w-full rounded-[10px]" />
+          <ModuleSkeleton className="h-9 w-full rounded-[10px]" />
         </div>
       ) : null}
 

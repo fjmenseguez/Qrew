@@ -1,4 +1,5 @@
 import { FormEvent, useEffect, useState } from 'react';
+import { CardSkeleton, ModuleSkeleton } from '../components/page-skeleton.js';
 import { Link, useParams } from 'react-router-dom';
 import type { PublicCareersJob, PublicCareersResponse } from '@qrew/types';
 import { ApiClientError } from '@qrew/api-client';
@@ -41,7 +42,7 @@ export function PublicCareersPage() {
             {error}
           </p>
         ) : !data ? (
-          <div className="mt-6 h-32 animate-pulse rounded-[16px] border border-border bg-surface" />
+          <ModuleSkeleton className="mt-6 h-32" />
         ) : data.jobs.length === 0 ? (
           <div className="mt-6 rounded-[16px] border border-border bg-surface p-8 text-center text-[13px] text-fg-secondary">
             No open positions published right now.
@@ -134,7 +135,7 @@ export function PublicJobDetailPage() {
             {error}
           </p>
         ) : !job ? (
-          <div className="mt-6 h-40 animate-pulse rounded-[16px] border border-border bg-surface" />
+          <CardSkeleton className="mt-6 h-40" />
         ) : (
           <>
             <article className="mt-4 rounded-[16px] border border-border bg-surface p-6">

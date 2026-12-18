@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { TableSkeleton } from '../components/page-skeleton.js';
 import { Link } from 'react-router-dom';
 import type { AllocationRecord } from '@qrew/types';
 import { ApiClientError } from '@qrew/api-client';
@@ -33,7 +34,7 @@ export function StaffingAllocationsPage() {
           All allocations {rows ? `(${rows.length})` : ''}
         </div>
         {!rows ? (
-          <div className="h-24 animate-pulse bg-muted" />
+          <TableSkeleton />
         ) : rows.length === 0 ? (
           <p className="px-5 py-10 text-center text-[13px] text-fg-secondary">No allocations yet. Match people from a request.</p>
         ) : (

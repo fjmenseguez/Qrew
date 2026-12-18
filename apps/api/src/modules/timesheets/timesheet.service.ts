@@ -8,6 +8,7 @@ import {
   type OrganizationHolidayRecord,
   type TimesheetEntryRecord,
   type TimesheetListItem,
+  type TimesheetAccountCapacity,
   type TimesheetMonthGrid,
   type TimesheetMonthSummary,
   type TimesheetOptions,
@@ -26,6 +27,7 @@ import { DomainEventService } from '../events/domain-event.service.js';
 import { holidaySourceCountries, normalizeCountryList } from './holiday-country.js';
 import { matchesHoursCell } from './timesheet-entries.js';
 import {
+  accountTargetMinutes,
   clampHoursPerWorkday,
   countWorkingDays,
   isoDateUtc,
@@ -270,7 +272,7 @@ export class TimesheetService {
       targetTalentId
         ? this.prisma.talentProfile.findFirst({
             where: { id: targetTalentId, organizationId: context.organizationId, deletedAt: null },
-            select: { timesheetCopyLastWeek: true, holidayCalendarId: true },
+            select: { timesheetCopyLastWeek: true, holidayCalendarId: true, hoursPerWorkday: true },
           })
         : Promise.resolve(null),
     ]);
@@ -323,6 +325,7 @@ export class TimesheetService {
       copyLastWeek: talentPrefs?.timesheetCopyLastWeek ?? false,
       holidayCalendarId: talentPrefs?.holidayCalendarId ?? null,
       holidayCalendars,
+      hoursPerWorkday: clampHoursPerWorkday(talentPrefs?.hoursPerWorkday),
     };
   }
 
@@ -533,9 +536,13 @@ export class TimesheetService {
     context: RequestContext,
     talentProfileId: string,
     month: string,
-  ): Promise<{ summary: TimesheetMonthSummary; grid: TimesheetMonthGrid }> {
+  ): Promise<{
+    summary: TimesheetMonthSummary;
+    grid: TimesheetMonthGrid;
+    accountCapacities: TimesheetAccountCapacity[];
+  }> {
     const bundle = await this.loadMonthBundle(context, talentProfileId, month);
-    return { summary: bundle.summary, grid: bundle.grid };
+    return { summary: bundle.summary, grid: bundle.grid, accountCapacities: bundle.accountCapacities };
   }
 
   private async loadMonthBundle(context: RequestContext, talentProfileIdRaw: string, monthRaw: string) {
@@ -566,7 +573,7 @@ export class TimesheetService {
     const monthEnd = new Date(Date.UTC(year, monthIndex + 1, 0));
     const month = monthRaw.trim();
 
-    const [profile, holidays, entries, sheets] = await Promise.all([
+    const [profile, holidays, entries, sheets, allocations] = await Promise.all([
       this.prisma.talentProfile.findFirst({
         where: { id: talentProfileId, organizationId: context.organizationId, deletedAt: null },
         select: { hoursPerWorkday: true },
@@ -577,7 +584,12 @@ export class TimesheetService {
           workDate: { gte: monthStart, lte: monthEnd },
           timesheet: { organizationId: context.organizationId, talentProfileId },
         },
-        select: { workDate: true, minutes: true, description: true },
+        select: {
+          workDate: true,
+          minutes: true,
+          description: true,
+          project: { select: { account: { select: { id: true, name: true } } } },
+        },
       }),
       this.prisma.timesheet.findMany({
         where: {
@@ -587,6 +599,20 @@ export class TimesheetService {
           periodStart: { lte: monthEnd },
         },
         select: { id: true, periodStart: true, periodEnd: true },
+      }),
+      this.prisma.allocation.findMany({
+        where: {
+          organizationId: context.organizationId,
+          talentProfileId,
+          status: 'ACTIVE',
+          startDate: { lte: monthEnd },
+          OR: [{ endDate: null }, { endDate: { gte: monthStart } }],
+          projectId: { not: null },
+        },
+        select: {
+          percent: true,
+          project: { select: { account: { select: { id: true, name: true } } } },
+        },
       }),
     ]);
 
@@ -623,6 +649,46 @@ export class TimesheetService {
       });
     }
 
+    const percentByAccount = new Map<string, { accountId: string | null; accountName: string; percent: number }>();
+    for (const alloc of allocations) {
+      const accountId = alloc.project?.account?.id ?? null;
+      const accountName = alloc.project?.account?.name ?? 'Unassigned account';
+      const key = accountId ?? accountName;
+      const existing = percentByAccount.get(key);
+      percentByAccount.set(key, {
+        accountId,
+        accountName,
+        percent: (existing?.percent ?? 0) + alloc.percent,
+      });
+    }
+    const loggedByAccount = new Map<string, number>();
+    for (const entry of entries) {
+      const accountId = entry.project?.account?.id ?? null;
+      const accountName = entry.project?.account?.name ?? 'Unassigned account';
+      const key = accountId ?? accountName;
+      if (!percentByAccount.has(key) && !entry.project?.account) {
+        continue;
+      }
+      if (!percentByAccount.has(key)) {
+        percentByAccount.set(key, { accountId, accountName, percent: 0 });
+      }
+      loggedByAccount.set(key, (loggedByAccount.get(key) ?? 0) + entry.minutes);
+    }
+    const accountCapacities: TimesheetAccountCapacity[] = [...percentByAccount.entries()]
+      .map(([key, row]) => {
+        const accountTarget = accountTargetMinutes(targetMinutes, row.percent);
+        const accountLogged = loggedByAccount.get(key) ?? 0;
+        return {
+          accountId: row.accountId,
+          accountName: row.accountName,
+          allocationPercent: row.percent,
+          targetMinutes: accountTarget,
+          loggedMinutes: accountLogged,
+          remainingMinutes: Math.max(0, accountTarget - accountLogged),
+        };
+      })
+      .sort((a, b) => a.accountName.localeCompare(b.accountName));
+
     return {
       summary: {
         month,
@@ -634,6 +700,7 @@ export class TimesheetService {
         remainingMinutes: Math.max(0, targetMinutes - loggedMinutes),
       } satisfies TimesheetMonthSummary,
       grid: { month, talentProfileId, days } satisfies TimesheetMonthGrid,
+      accountCapacities,
     };
   }
 
@@ -1743,7 +1810,7 @@ export class TimesheetService {
           description: true,
           billable: true,
           locked: true,
-          project: { select: { name: true } },
+          project: { select: { name: true, account: { select: { id: true, name: true } } } },
         },
       },
     };
@@ -1799,7 +1866,7 @@ export class TimesheetService {
       description: string | null;
       billable: boolean;
       locked: boolean;
-      project: { name: string } | null;
+      project: { name: string; account: { id: string; name: string } | null } | null;
     }>;
     history: Array<{ id: string; action: string; note: string | null; actorUserId: string | null; createdAt: Date }>;
   }): TimesheetRecord {
@@ -1813,6 +1880,8 @@ export class TimesheetService {
         workDate: this.isoDate(item.workDate) ?? '',
         projectId: item.projectId,
         projectName: item.project?.name ?? null,
+        accountId: item.project?.account?.id ?? null,
+        accountName: item.project?.account?.name ?? null,
         minutes: item.minutes,
         description: item.description,
         billable: item.billable,

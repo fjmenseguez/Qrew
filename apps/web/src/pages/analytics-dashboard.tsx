@@ -1,4 +1,5 @@
 import { FormEvent, useEffect, useState } from 'react';
+import { ModuleSkeleton } from '../components/page-skeleton.js';
 import { Navigate, useParams } from 'react-router-dom';
 import type { AnalyticsDashboard, AnalyticsMetricDefinition } from '@qrew/types';
 import { FEATURE_KEYS, PERMISSIONS } from '@qrew/types';
@@ -113,7 +114,7 @@ export function AnalyticsDashboardPage() {
       {loading ? (
         <div className="mt-4 grid grid-cols-2 gap-3 xl:grid-cols-3">
           {Array.from({ length: 6 }).map((_, index) => (
-            <div key={index} className="h-[92px] animate-pulse rounded-[16px] border border-border bg-surface" />
+            <ModuleSkeleton key={index} className="h-[92px]" />
           ))}
         </div>
       ) : null}

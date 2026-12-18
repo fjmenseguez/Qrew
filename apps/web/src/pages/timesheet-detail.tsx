@@ -1,6 +1,7 @@
 import { FormEvent, useEffect, useMemo, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import type {
+  TimesheetAccountCapacity,
   TimesheetMonthGrid,
   TimesheetMonthSummary,
   TimesheetProjectOption,
@@ -11,7 +12,9 @@ import { FEATURE_KEYS, PERMISSIONS } from '@qrew/types';
 import { ApiClientError } from '@qrew/api-client';
 import { Button } from '@qrew/ui';
 import { ChevronLeft, ChevronRight } from 'lucide-react';
+import { ModuleSkeleton } from '../components/page-skeleton.js';
 import { api } from '../lib/api.js';
+import { accountTargetMinutes, countWorkingDays, periodTargetMinutes } from '../lib/timesheet-capacity.js';
 import { useSession } from '../lib/session.js';
 
 const DAY_LABELS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
@@ -109,8 +112,47 @@ function formatHours(minutes: number): string {
   return Number.isInteger(hours) ? `${hours}h` : `${hours.toFixed(1)}h`;
 }
 
-function ModuleSkeleton({ className }: { className: string }) {
-  return <div className={`animate-pulse rounded-[16px] border border-border bg-surface ${className}`} />;
+function CapacityCard({
+  title,
+  subtitle,
+  loggedMinutes,
+  remainingMinutes,
+  targetMinutes,
+}: {
+  title: string;
+  subtitle: string;
+  loggedMinutes: number;
+  remainingMinutes: number;
+  targetMinutes: number;
+}) {
+  const pct = targetMinutes > 0 ? Math.min(100, Math.round((loggedMinutes / targetMinutes) * 100)) : 0;
+  return (
+    <article className="rounded-[16px] border border-border bg-surface p-4">
+      <div className="flex flex-wrap items-center justify-between gap-4">
+        <div>
+          <p className="text-[12px] font-medium uppercase tracking-wide text-fg-muted">{title}</p>
+          <p className="mt-1 text-[13px] text-fg-secondary">{subtitle}</p>
+        </div>
+        <div className="flex items-center gap-6 text-right">
+          <div>
+            <p className="text-[12px] text-fg-muted">Logged</p>
+            <p className="text-[20px] font-semibold text-fg">{formatHours(loggedMinutes)}</p>
+          </div>
+          <div>
+            <p className="text-[12px] text-fg-muted">Remaining</p>
+            <p
+              className={`text-[20px] font-semibold ${remainingMinutes === 0 ? 'text-success' : 'text-brand'}`}
+            >
+              {formatHours(remainingMinutes)}
+            </p>
+          </div>
+        </div>
+      </div>
+      <div className="mt-3 h-2 w-full overflow-hidden rounded-full bg-muted">
+        <div className="h-full rounded-full bg-brand transition-all" style={{ width: `${pct}%` }} />
+      </div>
+    </article>
+  );
 }
 
 function formatMonthLabel(ym: string): string {
@@ -138,7 +180,9 @@ export function TimesheetDetailPage() {
   const [sheet, setSheet] = useState<TimesheetRecord | null>(null);
   const [monthSummary, setMonthSummary] = useState<TimesheetMonthSummary | null>(null);
   const [monthGrid, setMonthGrid] = useState<TimesheetMonthGrid | null>(null);
+  const [monthAccountCapacities, setMonthAccountCapacities] = useState<TimesheetAccountCapacity[]>([]);
   const [projects, setProjects] = useState<TimesheetProjectOption[]>([]);
+  const [hoursPerWorkday, setHoursPerWorkday] = useState(8);
   const [basicItems, setBasicItems] = useState<string[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
@@ -169,10 +213,12 @@ export function TimesheetDetailPage() {
       const view = await api.getTimesheetMonthView(nextSheet.talentProfileId, ym);
       setMonthSummary(view.summary);
       setMonthGrid(view.grid);
+      setMonthAccountCapacities(view.accountCapacities ?? []);
       setMonthStale(false);
     } catch {
       setMonthSummary(null);
       setMonthGrid(null);
+      setMonthAccountCapacities([]);
     } finally {
       setMonthStale(false);
       setMonthLoading(false);
@@ -191,6 +237,7 @@ export function TimesheetDetailPage() {
     setOptionsLoading(true);
     setMonthSummary(null);
     setMonthGrid(null);
+    setMonthAccountCapacities([]);
     setMonthStale(true);
     try {
       const loaded = await api.getTimesheet(id);
@@ -205,6 +252,7 @@ export function TimesheetDetailPage() {
       setProjects(opts.projects);
       setBasicItems(opts.basicItems);
       setCopyLastWeek(opts.copyLastWeek);
+      setHoursPerWorkday(opts.hoursPerWorkday ?? 8);
     } catch (cause) {
       setError(cause instanceof ApiClientError ? cause.message : 'Unable to load timesheet.');
     } finally {
@@ -241,6 +289,68 @@ export function TimesheetDetailPage() {
       return { label, date, dayNum: date.slice(8, 10) };
     });
   }, [sheet]);
+
+  const weekCapacity = useMemo(() => {
+    if (!sheet) {
+      return null;
+    }
+    const holidays = [...new Set(sheet.entries.filter((entry) => entry.locked).map((entry) => entry.workDate))];
+    const workingDays = countWorkingDays(sheet.periodStart, sheet.periodEnd, holidays);
+    const targetMinutes = periodTargetMinutes(workingDays, hoursPerWorkday);
+    const loggedMinutes = sheet.totalMinutes;
+    return {
+      workingDays,
+      hoursPerWorkday,
+      targetMinutes,
+      loggedMinutes,
+      remainingMinutes: Math.max(0, targetMinutes - loggedMinutes),
+    };
+  }, [sheet, hoursPerWorkday]);
+
+  const weekAccountCapacities = useMemo(() => {
+    if (!sheet || !weekCapacity) {
+      return [];
+    }
+    const groups = new Map<
+      string,
+      { accountId: string | null; accountName: string; percent: number; projectIds: Set<string> }
+    >();
+    for (const project of projects) {
+      if (project.allocationPercent == null) {
+        continue;
+      }
+      const accountName = project.accountName?.trim() || 'Unassigned account';
+      const key = accountName;
+      const existing = groups.get(key);
+      if (existing) {
+        existing.percent += project.allocationPercent;
+        existing.projectIds.add(project.id);
+      } else {
+        groups.set(key, {
+          accountId: null,
+          accountName,
+          percent: project.allocationPercent,
+          projectIds: new Set([project.id]),
+        });
+      }
+    }
+    return [...groups.values()]
+      .map((row) => {
+        const targetMinutes = accountTargetMinutes(weekCapacity.targetMinutes, row.percent);
+        const loggedMinutes = sheet.entries
+          .filter((entry) => entry.projectId && row.projectIds.has(entry.projectId))
+          .reduce((sum, entry) => sum + entry.minutes, 0);
+        return {
+          accountId: row.accountId,
+          accountName: row.accountName,
+          allocationPercent: row.percent,
+          targetMinutes,
+          loggedMinutes,
+          remainingMinutes: Math.max(0, targetMinutes - loggedMinutes),
+        } satisfies TimesheetAccountCapacity;
+      })
+      .sort((a, b) => a.accountName.localeCompare(b.accountName));
+  }, [sheet, projects, weekCapacity]);
 
   const projectMap = useMemo(() => {
     const map = new Map<string, string>();
@@ -481,10 +591,6 @@ export function TimesheetDetailPage() {
 
   const editable = sheet.status === 'DRAFT' || sheet.status === 'REJECTED' || canAdminEdit;
   const isNormalDraft = sheet.status === 'DRAFT' || sheet.status === 'REJECTED';
-  const monthPct =
-    monthSummary && monthSummary.targetMinutes > 0
-      ? Math.min(100, Math.round((monthSummary.loggedMinutes / monthSummary.targetMinutes) * 100))
-      : 0;
   const dayEntries = sheet.entries.filter((e) => e.workDate === selectedDay);
 
   async function onQuickWeek() {
@@ -765,6 +871,32 @@ export function TimesheetDetailPage() {
         </p>
       ) : null}
 
+      {viewMode !== 'month' && weekCapacity ? (
+        <div className="mt-4 space-y-3">
+          <CapacityCard
+            title={`Weekly capacity · ${sheet.periodStart} – ${sheet.periodEnd}`}
+            subtitle={`${weekCapacity.workingDays} working days · ${weekCapacity.hoursPerWorkday}h / day · ${formatHours(weekCapacity.targetMinutes)} target`}
+            loggedMinutes={weekCapacity.loggedMinutes}
+            remainingMinutes={weekCapacity.remainingMinutes}
+            targetMinutes={weekCapacity.targetMinutes}
+          />
+          {weekAccountCapacities.length > 0 ? (
+            <div className="grid gap-3 md:grid-cols-2">
+              {weekAccountCapacities.map((row) => (
+                <CapacityCard
+                  key={row.accountName}
+                  title={`Account capacity · ${row.accountName}`}
+                  subtitle={`${row.allocationPercent}% allocation · ${formatHours(row.targetMinutes)} target`}
+                  loggedMinutes={row.loggedMinutes}
+                  remainingMinutes={row.remainingMinutes}
+                  targetMinutes={row.targetMinutes}
+                />
+              ))}
+            </div>
+          ) : null}
+        </div>
+      ) : null}
+
       {projects.length === 0 ? (
         <p className="mt-3 rounded-[12px] border border-border bg-surface px-4 py-2.5 text-[13px] text-fg-secondary">
           No projects assigned yet. You can log hours under basic items (e.g. {basicItems.slice(0, 3).join(', ')}).
@@ -776,38 +908,29 @@ export function TimesheetDetailPage() {
           {monthLoading && !monthSummary ? (
             <ModuleSkeleton className="h-28" />
           ) : monthSummary ? (
-            <article className="rounded-[16px] border border-border bg-surface p-4">
-              <div className="flex flex-wrap items-center justify-between gap-4">
-                <div>
-                  <p className="text-[12px] font-medium uppercase tracking-wide text-fg-muted">
-                    Monthly capacity · {formatMonthLabel(monthSummary.month)}
-                  </p>
-                  <p className="mt-1 text-[13px] text-fg-secondary">
-                    {monthSummary.workingDays} working days · {monthSummary.hoursPerWorkday}h / day ·{' '}
-                    {formatHours(monthSummary.targetMinutes)} target
-                  </p>
+            <>
+              <CapacityCard
+                title={`Monthly capacity · ${formatMonthLabel(monthSummary.month)}`}
+                subtitle={`${monthSummary.workingDays} working days · ${monthSummary.hoursPerWorkday}h / day · ${formatHours(monthSummary.targetMinutes)} target`}
+                loggedMinutes={monthSummary.loggedMinutes}
+                remainingMinutes={monthSummary.remainingMinutes}
+                targetMinutes={monthSummary.targetMinutes}
+              />
+              {monthAccountCapacities.length > 0 ? (
+                <div className="grid gap-3 md:grid-cols-2">
+                  {monthAccountCapacities.map((row) => (
+                    <CapacityCard
+                      key={row.accountId ?? row.accountName}
+                      title={`Account capacity · ${row.accountName}`}
+                      subtitle={`${row.allocationPercent}% allocation · ${formatHours(row.targetMinutes)} target`}
+                      loggedMinutes={row.loggedMinutes}
+                      remainingMinutes={row.remainingMinutes}
+                      targetMinutes={row.targetMinutes}
+                    />
+                  ))}
                 </div>
-                <div className="flex items-center gap-6 text-right">
-                  <div>
-                    <p className="text-[12px] text-fg-muted">Logged</p>
-                    <p className="text-[20px] font-semibold text-fg">{formatHours(monthSummary.loggedMinutes)}</p>
-                  </div>
-                  <div>
-                    <p className="text-[12px] text-fg-muted">Remaining in month</p>
-                    <p
-                      className={`text-[20px] font-semibold ${
-                        monthSummary.remainingMinutes === 0 ? 'text-success' : 'text-brand'
-                      }`}
-                    >
-                      {formatHours(monthSummary.remainingMinutes)}
-                    </p>
-                  </div>
-                </div>
-              </div>
-              <div className="mt-3 h-2 w-full overflow-hidden rounded-full bg-muted">
-                <div className="h-full rounded-full bg-brand transition-all" style={{ width: `${monthPct}%` }} />
-              </div>
-            </article>
+              ) : null}
+            </>
           ) : null}
         <article className="rounded-[16px] border border-border bg-surface p-5">
           <div className="mb-3 flex items-center justify-between">
@@ -817,7 +940,7 @@ export function TimesheetDetailPage() {
             <p className="text-[12px] text-fg-muted">Click any day to jump to that week</p>
           </div>
           {monthLoading || !monthGrid ? (
-            <div className="h-48 animate-pulse rounded-[12px] bg-muted" />
+            <ModuleSkeleton className="h-48" />
           ) : (
             <div className="grid grid-cols-7 gap-2">
               {DAY_LABELS.map((lbl) => (
@@ -1034,7 +1157,7 @@ export function TimesheetDetailPage() {
           </table>
 
           {editable && optionsLoading ? (
-            <div className="h-12 animate-pulse border-t border-border bg-muted" />
+            <ModuleSkeleton className="h-12 rounded-none border-0 border-t" />
           ) : null}
           {editable && !optionsLoading && (projects.length > 0 || basicItems.length > 0) ? (
             <div className="flex flex-wrap items-center gap-2 border-t border-border px-4 py-3">

@@ -66,20 +66,30 @@ const prismaCli = require.resolve('prisma/package.json').replace(/package\.json$
 
 function run(cliArgs) {
   return new Promise((resolvePromise, reject) => {
-    let output = '';
+    let tail = '';
+    let sawMismatch = false;
+    let sawVerifyFailed = false;
+    const scan = (text) => {
+      const window = `${tail}${text}`;
+      if (/mismatch:/i.test(window)) {
+        sawMismatch = true;
+      }
+      if (/SCHEMA_VERIFICATION_FAILED/i.test(window)) {
+        sawVerifyFailed = true;
+      }
+      tail = window.slice(-80);
+    };
     const child = spawn(process.execPath, [prismaCli, ...cliArgs], {
       cwd: apiRoot,
       stdio: ['inherit', 'pipe', 'pipe'],
       env: process.env,
     });
     child.stdout?.on('data', (chunk) => {
-      const text = chunk.toString();
-      output += text;
+      scan(chunk.toString());
       process.stdout.write(chunk);
     });
     child.stderr?.on('data', (chunk) => {
-      const text = chunk.toString();
-      output += text;
+      scan(chunk.toString());
       process.stderr.write(chunk);
     });
     child.on('error', reject);
@@ -88,13 +98,9 @@ function run(cliArgs) {
         reject(new Error(`prisma ${cliArgs.join(' ')} interrupted (${signal})`));
         return;
       }
-      resolvePromise({ code: code ?? 1, output });
+      resolvePromise({ code: code ?? 1, sawMismatch, sawVerifyFailed });
     });
   });
-}
-
-function schemaDoesNotMatch(output) {
-  return /SCHEMA_VERIFICATION_FAILED|does not satisfy contract/i.test(output);
 }
 
 async function migrateDeploy() {
@@ -104,10 +110,10 @@ async function migrateDeploy() {
     process.exit(migrated.code);
   }
 
-  if (schemaDoesNotMatch(signed.output)) {
+  if (signed.sawMismatch) {
     const dbName = databaseNameFromUrl(process.env.DATABASE_URL ?? '');
     console.warn(
-      `[prisma] live schema does not match the contract; reconciling with db update (confirm ${dbName}).`,
+      `[prisma] existing database differs from the contract; reconciling with db update (confirm ${dbName}).`,
     );
     const updated = await run([
       'db',

@@ -356,6 +356,7 @@ model Candidate {
   currency                 String?
   availability             String?
   source                   String?
+  externalId               String?         @map("external_id")
   ownerUserId              String?         @map("owner_user_id") @db.Uuid
   status                   CandidateStatus @default(ACTIVE)
   createdAt                DateTime        @default(now()) @map("created_at") @db.Timestamptz(6)
@@ -373,6 +374,7 @@ model Candidate {
   talentProfiles TalentProfile[]
 
   @@unique([organizationId, email])
+  @@unique([organizationId, externalId])
   @@index([organizationId, lastName])
   @@map("candidates")
 }
@@ -492,6 +494,7 @@ enum IntegrationProvider {
   HUMAND
   GOOGLE_SSO
   DISTIBOT
+  TARGET_RECRUIT
 }
 
 model OrganizationIntegration {
@@ -545,6 +548,7 @@ model Job {
   currency         String?
   ownerUserId      String?        @map("owner_user_id") @db.Uuid
   accountId        String?        @map("account_id") @db.Uuid
+  externalId       String?        @map("external_id")
   priority         String         @default("NORMAL")
   isPublished      Boolean        @default(false) @map("is_published")
   publishedAt      DateTime?      @map("published_at") @db.Timestamptz(6)
@@ -562,6 +566,7 @@ model Job {
 
   @@index([organizationId, status])
   @@index([accountId])
+  @@unique([organizationId, externalId])
   @@map("jobs")
 }
 

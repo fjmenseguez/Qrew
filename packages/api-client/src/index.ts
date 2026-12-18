@@ -13,6 +13,7 @@ import type {
   HolidayCalendarRecord,
   HumandImportResult,
   HumandSyncResult,
+  TargetRecruitSyncResult,
   IntegrationProviderKey,
   IntegrationRecord,
   IntegrationSaveInput,
@@ -291,6 +292,11 @@ export function createApiClient(baseUrl: string) {
       request<HumandSyncResult>('/integrations/HUMAND/sync', {
         method: 'POST',
         body: JSON.stringify(body),
+      }),
+    syncTargetRecruit: () =>
+      request<TargetRecruitSyncResult>('/integrations/TARGET_RECRUIT/sync', {
+        method: 'POST',
+        body: JSON.stringify({}),
       }),
     uploadResumeFile: (candidateId: string, file: File, isPrimary = false) => {
       const form = new FormData();

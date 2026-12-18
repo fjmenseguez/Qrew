@@ -1657,6 +1657,7 @@ export const INTEGRATION_PROVIDERS = {
   HUMAND: 'HUMAND',
   GOOGLE_SSO: 'GOOGLE_SSO',
   DISTIBOT: 'DISTIBOT',
+  TARGET_RECRUIT: 'TARGET_RECRUIT',
 } as const;
 
 export type IntegrationProviderKey = (typeof INTEGRATION_PROVIDERS)[keyof typeof INTEGRATION_PROVIDERS];
@@ -1695,6 +1696,18 @@ export interface HumandSyncResult {
   leaveDaysImported: number;
   affectedTimesheets: number;
   skipped: Array<{ email: string; reason: string }>;
+  timedOut: boolean;
+  message: string;
+}
+
+export interface TargetRecruitSyncResult {
+  ok: boolean;
+  organizationId: string;
+  jobsFetched: number;
+  jobsUpserted: number;
+  candidatesFetched: number;
+  candidatesUpserted: number;
+  skipped: Array<{ email?: string; externalId: string; reason: string }>;
   timedOut: boolean;
   message: string;
 }

@@ -1,0 +1,180 @@
+import { describe, expect, it } from 'vitest';
+import {
+  upsertTargetRecruitCandidate,
+  upsertTargetRecruitJob,
+  type TargetRecruitDb,
+} from './target-recruit-sync.js';
+import type { TargetRecruitCandidateDraft, TargetRecruitJobDraft } from './target-recruit-map.js';
+
+type JobRow = { id: string; organizationId: string; externalId: string; title: string; deletedAt: Date | null };
+type CandidateRow = {
+  id: string;
+  organizationId: string;
+  externalId: string | null;
+  email: string;
+  firstName: string;
+  deletedAt: Date | null;
+};
+type TalentRow = { id: string; organizationId: string; email: string; deletedAt: Date | null };
+
+function memoryDb(seed?: { jobs?: JobRow[]; candidates?: CandidateRow[]; talent?: TalentRow[] }): TargetRecruitDb & {
+  jobs: JobRow[];
+  candidates: CandidateRow[];
+} {
+  const jobs = seed?.jobs ?? [];
+  const candidates = seed?.candidates ?? [];
+  const talent = seed?.talent ?? [];
+  return {
+    jobs,
+    candidates,
+    job: {
+      findFirst: async ({ where }) =>
+        jobs.find(
+          (row) =>
+            row.organizationId === where.organizationId &&
+            row.externalId === where.externalId &&
+            row.deletedAt === where.deletedAt,
+        ) ?? null,
+      create: async ({ data }) => {
+        const row = data as JobRow;
+        jobs.push(row);
+        return { id: row.id };
+      },
+      update: async ({ where, data }) => {
+        const row = jobs.find((item) => item.id === where.id);
+        if (row) {
+          Object.assign(row, data);
+        }
+        return row;
+      },
+    },
+    candidate: {
+      findFirst: async ({ where }) => {
+        const org = where.organizationId as string;
+        return (
+          candidates.find((row) => {
+            if (row.organizationId !== org || row.deletedAt !== null) {
+              return false;
+            }
+            if (where.externalId) {
+              return row.externalId === where.externalId;
+            }
+            if (where.email) {
+              return row.email === where.email;
+            }
+            return false;
+          }) ?? null
+        );
+      },
+      create: async ({ data }) => {
+        const row = data as CandidateRow;
+        candidates.push({ ...row, deletedAt: null });
+        return { id: row.id };
+      },
+      update: async ({ where, data }) => {
+        const row = candidates.find((item) => item.id === where.id);
+        if (row) {
+          Object.assign(row, data);
+        }
+        return row;
+      },
+    },
+    talentProfile: {
+      findFirst: async ({ where }) =>
+        talent.find(
+          (row) =>
+            row.organizationId === where.organizationId &&
+            row.email === where.email &&
+            row.deletedAt === where.deletedAt,
+        ) ?? null,
+    },
+  };
+}
+
+const job: TargetRecruitJobDraft = {
+  externalId: 'a0Jjob1',
+  title: 'Backend Engineer',
+  description: null,
+  status: 'OPEN',
+  employmentType: 'FULL_TIME',
+  openings: 1,
+  location: 'Remote',
+  compensationMin: null,
+  compensationMax: null,
+};
+
+const candidate: TargetRecruitCandidateDraft = {
+  externalId: '003cand1',
+  firstName: 'Maya',
+  lastName: 'Chen',
+  email: 'maya@example.test',
+  phone: null,
+  location: null,
+  currentTitle: 'Engineer',
+  linkedinUrl: null,
+  source: 'TARGET_RECRUIT',
+};
+
+describe('upsertTargetRecruitJob', () => {
+  it('creates then updates the same Salesforce Id (idempotent)', async () => {
+    const db = memoryDb();
+    await upsertTargetRecruitJob(db, 'org-a', 'actor', job);
+    await upsertTargetRecruitJob(db, 'org-a', 'actor', { ...job, title: 'Staff Engineer' });
+    expect(db.jobs).toHaveLength(1);
+    expect(db.jobs[0]?.title).toBe('Staff Engineer');
+    expect(db.jobs[0]?.externalId).toBe('a0Jjob1');
+  });
+
+  it('does not update another tenant job that shares the Salesforce Id', async () => {
+    const db = memoryDb({
+      jobs: [
+        {
+          id: 'job-b',
+          organizationId: 'org-b',
+          externalId: 'a0Jjob1',
+          title: 'Northstar Job',
+          deletedAt: null,
+        },
+      ],
+    });
+    await upsertTargetRecruitJob(db, 'org-a', 'actor', job);
+    expect(db.jobs).toHaveLength(2);
+    expect(db.jobs.find((row) => row.organizationId === 'org-b')?.title).toBe('Northstar Job');
+    expect(db.jobs.find((row) => row.organizationId === 'org-a')?.title).toBe('Backend Engineer');
+  });
+});
+
+describe('upsertTargetRecruitCandidate', () => {
+  it('upserts by Salesforce Id and skips Humand/talent employees', async () => {
+    const db = memoryDb({
+      talent: [{ id: 'tp1', organizationId: 'org-a', email: 'maya@example.test', deletedAt: null }],
+    });
+    expect(await upsertTargetRecruitCandidate(db, 'org-a', 'actor', candidate)).toBe('skipped-employee');
+    expect(db.candidates).toHaveLength(0);
+
+    const empty = memoryDb();
+    await upsertTargetRecruitCandidate(empty, 'org-a', 'actor', candidate);
+    await upsertTargetRecruitCandidate(empty, 'org-a', 'actor', { ...candidate, firstName: 'Maya Ann' });
+    expect(empty.candidates).toHaveLength(1);
+    expect(empty.candidates[0]?.firstName).toBe('Maya Ann');
+  });
+
+  it('cannot attach org B talent/candidates when syncing org A', async () => {
+    const db = memoryDb({
+      candidates: [
+        {
+          id: 'cand-b',
+          organizationId: 'org-b',
+          externalId: '003cand1',
+          email: 'maya@example.test',
+          firstName: 'Kept',
+          deletedAt: null,
+        },
+      ],
+      talent: [{ id: 'tp-b', organizationId: 'org-b', email: 'maya@example.test', deletedAt: null }],
+    });
+    expect(await upsertTargetRecruitCandidate(db, 'org-a', 'actor', candidate)).toBe('created');
+    expect(db.candidates.find((row) => row.id === 'cand-b')?.firstName).toBe('Kept');
+    expect(db.candidates.filter((row) => row.organizationId === 'org-a')).toHaveLength(1);
+  });
+});

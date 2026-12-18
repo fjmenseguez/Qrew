@@ -32,7 +32,7 @@ export class IntegrationsController {
       type: 'object',
       required: ['provider'],
       properties: {
-        provider: { type: 'string', enum: ['HUMAND', 'GOOGLE_SSO', 'DISTIBOT'] },
+        provider: { type: 'string', enum: ['HUMAND', 'GOOGLE_SSO', 'DISTIBOT', 'TARGET_RECRUIT'] },
         enabled: { type: 'boolean' },
         settings: { type: 'object' },
         secrets: { type: 'object' },
@@ -47,26 +47,31 @@ export class IntegrationsController {
 
   @Post(':provider/test')
   @RequirePermission(PERMISSIONS.SETTINGS_API_KEYS)
-  @ApiOperation({ summary: 'Test Humand, Google SSO, or DistiBot using the saved tenant credentials.' })
+  @ApiOperation({ summary: 'Test a saved tenant integration using stored credentials. Secrets are never returned.' })
   async test(@CurrentContext() context: RequestContext, @Param('provider') provider: string) {
     return { data: await this.integrations.test(context.organizationId, provider) };
   }
 
   @Post(':provider/sync')
   @RequirePermission(PERMISSIONS.SETTINGS_API_KEYS)
-  @ApiOperation({ summary: 'Pull Humand users and approved time-off into Talent and timesheets.' })
+  @ApiOperation({ summary: 'Run Humand employee/time-off sync or TargetRecruit jobs/candidates sync.' })
   async sync(
     @CurrentContext() context: RequestContext,
     @Param('provider') provider: string,
     @Body() body: { search?: string },
   ) {
-    if (provider !== 'HUMAND') {
-      throw validationError('Only the Humand integration supports sync.');
+    if (provider === 'HUMAND') {
+      return {
+        data: await this.integrations.syncHumand(context.organizationId, context.userId, {
+          search: typeof body?.search === 'string' ? body.search : undefined,
+        }),
+      };
     }
-    return {
-      data: await this.integrations.syncHumand(context.organizationId, context.userId, {
-        search: typeof body?.search === 'string' ? body.search : undefined,
-      }),
-    };
+    if (provider === 'TARGET_RECRUIT') {
+      return {
+        data: await this.integrations.syncTargetRecruit(context.organizationId, context.userId),
+      };
+    }
+    throw validationError('Only Humand and TargetRecruit support sync.');
   }
 }

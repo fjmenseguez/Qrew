@@ -7,6 +7,7 @@ import {
   type IntegrationRecord,
   type IntegrationSaveInput,
   type IntegrationTestResult,
+  type TargetRecruitSyncResult,
 } from '@qrew/types';
 import { validationError } from '../../common/app.exception.js';
 import { newId } from '../../common/ids.js';
@@ -23,6 +24,20 @@ import {
   timeOffIsStale,
   type HumandTalentDraft,
 } from './humand-map.js';
+import { TargetRecruitClient } from './target-recruit-client.js';
+import {
+  normalizeSalesforceInstanceUrl,
+  parseOasSummary,
+  redactSecret,
+} from './target-recruit-map.js';
+import {
+  fetchCandidates,
+  fetchJobs,
+  mapCandidateRecords,
+  mapJobRecords,
+  upsertTargetRecruitCandidate,
+  upsertTargetRecruitJob,
+} from './target-recruit-sync.js';
 
 const PROVIDERS = Object.values(INTEGRATION_PROVIDERS);
 
@@ -55,6 +70,9 @@ export class IntegrationsService {
       where: { organizationId_provider: { organizationId, provider: input.provider } },
     });
     const settings = this.mergeSettings(existing?.settings, input.settings);
+    if (input.provider === INTEGRATION_PROVIDERS.TARGET_RECRUIT && settings.instanceUrl?.trim()) {
+      settings.instanceUrl = normalizeSalesforceInstanceUrl(settings.instanceUrl);
+    }
     const nextSecrets = this.mergeSecrets(existing?.encryptedSecrets ?? '', input.secrets);
     const enabled = input.enabled ?? existing?.enabled ?? true;
 
@@ -124,12 +142,7 @@ export class IntegrationsService {
     }
     const testedAt = new Date().toISOString();
     try {
-      const message =
-        provider === INTEGRATION_PROVIDERS.GOOGLE_SSO
-          ? await this.testGoogleSso(organizationId)
-          : provider === INTEGRATION_PROVIDERS.HUMAND
-            ? await this.testHumand(organizationId)
-            : await this.testDistibot(organizationId);
+      const message = await this.testProvider(organizationId, provider);
       return { ok: true, testedAt, message };
     } catch (error) {
       return {
@@ -325,6 +338,166 @@ export class IntegrationsService {
     };
   }
 
+  async syncAllTargetRecruitTenants(): Promise<TargetRecruitSyncResult[]> {
+    const rows = await this.prisma.organizationIntegration.findMany({
+      where: { provider: INTEGRATION_PROVIDERS.TARGET_RECRUIT, enabled: true },
+      select: { organizationId: true },
+    });
+    const results: TargetRecruitSyncResult[] = [];
+    for (const row of rows) {
+      results.push(await this.syncTargetRecruit(row.organizationId, null));
+    }
+    return results;
+  }
+
+  async syncTargetRecruit(
+    organizationId: string,
+    actorUserId: string | null,
+  ): Promise<TargetRecruitSyncResult> {
+    const empty: TargetRecruitSyncResult = {
+      ok: false,
+      organizationId,
+      jobsFetched: 0,
+      jobsUpserted: 0,
+      candidatesFetched: 0,
+      candidatesUpserted: 0,
+      skipped: [],
+      timedOut: false,
+      message: '',
+    };
+    const row = await this.prisma.organizationIntegration.findUnique({
+      where: { organizationId_provider: { organizationId, provider: INTEGRATION_PROVIDERS.TARGET_RECRUIT } },
+    });
+    if (!row?.enabled) {
+      return { ...empty, message: 'TargetRecruit is not enabled for this organization.' };
+    }
+    const settings = this.asStringMap(row.settings);
+    const secrets = this.readSecrets(row.encryptedSecrets);
+    const apiKey = secrets.apiKey?.trim() || '';
+    if (!apiKey) {
+      return { ...empty, message: 'Save a Salesforce API key first.' };
+    }
+    let instanceUrl: string;
+    try {
+      instanceUrl = normalizeSalesforceInstanceUrl(settings.instanceUrl);
+    } catch (error) {
+      return { ...empty, message: error instanceof Error ? error.message : 'Invalid instance URL.' };
+    }
+    const client = new TargetRecruitClient(instanceUrl, apiKey, fetch, 15_000);
+    const summary = parseOasSummary(settings.oasSummary);
+    const deadline = Date.now() + 45_000;
+    const actor = actorUserId ?? row.updatedBy ?? row.createdBy ?? null;
+    const skipped: TargetRecruitSyncResult['skipped'] = [];
+    let jobsFetched = 0;
+    let jobsUpserted = 0;
+    let candidatesFetched = 0;
+    let candidatesUpserted = 0;
+    let timedOut = false;
+
+    try {
+      try {
+        const jobs = await fetchJobs(client, summary, deadline);
+        jobsFetched = jobs.fetched;
+        timedOut = jobs.timedOut;
+        for (const draft of mapJobRecords(jobs.records)) {
+          if (Date.now() > deadline) {
+            timedOut = true;
+            break;
+          }
+          await upsertTargetRecruitJob(this.prisma as never, organizationId, actor, draft);
+          jobsUpserted += 1;
+        }
+      } catch (error) {
+        skipped.push({
+          externalId: 'TR1__Job__c',
+          reason: redactSecret(error instanceof Error ? error.message : 'Job query failed.', apiKey),
+        });
+      }
+
+      if (!timedOut) {
+        try {
+          const people = await fetchCandidates(client, summary, deadline);
+          candidatesFetched = people.fetched;
+          timedOut = timedOut || people.timedOut;
+          for (const draft of mapCandidateRecords(people.records)) {
+            if (Date.now() > deadline) {
+              timedOut = true;
+              break;
+            }
+            const result = await upsertTargetRecruitCandidate(this.prisma as never, organizationId, actor, draft);
+            if (result === 'skipped-employee') {
+              skipped.push({
+                email: draft.email,
+                externalId: draft.externalId,
+                reason: 'Skipped: email matches an existing employee/talent profile (Humand).',
+              });
+              continue;
+            }
+            candidatesUpserted += 1;
+          }
+        } catch (error) {
+          skipped.push({
+            externalId: 'Contact',
+            reason: redactSecret(error instanceof Error ? error.message : 'Contact query failed.', apiKey),
+          });
+        }
+      }
+
+      await this.prisma.organizationIntegration.update({
+        where: { id: row.id },
+        data: {
+          settings: {
+            ...settings,
+            instanceUrl,
+            lastSyncAt: new Date().toISOString(),
+            lastSyncMessage: timedOut
+              ? 'Partial sync: hit the 45s function budget. The next run continues.'
+              : `Synced ${jobsUpserted} job(s) and ${candidatesUpserted} candidate(s).`,
+          },
+        },
+      });
+    } catch (error) {
+      const message = redactSecret(
+        error instanceof Error ? error.message : 'TargetRecruit sync failed.',
+        apiKey,
+      );
+      return {
+        ...empty,
+        skipped,
+        jobsFetched,
+        jobsUpserted,
+        candidatesFetched,
+        candidatesUpserted,
+        message,
+      };
+    }
+
+    const message = timedOut
+      ? `Partial TargetRecruit sync (${jobsUpserted} jobs, ${candidatesUpserted} candidates) before the time budget.`
+      : `TargetRecruit synced ${jobsUpserted} job(s) and ${candidatesUpserted} candidate(s).`;
+
+    await this.audit.record({
+      organizationId,
+      actorUserId: actor,
+      action: 'TargetRecruitSynced',
+      resourceType: 'integration',
+      resourceId: row.id,
+      metadata: { jobsUpserted, candidatesUpserted, timedOut },
+    });
+
+    return {
+      ok: true,
+      organizationId,
+      jobsFetched,
+      jobsUpserted,
+      candidatesFetched,
+      candidatesUpserted,
+      skipped: skipped.slice(0, 50),
+      timedOut,
+      message,
+    };
+  }
+
   private async upsertHumandTalent(
     organizationId: string,
     actorUserId: string | null,
@@ -477,6 +650,53 @@ export class IntegrationsService {
       body: JSON.stringify({ text }),
     });
     return response.ok;
+  }
+
+  private async testProvider(organizationId: string, provider: IntegrationProviderKey): Promise<string> {
+    if (provider === INTEGRATION_PROVIDERS.GOOGLE_SSO) {
+      return this.testGoogleSso(organizationId);
+    }
+    if (provider === INTEGRATION_PROVIDERS.HUMAND) {
+      return this.testHumand(organizationId);
+    }
+    if (provider === INTEGRATION_PROVIDERS.DISTIBOT) {
+      return this.testDistibot(organizationId);
+    }
+    return this.testTargetRecruit(organizationId);
+  }
+
+  private async testTargetRecruit(organizationId: string): Promise<string> {
+    const row = await this.requireRow(organizationId, INTEGRATION_PROVIDERS.TARGET_RECRUIT);
+    const settings = this.asStringMap(row.settings);
+    const secrets = this.readSecrets(row.encryptedSecrets);
+    const apiKey = secrets.apiKey?.trim() || '';
+    if (!apiKey) {
+      throw new Error('Save a Salesforce API key first.');
+    }
+    const instanceUrl = normalizeSalesforceInstanceUrl(settings.instanceUrl);
+    const client = new TargetRecruitClient(instanceUrl, apiKey, fetch, 6_000);
+    try {
+      const summary = await client.fetchOasSummary();
+      await this.prisma.organizationIntegration.update({
+        where: { id: row.id },
+        data: {
+          settings: {
+            ...settings,
+            instanceUrl,
+            oasSummary: JSON.stringify(summary),
+            oasFetchedAt: summary.fetchedAt,
+          },
+        },
+      });
+      return `Salesforce OAS ok at ${instanceUrl} (${summary.paths.length} path(s), ${summary.objects.length} object(s)).`;
+    } catch (oasError) {
+      const oasMessage = oasError instanceof Error ? oasError.message : 'OAS unavailable.';
+      if (/rejected the API key/i.test(oasMessage)) {
+        throw oasError;
+      }
+      await client.queryOrganization();
+      return `Salesforce REST query ok at ${instanceUrl} (OAS not enabled).`;
+    }
   }
 
   private async testGoogleSso(organizationId: string): Promise<string> {

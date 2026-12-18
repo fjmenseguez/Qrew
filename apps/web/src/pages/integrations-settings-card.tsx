@@ -4,6 +4,7 @@ import {
   INTEGRATION_PROVIDERS,
   PERMISSIONS,
   type HumandSyncResult,
+  type TargetRecruitSyncResult,
   type IntegrationProviderKey,
   type IntegrationRecord,
   type IntegrationTestResult,
@@ -37,6 +38,19 @@ const CATALOG: Array<{
     secrets: [{ name: 'apiKey', label: 'API key (Authorization: Basic …)' }],
   },
   {
+    provider: INTEGRATION_PROVIDERS.TARGET_RECRUIT,
+    title: 'TargetRecruit (Bullhorn Recruitment Cloud)',
+    help: 'Salesforce instance URL and API key (session/token). Jobs and candidates sync from TR1__Job__c and Contact. Does not overwrite Humand employees.',
+    settings: [
+      {
+        name: 'instanceUrl',
+        label: 'Salesforce instance URL',
+        placeholder: 'https://xxx.my.salesforce.com',
+      },
+    ],
+    secrets: [{ name: 'apiKey', label: 'API key (Authorization: Bearer …)' }],
+  },
+  {
     provider: INTEGRATION_PROVIDERS.GOOGLE_SSO,
     title: 'Google SSO',
     help: 'OAuth client for Continue with Google. Redirect URI must be WEB_ORIGIN/api/v1/auth/oauth/google/callback.',
@@ -62,9 +76,10 @@ export function IntegrationsSettingsCard() {
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState<string | null>(null);
   const [testing, setTesting] = useState<string | null>(null);
-  const [syncing, setSyncing] = useState(false);
+  const [syncing, setSyncing] = useState<string | null>(null);
   const [tests, setTests] = useState<Partial<Record<IntegrationProviderKey, IntegrationTestResult>>>({});
   const [humandSync, setHumandSync] = useState<HumandSyncResult | null>(null);
+  const [targetRecruitSync, setTargetRecruitSync] = useState<TargetRecruitSyncResult | null>(null);
   const [employeeSearch, setEmployeeSearch] = useState('');
 
   useEffect(() => {
@@ -133,7 +148,7 @@ export function IntegrationsSettingsCard() {
     if (!canManage) {
       return;
     }
-    setSyncing(true);
+    setSyncing(INTEGRATION_PROVIDERS.HUMAND);
     setError(null);
     try {
       const result = await api.syncHumand(search?.trim() ? { search: search.trim() } : {});
@@ -141,7 +156,23 @@ export function IntegrationsSettingsCard() {
     } catch (cause) {
       setError(cause instanceof ApiClientError ? cause.message : 'Unable to sync Humand.');
     } finally {
-      setSyncing(false);
+      setSyncing(null);
+    }
+  }
+
+  async function onSyncTargetRecruit() {
+    if (!canManage) {
+      return;
+    }
+    setSyncing(INTEGRATION_PROVIDERS.TARGET_RECRUIT);
+    setError(null);
+    try {
+      const result = await api.syncTargetRecruit();
+      setTargetRecruitSync(result);
+    } catch (cause) {
+      setError(cause instanceof ApiClientError ? cause.message : 'Unable to sync TargetRecruit.');
+    } finally {
+      setSyncing(null);
     }
   }
 
@@ -295,7 +326,7 @@ export function IntegrationsSettingsCard() {
                       <Button
                         type="button"
                         variant="secondary"
-                        disabled={!canManage || syncing || !employeeSearch.trim()}
+                        disabled={!canManage || Boolean(syncing) || !employeeSearch.trim()}
                         onClick={() => void onSyncHumand(employeeSearch)}
                       >
                         {syncing ? 'Syncing…' : 'Sync this employee'}
@@ -306,6 +337,17 @@ export function IntegrationsSettingsCard() {
                 {item.provider === INTEGRATION_PROVIDERS.HUMAND && (row?.settings.lastSyncAt || humandSync) ? (
                   <p className="mt-3 text-[13px] text-fg-secondary">
                     {humandSync?.message ?? row?.settings.lastSyncMessage ?? 'Last Humand sync'}{' '}
+                    {row?.settings.lastSyncAt ? (
+                      <span className="text-fg-muted">({row.settings.lastSyncAt})</span>
+                    ) : null}
+                  </p>
+                ) : null}
+                {item.provider === INTEGRATION_PROVIDERS.TARGET_RECRUIT &&
+                (row?.settings.lastSyncAt || row?.settings.oasFetchedAt || targetRecruitSync) ? (
+                  <p className="mt-3 text-[13px] text-fg-secondary">
+                    {targetRecruitSync?.message ??
+                      row?.settings.lastSyncMessage ??
+                      (row?.settings.oasFetchedAt ? 'OAS summary saved on last test.' : 'Last TargetRecruit sync')}{' '}
                     {row?.settings.lastSyncAt ? (
                       <span className="text-fg-muted">({row.settings.lastSyncAt})</span>
                     ) : null}
@@ -322,14 +364,14 @@ export function IntegrationsSettingsCard() {
                   <div className="mt-3 flex flex-wrap gap-2">
                     <Button
                       type="submit"
-                      disabled={saving === item.provider || testing === item.provider || syncing}
+                      disabled={saving === item.provider || testing === item.provider || Boolean(syncing)}
                     >
                       {saving === item.provider ? 'Saving…' : 'Save'}
                     </Button>
                     <Button
                       type="button"
                       variant="secondary"
-                      disabled={saving === item.provider || testing === item.provider || syncing}
+                      disabled={saving === item.provider || testing === item.provider || Boolean(syncing)}
                       onClick={() => void onTest(item.provider)}
                     >
                       {testing === item.provider ? 'Testing…' : 'Test connection'}
@@ -338,10 +380,20 @@ export function IntegrationsSettingsCard() {
                       <Button
                         type="button"
                         variant="secondary"
-                        disabled={saving === item.provider || testing === item.provider || syncing}
+                        disabled={saving === item.provider || testing === item.provider || Boolean(syncing)}
                         onClick={() => void onSyncHumand()}
                       >
-                        {syncing ? 'Syncing…' : 'Sync now'}
+                        {syncing === INTEGRATION_PROVIDERS.HUMAND ? 'Syncing…' : 'Sync now'}
+                      </Button>
+                    ) : null}
+                    {item.provider === INTEGRATION_PROVIDERS.TARGET_RECRUIT ? (
+                      <Button
+                        type="button"
+                        variant="secondary"
+                        disabled={saving === item.provider || testing === item.provider || Boolean(syncing)}
+                        onClick={() => void onSyncTargetRecruit()}
+                      >
+                        {syncing === INTEGRATION_PROVIDERS.TARGET_RECRUIT ? 'Syncing…' : 'Sync now'}
                       </Button>
                     ) : null}
                   </div>

@@ -21,4 +21,15 @@ export class CronController {
     }
     return { data: await this.integrations.syncAllHumandTenants() };
   }
+
+  @Get('target-recruit-sync')
+  @Post('target-recruit-sync')
+  @NoStore()
+  @ApiOperation({ summary: 'TargetRecruit jobs + candidates sync. Authorized with CRON_SECRET.' })
+  async targetRecruitSync(@Headers('authorization') authorization?: string) {
+    if (!isCronAuthorized(authorization, loadEnv().CRON_SECRET)) {
+      throw unauthenticated('Invalid cron secret.');
+    }
+    return { data: await this.integrations.syncAllTargetRecruitTenants() };
+  }
 }

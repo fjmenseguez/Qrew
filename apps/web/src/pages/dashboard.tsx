@@ -257,7 +257,9 @@ export function DashboardPage() {
               </p>
             </article>
             <article className="rounded-[16px] border border-border bg-surface px-4 py-3">
-              <p className="text-[12px] text-fg-secondary">Monthly target</p>
+              <p className="text-[12px] text-fg-secondary">
+                Monthly target · {myMonth.workingDays} days × {myMonth.hoursPerWorkday}h
+              </p>
               <p className="mt-2 text-[28px] font-semibold leading-none text-fg-secondary">
                 {formatHours(myMonth.targetMinutes)}
               </p>

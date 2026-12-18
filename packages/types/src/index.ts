@@ -956,6 +956,7 @@ export interface TalentRecord extends TalentListItem {
   region: string | null;
   timezone: string | null;
   monthlyHoursCapacity: number;
+  hoursPerWorkday: number;
   clientBillRate: number | null;
   currency: string;
   salaryAmount: number | null;
@@ -1185,13 +1186,46 @@ export interface TimesheetHoursReportRow {
   billAmount: number | null;
 }
 
+export interface TimesheetHoursPersonSlice extends TimesheetHoursReportRow {
+  talentProfileId: string;
+  name: string;
+}
+
+export interface TimesheetHoursItemSlice extends TimesheetHoursReportRow {
+  item: string;
+  people: TimesheetHoursPersonSlice[];
+}
+
+export interface TimesheetHoursAccountSlice extends TimesheetHoursReportRow {
+  accountId: string | null;
+  accountName: string;
+  people: TimesheetHoursPersonSlice[];
+}
+
+export interface TimesheetHoursPersonItemSlice extends TimesheetHoursReportRow {
+  item: string;
+}
+
+export interface TimesheetHoursPersonAccountSlice extends TimesheetHoursReportRow {
+  accountId: string | null;
+  accountName: string;
+  items: TimesheetHoursPersonItemSlice[];
+}
+
+export interface TimesheetHoursAllocatedGap {
+  accountId: string;
+  accountName: string;
+}
+
 export interface TimesheetHoursAccountRow extends TimesheetHoursReportRow {
   accountId: string | null;
   accountName: string;
+  items: TimesheetHoursItemSlice[];
 }
 
 export interface TimesheetHoursItemRow extends TimesheetHoursReportRow {
   item: string;
+  accounts: TimesheetHoursAccountSlice[];
 }
 
 export interface TimesheetHoursPersonRow extends TimesheetHoursReportRow {
@@ -1199,6 +1233,8 @@ export interface TimesheetHoursPersonRow extends TimesheetHoursReportRow {
   name: string;
   logged: boolean;
   allocatedWithoutHours: string[];
+  allocatedGaps: TimesheetHoursAllocatedGap[];
+  accounts: TimesheetHoursPersonAccountSlice[];
 }
 
 export interface TimesheetHoursReport {
@@ -1580,6 +1616,7 @@ export interface TimesheetMonthSummary {
   month: string;
   talentProfileId: string;
   workingDays: number;
+  hoursPerWorkday: number;
   targetMinutes: number;
   loggedMinutes: number;
   remainingMinutes: number;

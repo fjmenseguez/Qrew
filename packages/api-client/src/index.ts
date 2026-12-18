@@ -607,7 +607,11 @@ export function createApiClient(baseUrl: string) {
       request<TimesheetRecord>(`/timesheets/${id}/entries`, { method: 'POST', body: JSON.stringify(body) }),
     removeTimesheetEntry: (id: string, entryId: string) =>
       request<TimesheetRecord>(`/timesheets/${id}/entries/${entryId}`, { method: 'DELETE' }),
-    submitTimesheet: (id: string) => request<TimesheetRecord>(`/timesheets/${id}/submit`, { method: 'POST' }),
+    submitTimesheet: (id: string, body?: { mode?: 'partial' | 'total' }) =>
+      request<TimesheetRecord>(`/timesheets/${id}/submit`, {
+        method: 'POST',
+        body: JSON.stringify(body ?? {}),
+      }),
     unsubmitTimesheet: (id: string) => request<TimesheetRecord>(`/timesheets/${id}/unsubmit`, { method: 'POST' }),
     quickWeekTimesheet: (id: string) =>
       request<TimesheetQuickWeekResult>(`/timesheets/${id}/quick-week`, { method: 'POST' }),

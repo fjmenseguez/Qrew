@@ -1,3 +1,4 @@
+import { ROLE_KEYS } from '@qrew/types';
 import { normalizeCountryCode } from '../timesheets/holiday-country.js';
 
 export type HumandTalentDraft = {
@@ -14,12 +15,27 @@ export type HumandTalentDraft = {
   holidayCalendarHint: string | null;
   jobTitle: string | null;
   seniority: string | null;
+  isManager: boolean;
   humandUserId: number | null;
   employeeInternalId: string | null;
   salaryAmount: number | null;
   salaryPeriod: 'MONTHLY';
   currency: string | null;
 };
+
+const NOT_MANAGER = new Set([
+  'NO',
+  'FALSE',
+  '0',
+  'N',
+  'NONE',
+  'NA',
+  'IC',
+  'INDIVIDUAL',
+  'INDIVIDUALCONTRIBUTOR',
+  'EMPLOYEE',
+  'NOTMANAGER',
+]);
 
 export type HumandTimeOffDraft = {
   email: string;
@@ -65,8 +81,15 @@ function asString(value: unknown): string | null {
         return inner;
       }
     }
+    return null;
   }
-  return null;
+  const row = asRecord(value);
+  if (!row) {
+    return null;
+  }
+  return (
+    asString(row.name) ?? asString(row.label) ?? asString(row.title) ?? asString(row.item) ?? asString(row.value)
+  );
 }
 
 function fold(value: string): string {
@@ -113,6 +136,24 @@ function segmentationItem(segmentations: unknown, group: string): string | null 
   return null;
 }
 
+export function humandIsManager(value: unknown): boolean {
+  const text = asString(value);
+  if (!text) {
+    return false;
+  }
+  return !NOT_MANAGER.has(fold(text));
+}
+
+/** Additive membership keys for Humand employees. Never removes existing roles. */
+export function mergeHumandMembershipRoles(current: string[], isManager: boolean): string[] {
+  const next = new Set(current.map((key) => key.trim().toLowerCase()).filter(Boolean));
+  next.add(ROLE_KEYS.EMPLOYEE);
+  if (isManager) {
+    next.add(ROLE_KEYS.MANAGER);
+  }
+  return [...next];
+}
+
 function firstNamedString(
   fields: unknown,
   segmentations: unknown,
@@ -129,6 +170,92 @@ function firstNamedString(
     }
   }
   return null;
+}
+
+const JOB_TITLE_FIELD_FOLDS = new Set([
+  'JOBTITLE',
+  'JOBPOSITION',
+  'JOBPOSITIONS',
+  'POSITION',
+  'POSITIONTITLE',
+  'CURRENTTITLE',
+  'CURRENTPOSITION',
+  'ROLE',
+  'ROLETITLE',
+  'TITLE',
+  'JOB',
+  'PUESTO',
+  'PUESTODETRABAJO',
+  'CARGO',
+  'TITULO',
+  'TITULODELCARGO',
+]);
+
+function isJobTitleFieldName(name: string): boolean {
+  const folded = fold(name);
+  if (folded.includes('MANAGEMENT') || folded.includes('EMERGENCY')) {
+    return false;
+  }
+  return JOB_TITLE_FIELD_FOLDS.has(folded);
+}
+
+/** Distillery Humand users often omit Job Title; scan any similarly named field/segmentation. */
+function jobTitleFromUser(
+  fields: unknown,
+  segmentations: unknown,
+  user: Record<string, unknown>,
+): string | null {
+  const named = firstNamedString(fields, segmentations, [
+    'Job Title',
+    'Job Position',
+    'Job Positions',
+    'Position Title',
+    'Current Title',
+    'Current Position',
+    'Title',
+    'Position',
+    'Role',
+    'Role Title',
+    'Job',
+    'Puesto',
+    'Puesto de trabajo',
+    'Cargo',
+    'Titulo',
+    'Título',
+  ]);
+  if (named) {
+    return named;
+  }
+  if (Array.isArray(fields)) {
+    for (const raw of fields) {
+      const row = asRecord(raw);
+      if (!row) continue;
+      const name = asString(row.name);
+      if (!name || !isJobTitleFieldName(name)) continue;
+      const value = asString(row.value);
+      if (value) {
+        return value;
+      }
+    }
+  }
+  if (Array.isArray(segmentations)) {
+    for (const raw of segmentations) {
+      const row = asRecord(raw);
+      if (!row) continue;
+      const group = asString(row.group);
+      if (!group || !isJobTitleFieldName(group)) continue;
+      const item = segmentationItem([row], group);
+      if (item) {
+        return item;
+      }
+    }
+  }
+  return (
+    asString(user.jobPosition) ??
+    asString(user.jobPositions) ??
+    asString(user.position) ??
+    asString(user.positions)
+  );
 }
 
 function isoDate(value: unknown): string | null {
@@ -181,14 +308,16 @@ export function mapHumandUser(raw: unknown): HumandTalentDraft | null {
     holidayCalendarHint:
       asString(fieldValue(user.fields, 'Applicable Holidays')) ??
       segmentationItem(user.segmentations, 'Applicable Holidays'),
-    jobTitle: firstNamedString(user.fields, user.segmentations, [
-      'Job Title',
-      'Title',
-      'Position',
-      'Role',
-      'Job',
-    ]),
+    // Distillery /users payloads often omit Job Title; we only copy a real title-like field.
+    jobTitle: jobTitleFromUser(user.fields, user.segmentations, user),
     seniority: firstNamedString(user.fields, user.segmentations, ['Seniority']),
+    isManager: humandIsManager(
+      firstNamedString(user.fields, user.segmentations, [
+        'Management Position',
+        'Is Manager',
+        'People Manager',
+      ]),
+    ),
     humandUserId: typeof user.id === 'number' ? user.id : null,
     employeeInternalId: asString(user.employeeInternalId)?.toLowerCase() ?? email,
     salaryAmount,

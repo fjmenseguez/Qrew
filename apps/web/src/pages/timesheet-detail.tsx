@@ -11,6 +11,7 @@ import { FEATURE_KEYS, PERMISSIONS } from '@qrew/types';
 import { ApiClientError } from '@qrew/api-client';
 import { Button } from '@qrew/ui';
 import { ChevronLeft, ChevronRight } from 'lucide-react';
+import { BlockingSpinner } from '../components/blocking-spinner.js';
 import { api } from '../lib/api.js';
 import { useSession } from '../lib/session.js';
 
@@ -128,6 +129,8 @@ export function TimesheetDetailPage() {
   const [quickSkipped, setQuickSkipped] = useState<TimesheetQuickWeekResult['skipped']>([]);
   const [switchingWeek, setSwitchingWeek] = useState(false);
   const [runningAction, setRunningAction] = useState(false);
+  const [pageLoading, setPageLoading] = useState(true);
+  const [submitPrompt, setSubmitPrompt] = useState(false);
 
   const [viewMode, setViewMode] = useState<'day' | 'week' | 'month'>('week');
   const [selectedDay, setSelectedDay] = useState<string>('');
@@ -160,6 +163,7 @@ export function TimesheetDetailPage() {
     if (!id) {
       return;
     }
+    setPageLoading(true);
     try {
       let loaded = await api.getTimesheet(id);
       if (loaded.status === 'DRAFT') {
@@ -187,6 +191,8 @@ export function TimesheetDetailPage() {
         .catch(() => undefined);
     } catch (cause) {
       setError(cause instanceof ApiClientError ? cause.message : 'Unable to load timesheet.');
+    } finally {
+      setPageLoading(false);
     }
   }
 
@@ -411,11 +417,40 @@ export function TimesheetDetailPage() {
     }
   }
 
-  if (!sheet && !error) {
-    return <div className="h-40 animate-pulse rounded-[16px] border border-border bg-surface" />;
+  async function submitWeek(mode: 'partial' | 'total') {
+    if (!sheet) {
+      return;
+    }
+    setSubmitPrompt(false);
+    setRunningAction(true);
+    setError(null);
+    try {
+      const updated = await api.submitTimesheet(sheet.id, { mode });
+      setSheet(updated);
+      setNotice(
+        mode === 'partial' ? 'Timesheet submitted through today.' : 'Timesheet submitted for approval.',
+      );
+      void refreshMonth(updated);
+    } catch (cause) {
+      setError(cause instanceof ApiClientError ? cause.message : 'Unable to submit.');
+    } finally {
+      setRunningAction(false);
+    }
+  }
+
+  function onSubmitClick() {
+    if (new Date().getUTCDay() === 5) {
+      void submitWeek('total');
+      return;
+    }
+    setSubmitPrompt(true);
+  }
+
+  if (!sheet && error) {
+    return <p className="text-[13px] text-danger">{error}</p>;
   }
   if (!sheet) {
-    return <p className="text-[13px] text-danger">{error}</p>;
+    return <BlockingSpinner label="Loading timesheet" />;
   }
 
   const editable = sheet.status === 'DRAFT' || sheet.status === 'REJECTED' || canAdminEdit;
@@ -465,8 +500,41 @@ export function TimesheetDetailPage() {
     }
   }
 
+  const blocking = pageLoading || runningAction || switchingWeek;
+
   return (
-    <div>
+    <div className="relative">
+      {blocking ? <BlockingSpinner label="Loading timesheet" /> : null}
+      {submitPrompt ? (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-canvas"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="submit-week-title"
+        >
+          <article className="mx-4 w-full max-w-md rounded-[16px] border border-border bg-surface p-5">
+            <h2 id="submit-week-title" className="text-[16px] font-semibold text-fg">
+              Submit this week?
+            </h2>
+            <p className="mt-2 text-[13px] text-fg-secondary">
+              Today is not Friday. Submit hours through today (later unlocked days stay off this
+              submit), or submit the full week. Holiday rows stay locked either way.
+            </p>
+            <div className="mt-4 flex flex-wrap gap-2">
+              <Button type="button" onClick={() => void submitWeek('partial')}>
+                Submit through today
+              </Button>
+              <Button type="button" variant="secondary" onClick={() => void submitWeek('total')}>
+                Submit full week
+              </Button>
+              <Button type="button" variant="ghost" onClick={() => setSubmitPrompt(false)}>
+                Cancel
+              </Button>
+            </div>
+          </article>
+        </div>
+      ) : null}
+      <div className={blocking || submitPrompt ? 'pointer-events-none' : undefined}>
       <Link to="/timesheets" className="text-[13px] text-fg-secondary hover:text-fg">
         ← Timesheets
       </Link>
@@ -567,20 +635,7 @@ export function TimesheetDetailPage() {
             </>
           ) : null}
           {isNormalDraft ? (
-            <Button
-              disabled={runningAction}
-              onClick={() =>
-                void api
-                  .submitTimesheet(sheet.id)
-                  .then((updated) => {
-                    setSheet(updated);
-                    setNotice('Timesheet submitted for approval.');
-                  })
-                  .catch((cause) =>
-                    setError(cause instanceof ApiClientError ? cause.message : 'Unable to submit.'),
-                  )
-              }
-            >
+            <Button disabled={runningAction} onClick={() => onSubmitClick()}>
               Submit week
             </Button>
           ) : null}
@@ -651,7 +706,8 @@ export function TimesheetDetailPage() {
                 Monthly capacity · {formatMonthLabel(monthSummary.month)}
               </p>
               <p className="mt-1 text-[13px] text-fg-secondary">
-                {monthSummary.workingDays} working days · {formatHours(monthSummary.targetMinutes)} target
+                {monthSummary.workingDays} working days · {monthSummary.hoursPerWorkday}h / day ·{' '}
+                {formatHours(monthSummary.targetMinutes)} target
               </p>
             </div>
             <div className="flex items-center gap-6 text-right">
@@ -1097,6 +1153,7 @@ export function TimesheetDetailPage() {
           </ul>
         )}
       </article>
+      </div>
     </div>
   );
 }

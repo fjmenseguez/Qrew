@@ -4,6 +4,7 @@ import type { TimesheetListItem } from '@qrew/types';
 import { PERMISSIONS } from '@qrew/types';
 import { ApiClientError } from '@qrew/api-client';
 import { Button } from '@qrew/ui';
+import { BlockingSpinner } from '../components/blocking-spinner.js';
 import { api } from '../lib/api.js';
 import { useSession } from '../lib/session.js';
 
@@ -62,8 +63,12 @@ export function TimesheetsPage() {
     }
   }
 
+  const blocking = !rows || openingMine;
+
   return (
-    <div>
+    <div className="relative">
+      {blocking ? <BlockingSpinner label="Loading timesheets" /> : null}
+      <div className={blocking ? 'pointer-events-none' : undefined}>
       <div className="flex flex-wrap items-start justify-between gap-4">
         <div>
           <h1 className="text-[22px] font-semibold text-fg">Timesheets</h1>
@@ -77,7 +82,7 @@ export function TimesheetsPage() {
               + Add for person
             </Button>
           ) : null}
-          <Button disabled={openingMine} onClick={() => void onOpenMyWeek()}>
+          <Button disabled={blocking} onClick={() => void onOpenMyWeek()}>
             {openingMine ? 'Opening…' : 'My timesheet (this week)'}
           </Button>
         </div>
@@ -155,6 +160,7 @@ export function TimesheetsPage() {
           </table>
         )}
       </article>
+      </div>
     </div>
   );
 }

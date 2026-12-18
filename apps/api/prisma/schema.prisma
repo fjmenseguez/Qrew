@@ -1082,6 +1082,7 @@ model TalentProfile {
   hireDate             DateTime?       @map("hire_date") @db.Date
   status               TalentStatus    @default(ACTIVE)
   monthlyHoursCapacity Int             @default(160) @map("monthly_hours_capacity")
+  hoursPerWorkday      Int             @default(8) @map("hours_per_workday")
   clientBillRate       Decimal?        @map("client_bill_rate") @db.Decimal(12, 2)
   currency             String          @default("USD")
   salaryAmount         Decimal?        @map("salary_amount") @db.Decimal(12, 2)

@@ -218,14 +218,14 @@ export function TalentPersonDetailPage() {
           </select>
         </label>
         <label className="text-[12px] text-fg-secondary">
-          Monthly hours capacity
+          Hours per workday
           <input
             type="number"
             min={1}
-            max={744}
-            value={person.monthlyHoursCapacity ?? 160}
+            max={24}
+            value={person.hoursPerWorkday ?? 8}
             onChange={(event) =>
-              setPerson({ ...person, monthlyHoursCapacity: Number(event.target.value) || 160 })
+              setPerson({ ...person, hoursPerWorkday: Number(event.target.value) || 8 })
             }
             className="mt-1 h-10 w-full rounded-[10px] border border-border px-3 text-[14px] text-fg"
           />
@@ -315,7 +315,7 @@ export function TalentPersonDetailPage() {
       </form>
 
       {canCompensation ? (() => {
-        const cap = person.monthlyHoursCapacity || 160;
+        const cap = (person.hoursPerWorkday || 8) * 20;
         const cur = person.currency || 'USD';
         const billRate = person.clientBillRate ?? 0;
         const monthlyBilling = billRate * cap;
@@ -336,7 +336,7 @@ export function TalentPersonDetailPage() {
         return (
           <article className="mt-4 grid gap-4 rounded-[16px] border border-border bg-surface p-5 sm:grid-cols-4">
             <div>
-              <p className="text-[12px] text-fg-muted">Monthly billing ({cap}h)</p>
+              <p className="text-[12px] text-fg-muted">Monthly billing (est. 20 days, {cap}h)</p>
               <p className="mt-1 text-[18px] font-semibold text-fg">
                 {cur} {monthlyBilling.toLocaleString('en-US', { maximumFractionDigits: 0 })}
               </p>

@@ -19,6 +19,7 @@ import {
   mapHumandTimeOff,
   mapHumandUser,
   matchHolidayCalendarId,
+  mergeHumandMembershipRoles,
   timeOffIsStale,
   type HumandTalentDraft,
 } from './humand-map.js';
@@ -332,9 +333,10 @@ export class IntegrationsService {
   ) {
     const holidayCalendarId = matchHolidayCalendarId(draft.holidayCalendarHint, draft.country, calendars);
     const hireDate = draft.hireDate ? new Date(`${draft.hireDate}T00:00:00.000Z`) : null;
+    const userId = await this.ensureHumandLoginUser(organizationId, actorUserId, draft);
     const existing = await this.prisma.talentProfile.findFirst({
       where: { organizationId, email: draft.email },
-      select: { id: true },
+      select: { id: true, userId: true },
     });
     const directory = {
       firstName: draft.firstName,
@@ -354,6 +356,7 @@ export class IntegrationsService {
         : {}),
       ...(draft.currency ? { currency: draft.currency.slice(0, 6).toUpperCase() } : {}),
       ...(draft.status === 'ACTIVE' ? { deletedAt: null } : {}),
+      ...(userId && !existing?.userId ? { userId } : {}),
       updatedBy: actorUserId,
     };
     if (existing) {
@@ -369,9 +372,87 @@ export class IntegrationsService {
         organizationId,
         email: draft.email,
         createdBy: actorUserId,
+        ...(userId ? { userId } : {}),
         ...directory,
       },
     });
+  }
+
+  /** SSO-ready User + org membership. Adds employee (and manager) without stripping other roles. */
+  private async ensureHumandLoginUser(
+    organizationId: string,
+    actorUserId: string | null,
+    draft: HumandTalentDraft,
+  ): Promise<string | null> {
+    const name = `${draft.firstName} ${draft.lastName}`.trim() || draft.email;
+    let user = await this.prisma.user.findUnique({
+      where: { email: draft.email },
+      select: { id: true, status: true, name: true },
+    });
+    if (!user) {
+      user = await this.prisma.user.create({
+        data: {
+          id: newId(),
+          email: draft.email,
+          name,
+          status: 'ACTIVE',
+        },
+        select: { id: true, status: true, name: true },
+      });
+    } else if (
+      user.status !== 'SUSPENDED' &&
+      user.status !== 'DEACTIVATED' &&
+      user.name !== name
+    ) {
+      await this.prisma.user.update({
+        where: { id: user.id },
+        data: { name },
+      });
+    }
+    if (user.status === 'SUSPENDED' || user.status === 'DEACTIVATED') {
+      return user.id;
+    }
+
+    let membership = await this.prisma.membership.findUnique({
+      where: { organizationId_userId: { organizationId, userId: user.id } },
+      include: { roles: { include: { role: { select: { key: true } } } } },
+    });
+    if (!membership) {
+      membership = await this.prisma.membership.create({
+        data: {
+          id: newId(),
+          organizationId,
+          userId: user.id,
+          status: 'ACTIVE',
+          createdBy: actorUserId,
+          updatedBy: actorUserId,
+        },
+        include: { roles: { include: { role: { select: { key: true } } } } },
+      });
+    } else if (draft.status === 'ACTIVE' && membership.status !== 'ACTIVE') {
+      await this.prisma.membership.update({
+        where: { id: membership.id },
+        data: { status: 'ACTIVE', updatedBy: actorUserId },
+      });
+    }
+
+    const currentKeys = membership.roles.map((row) => row.role.key);
+    const nextKeys = mergeHumandMembershipRoles(currentKeys, draft.isManager);
+    const missing = nextKeys.filter((key) => !currentKeys.includes(key));
+    if (missing.length === 0) {
+      return user.id;
+    }
+    const roles = await this.prisma.role.findMany({
+      where: { organizationId, key: { in: missing } },
+      select: { id: true },
+    });
+    if (roles.length > 0) {
+      await this.prisma.membershipRole.createMany({
+        data: roles.map((role) => ({ membershipId: membership.id, roleId: role.id })),
+        skipDuplicates: true,
+      });
+    }
+    return user.id;
   }
 
   async sendDistibotReminder(organizationId: string, text: string): Promise<boolean> {

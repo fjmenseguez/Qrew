@@ -265,10 +265,15 @@ export class TimesheetController {
   }
 
   @Post(':id/submit')
-  @ApiOperation({ summary: 'Submit a timesheet for approval' })
-  async submit(@CurrentContext() context: RequestContext, @Param('id') id: string) {
+  @ApiOperation({ summary: 'Submit a timesheet for approval (partial = entries through today)' })
+  async submit(
+    @CurrentContext() context: RequestContext,
+    @Param('id') id: string,
+    @Body() body?: { mode?: 'partial' | 'total' },
+  ) {
     assertAnyPermission(context, [PERMISSIONS.TIMESHEETS_WRITE, PERMISSIONS.TIMESHEETS_EMPLOYEE_LOADER]);
-    return { data: await this.timesheets.submit(context, id) };
+    const mode = body?.mode === 'partial' ? 'partial' : 'total';
+    return { data: await this.timesheets.submit(context, id, mode) };
   }
 
   @Post(':id/unsubmit')

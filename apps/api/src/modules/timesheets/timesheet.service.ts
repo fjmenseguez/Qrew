@@ -24,6 +24,14 @@ import type { RequestContext } from '../../common/request-context.js';
 import { PrismaService } from '../../infrastructure/prisma.service.js';
 import { DomainEventService } from '../events/domain-event.service.js';
 import { holidaySourceCountries, normalizeCountryList } from './holiday-country.js';
+import {
+  clampHoursPerWorkday,
+  countWorkingDays,
+  isoDateUtc,
+  keepOnPartialSubmit,
+  monthlyTargetMinutes,
+  utcTodayIso,
+} from './timesheet-capacity.js';
 
 const STATUSES = ['DRAFT', 'SUBMITTED', 'APPROVED', 'REJECTED'] as const;
 const MAX_MINUTES_PER_DAY = 12 * 60;
@@ -500,15 +508,7 @@ export class TimesheetService {
     const monthStart = new Date(Date.UTC(year, monthIndex, 1));
     const monthEnd = new Date(Date.UTC(year, monthIndex + 1, 0));
 
-    let workingDays = 0;
-    for (let day = 1; day <= monthEnd.getUTCDate(); day++) {
-      const dow = new Date(Date.UTC(year, monthIndex, day)).getUTCDay();
-      if (dow >= 1 && dow <= 5) {
-        workingDays += 1;
-      }
-    }
-
-    const [agg, profile] = await Promise.all([
+    const [agg, profile, holidays] = await Promise.all([
       this.prisma.timesheetEntry.aggregate({
         where: {
           workDate: { gte: monthStart, lte: monthEnd },
@@ -518,17 +518,24 @@ export class TimesheetService {
       }),
       this.prisma.talentProfile.findFirst({
         where: { id: talentProfileId, organizationId: context.organizationId, deletedAt: null },
-        select: { monthlyHoursCapacity: true },
+        select: { hoursPerWorkday: true },
       }),
+      this.holidaysForTalent(context.organizationId, talentProfileId, monthStart, monthEnd),
     ]);
 
-    const targetHours = profile?.monthlyHoursCapacity ?? 160;
-    const targetMinutes = targetHours * 60;
+    const hoursPerWorkday = clampHoursPerWorkday(profile?.hoursPerWorkday);
+    const workingDays = countWorkingDays(
+      monthStart,
+      monthEnd,
+      holidays.map((holiday) => isoDateUtc(holiday.date)),
+    );
+    const targetMinutes = monthlyTargetMinutes(workingDays, hoursPerWorkday);
     const loggedMinutes = agg._sum?.minutes ?? 0;
     return {
       month: month.trim(),
       talentProfileId,
       workingDays,
+      hoursPerWorkday,
       targetMinutes,
       loggedMinutes,
       remainingMinutes: Math.max(0, targetMinutes - loggedMinutes),
@@ -1211,7 +1218,7 @@ export class TimesheetService {
     return this.get(context, id);
   }
 
-  async submit(context: RequestContext, id: string) {
+  async submit(context: RequestContext, id: string, mode: 'partial' | 'total' = 'total') {
     const sheet = await this.requireEditable(context, id);
     if (this.isEmployeeOnlyWrite(context)) {
       const ownId = await this.resolveOwnTalentProfileId(context.organizationId, context.userId, false);
@@ -1219,10 +1226,31 @@ export class TimesheetService {
         throw forbidden('You can only submit your own timesheets.');
       }
     }
-    if (sheet.entries.length === 0) {
+    const through = utcTodayIso();
+    if (mode === 'partial') {
+      const keep = sheet.entries.filter((entry) =>
+        keepOnPartialSubmit(entry.locked, isoDateUtc(entry.workDate), through),
+      );
+      if (keep.length === 0) {
+        throw validationError('Add at least one entry through today before a partial submit.');
+      }
+      const dropIds = sheet.entries
+        .filter((entry) => !keepOnPartialSubmit(entry.locked, isoDateUtc(entry.workDate), through))
+        .map((entry) => entry.id);
+      if (dropIds.length > 0) {
+        await this.prisma.timesheetEntry.deleteMany({ where: { id: { in: dropIds } } });
+      }
+    } else if (sheet.entries.length === 0) {
       throw validationError('Add at least one entry before submitting.');
     }
-    await this.transition(context.organizationId, context.userId, id, 'SUBMITTED', 'SUBMITTED', null);
+    await this.transition(
+      context.organizationId,
+      context.userId,
+      id,
+      'SUBMITTED',
+      'SUBMITTED',
+      mode === 'partial' ? `Partial submit through ${through}` : null,
+    );
     await this.events.emit({
       organizationId: context.organizationId,
       actorUserId: context.userId,

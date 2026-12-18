@@ -801,6 +801,14 @@ export class TalentService implements OnModuleInit {
             ),
           }
         : {}),
+      ...(body.hoursPerWorkday !== undefined
+        ? {
+            hoursPerWorkday: Math.max(
+              1,
+              Math.min(24, Math.round(Number(body.hoursPerWorkday) || 8)),
+            ),
+          }
+        : {}),
       ...(includeCompensation && body.clientBillRate !== undefined
         ? {
             clientBillRate:
@@ -877,6 +885,7 @@ export class TalentService implements OnModuleInit {
     hireDate: Date | null;
     status: string;
     monthlyHoursCapacity: number;
+    hoursPerWorkday: number;
     clientBillRate: { toNumber(): number } | number | null;
     currency: string;
     salaryAmount: { toNumber(): number } | number | null;
@@ -955,6 +964,7 @@ export class TalentService implements OnModuleInit {
       region: row.region,
       timezone: row.timezone,
       monthlyHoursCapacity: row.monthlyHoursCapacity,
+      hoursPerWorkday: row.hoursPerWorkday,
       clientBillRate:
         row.clientBillRate === null
           ? null

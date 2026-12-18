@@ -1,7 +1,14 @@
 import { describe, expect, it } from 'vitest';
 import { canViewTalentCompensation } from '@qrew/types';
 import { isCronAuthorized } from './humand-client.js';
-import { mapHumandTimeOff, mapHumandUser, matchHolidayCalendarId, timeOffIsStale } from './humand-map.js';
+import {
+  humandIsManager,
+  mapHumandTimeOff,
+  mapHumandUser,
+  matchHolidayCalendarId,
+  mergeHumandMembershipRoles,
+  timeOffIsStale,
+} from './humand-map.js';
 
 const sampleUser = {
   deleted: false,
@@ -18,6 +25,7 @@ const sampleUser = {
     { name: 'Currency 1', value: ['USD'] },
     { name: 'Job Title', value: ['Engineering Manager'] },
     { name: 'Seniority', value: ['Senior '] },
+    { name: 'Management Position', value: ['No'] },
   ],
   firstName: 'Federico Jesús',
   hiringDate: '2020-04-20',
@@ -44,6 +52,7 @@ describe('mapHumandUser', () => {
       department: 'Engineering and Applied AI',
       jobTitle: 'Engineering Manager',
       seniority: 'Senior',
+      isManager: false,
       employmentType: 'CONTRACT',
       status: 'ACTIVE',
       hireDate: '2020-04-20',
@@ -57,6 +66,77 @@ describe('mapHumandUser', () => {
 
   it('marks deleted Humand users terminated', () => {
     expect(mapHumandUser({ ...sampleUser, deleted: true })?.status).toBe('TERMINATED');
+  });
+
+  it('flags managers from Management Position', () => {
+    const mapped = mapHumandUser({
+      ...sampleUser,
+      fields: [
+        ...sampleUser.fields.filter((field) => field.name !== 'Management Position'),
+        { name: 'Management Position', value: ['Yes'] },
+      ],
+    });
+    expect(mapped?.isManager).toBe(true);
+  });
+
+  it('reads job title from nested option objects and Job Position aliases', () => {
+    const mapped = mapHumandUser({
+      ...sampleUser,
+      fields: sampleUser.fields
+        .filter((field) => field.name !== 'Job Title')
+        .concat([{ name: 'Job Position', value: [{ id: 'pos-1', name: 'Staff Engineer' }] }]),
+    });
+    expect(mapped?.jobTitle).toBe('Staff Engineer');
+  });
+
+  it('reads job title from top-level jobPositions on the user object', () => {
+    const mapped = mapHumandUser({
+      ...sampleUser,
+      fields: sampleUser.fields.filter((field) => field.name !== 'Job Title'),
+      jobPositions: [{ id: 9, name: 'Tech Lead' }],
+    });
+    expect(mapped?.jobTitle).toBe('Tech Lead');
+  });
+
+  it('leaves job title empty when Humand has no title-like field (real Distillery payload)', () => {
+    const mapped = mapHumandUser({
+      ...sampleUser,
+      fields: sampleUser.fields.filter((field) => field.name !== 'Job Title'),
+    });
+    expect(mapped?.jobTitle).toBeNull();
+    expect(mapped?.seniority).toBe('Senior');
+    expect(mapped?.department).toBe('Engineering and Applied AI');
+  });
+});
+
+describe('humandIsManager', () => {
+  it('treats empty and IC/no values as not a manager', () => {
+    expect(humandIsManager(null)).toBe(false);
+    expect(humandIsManager('No')).toBe(false);
+    expect(humandIsManager('IC')).toBe(false);
+    expect(humandIsManager('Individual Contributor')).toBe(false);
+  });
+
+  it('treats Yes and people-manager titles as manager', () => {
+    expect(humandIsManager('Yes')).toBe(true);
+    expect(humandIsManager('People Manager')).toBe(true);
+    expect(humandIsManager(['Manager'])).toBe(true);
+  });
+});
+
+describe('mergeHumandMembershipRoles', () => {
+  it('always adds employee and manager when Humand says manager', () => {
+    expect(mergeHumandMembershipRoles([], false).sort()).toEqual(['employee']);
+    expect(mergeHumandMembershipRoles([], true).sort()).toEqual(['employee', 'manager']);
+  });
+
+  it('keeps admin and other roles already on the membership', () => {
+    expect(mergeHumandMembershipRoles(['admin', 'recruiter'], false).sort()).toEqual([
+      'admin',
+      'employee',
+      'recruiter',
+    ]);
+    expect(mergeHumandMembershipRoles(['admin'], true).sort()).toEqual(['admin', 'employee', 'manager']);
   });
 });
 

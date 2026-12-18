@@ -243,6 +243,27 @@ function applyWhere(collection: Collection, where: unknown): Collection {
   return collection.where((row: AnyRecord) => compileWhere(row, where));
 }
 
+function splitSelectInclude(select: unknown, include: unknown): {
+  select: AnyRecord | undefined;
+  include: AnyRecord | undefined;
+} {
+  const nested: AnyRecord = isPlainObject(include) ? { ...include } : {};
+  const scalars: AnyRecord = {};
+  if (isPlainObject(select)) {
+    for (const [key, value] of Object.entries(select)) {
+      if (value === true) {
+        scalars[key] = true;
+      } else if (isPlainObject(value)) {
+        nested[key] = value;
+      }
+    }
+  }
+  return {
+    select: Object.keys(scalars).length > 0 ? scalars : undefined,
+    include: Object.keys(nested).length > 0 ? nested : undefined,
+  };
+}
+
 function applySelect(collection: Collection, select: unknown): Collection {
   if (!isPlainObject(select)) {
     return collection;
@@ -423,7 +444,8 @@ function applyNestedWrite(related: AnyRecord, spec: AnyRecord): unknown {
 function wrapCollection(collection: Collection): ModelDelegate {
   return {
     findMany(args: AnyRecord = {}) {
-      const included = applyInclude(applySelect(applyWhere(collection, args.where), args.select), args.include);
+      const split = splitSelectInclude(args.select, args.include);
+      const included = applyInclude(applySelect(applyWhere(collection, args.where), split.select), split.include);
       let query = included.query;
       query = applyOrder(query, args.orderBy);
       if (typeof args.skip === 'number') {
@@ -438,7 +460,8 @@ function wrapCollection(collection: Collection): ModelDelegate {
       return query.all().then((rows) => mapCountRows(rows, included.countKeys) as Row[]);
     },
     findFirst(args: AnyRecord = {}) {
-      const included = applyInclude(applySelect(applyWhere(collection, args.where), args.select), args.include);
+      const split = splitSelectInclude(args.select, args.include);
+      const included = applyInclude(applySelect(applyWhere(collection, args.where), split.select), split.include);
       let query = included.query;
       query = applyOrder(query, args.orderBy);
       return query.first().then((row) => mapCountRows(row, included.countKeys));

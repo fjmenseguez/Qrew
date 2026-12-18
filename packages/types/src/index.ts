@@ -1707,6 +1707,12 @@ export interface TargetRecruitSyncResult {
   jobsUpserted: number;
   candidatesFetched: number;
   candidatesUpserted: number;
+  accountsFetched: number;
+  accountsUpserted: number;
+  allocationsFetched: number;
+  allocationsUpserted: number;
+  hoursFetched: number;
+  hoursUpserted: number;
   skipped: Array<{ email?: string; externalId: string; reason: string }>;
   timedOut: boolean;
   message: string;

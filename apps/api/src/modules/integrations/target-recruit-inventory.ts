@@ -9,11 +9,12 @@
  * - GET /services/apexrest/TR1/api/v1/contacts/{contactId}/documents
  * - GET /services/apexrest/TR1/api/v1/contact-documents/{documentId}/public-url
  *
- * Object map (this milestone does not sync Account or Closing Report):
+ * Object map (recruiting candidate/job sync is paused):
  * - Account → CRM Account
- * - Contact (candidate record type vs client) → Recruiting Candidate vs CRM Contact
- * - TR1__Job__c → Recruiting Job
- * - TR1__Closing_Report__c → Placement (not synced in this milestone)
+ * - TR1__Job__c → Delivery project (timesheet job)
+ * - TR1__Closing_Report__c → Allocation (talent on project)
+ * - Timesheet hour sObjects from OAS / well-known TR1 names → historical timesheet entries
+ * - Contact recruiting candidates are not synced in this milestone
  */
 
 export const SALESFORCE_API_VERSION = 'v61.0';
@@ -27,11 +28,64 @@ export const DOCUMENTED_TR1_REST_PATHS = [
 ] as const;
 
 export const TARGET_RECRUIT_OBJECTS = {
-  Account: { qrew: 'CRM Account', sync: false },
-  Contact: { qrew: 'Recruiting Candidate vs CRM Contact', sync: true },
-  TR1__Job__c: { qrew: 'Recruiting Job', sync: true },
-  TR1__Closing_Report__c: { qrew: 'Placement', sync: false },
+  Account: { qrew: 'CRM Account', sync: true },
+  Contact: { qrew: 'Recruiting Candidate (paused)', sync: false },
+  TR1__Job__c: { qrew: 'Delivery project', sync: true },
+  TR1__Closing_Report__c: { qrew: 'Allocation', sync: true },
 } as const;
+
+export const ACCOUNT_CORE_SOQL_FIELDS = ['Id', 'Name', 'LastModifiedDate'] as const;
+export const OPTIONAL_ACCOUNT_FIELDS = [
+  'Website',
+  'Phone',
+  'Industry',
+  'BillingCountry',
+  'Type',
+  'AccountNumber',
+] as const;
+
+export const OPTIONAL_CLOSING_REPORT_FIELDS = [
+  'TR1__Job__c',
+  'TR1__Account__c',
+  'TR1__Candidate__c',
+  'TR1__Person_Placed__c',
+  'TR1__Start_Date__c',
+  'TR1__End_Date__c',
+  'TR1__Status__c',
+  'TR1__Bill_Rate__c',
+  'TR1__Pay_Rate__c',
+  'TR1__Percent_Allocated__c',
+  'TR1__Candidate__r.Email',
+  'TR1__Person_Placed__r.Email',
+] as const;
+
+export const CLOSING_REPORT_CORE_SOQL_FIELDS = ['Id', 'Name', 'LastModifiedDate'] as const;
+
+export const TIMESHEET_SOBJECT_CANDIDATES = [
+  'TR1__Timesheet_Hours__c',
+  'TR1__Timesheet_Entry__c',
+  'TR1__Time_Entry__c',
+  'TR1__Timesheet__c',
+] as const;
+
+export const OPTIONAL_TIMESHEET_HOUR_FIELDS = [
+  'TR1__Date__c',
+  'Date__c',
+  'Work_Date__c',
+  'TR1__Hours__c',
+  'Hours__c',
+  'TR1__Total_Hours__c',
+  'TR1__Job__c',
+  'TR1__Comments__c',
+  'TR1__Notes__c',
+  'TR1__Candidate__r.Email',
+  'TR1__Contact__r.Email',
+  'TR1__Employee__r.Email',
+  'TR1__Consultant__r.Email',
+  'TR1__Person__r.Email',
+] as const;
+
+export const TIMESHEET_HOUR_CORE_SOQL_FIELDS = ['Id', 'Name', 'LastModifiedDate'] as const;
 
 export type TargetRecruitObjectName = keyof typeof TARGET_RECRUIT_OBJECTS;
 

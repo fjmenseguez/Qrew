@@ -1,10 +1,17 @@
 import {
+  ACCOUNT_CORE_SOQL_FIELDS,
+  CLOSING_REPORT_CORE_SOQL_FIELDS,
   CONTACT_CORE_SOQL_FIELDS,
   DOCUMENTED_TR1_REST_PATHS,
   JOB_CORE_SOQL_FIELDS,
+  OPTIONAL_ACCOUNT_FIELDS,
+  OPTIONAL_CLOSING_REPORT_FIELDS,
   OPTIONAL_CONTACT_FIELDS,
+  OPTIONAL_TIMESHEET_HOUR_FIELDS,
   OPTIONAL_TR1_JOB_FIELDS,
   TARGET_RECRUIT_OBJECTS,
+  TIMESHEET_HOUR_CORE_SOQL_FIELDS,
+  TIMESHEET_SOBJECT_CANDIDATES,
 } from './target-recruit-inventory.js';
 
 export type TargetRecruitOasSummary = {
@@ -36,6 +43,49 @@ export type TargetRecruitCandidateDraft = {
   currentTitle: string | null;
   linkedinUrl: string | null;
   source: 'TARGET_RECRUIT';
+};
+
+export type TargetRecruitAccountDraft = {
+  externalId: string;
+  name: string;
+  website: string | null;
+  phone: string | null;
+  industry: string | null;
+  country: string | null;
+  accountType: string | null;
+  accountCode: string | null;
+};
+
+export type TargetRecruitDeliveryJobDraft = {
+  externalId: string;
+  name: string;
+  description: string | null;
+  accountExternalId: string | null;
+  status: 'PLANNED' | 'ACTIVE' | 'ON_HOLD' | 'COMPLETED' | 'CANCELLED';
+  startDate: string | null;
+  endDate: string | null;
+};
+
+export type TargetRecruitAllocationDraft = {
+  externalId: string;
+  jobExternalId: string | null;
+  accountExternalId: string | null;
+  talentEmail: string | null;
+  startDate: string;
+  endDate: string | null;
+  percent: number;
+  billingRate: number | null;
+  costRate: number | null;
+  status: 'ACTIVE' | 'ENDED';
+};
+
+export type TargetRecruitHourDraft = {
+  externalId: string;
+  workDate: string;
+  minutes: number;
+  jobExternalId: string | null;
+  talentEmail: string | null;
+  description: string | null;
 };
 
 export function normalizeSalesforceInstanceUrl(raw?: string | null): string {
@@ -148,6 +198,38 @@ export function soqlFieldsForContact(summary: TargetRecruitOasSummary | null): s
   return selectSoqlFields([...CONTACT_CORE_SOQL_FIELDS], OPTIONAL_CONTACT_FIELDS, summary, 'Contact');
 }
 
+export function soqlFieldsForAccount(summary: TargetRecruitOasSummary | null): string[] {
+  return selectSoqlFields([...ACCOUNT_CORE_SOQL_FIELDS], OPTIONAL_ACCOUNT_FIELDS, summary, 'Account');
+}
+
+export function soqlFieldsForClosingReport(summary: TargetRecruitOasSummary | null): string[] {
+  return selectSoqlFields(
+    [...CLOSING_REPORT_CORE_SOQL_FIELDS],
+    OPTIONAL_CLOSING_REPORT_FIELDS,
+    summary,
+    'TR1__Closing_Report__c',
+  );
+}
+
+export function soqlFieldsForTimesheetHours(
+  summary: TargetRecruitOasSummary | null,
+  sobject: string,
+): string[] {
+  return selectSoqlFields(
+    [...TIMESHEET_HOUR_CORE_SOQL_FIELDS],
+    OPTIONAL_TIMESHEET_HOUR_FIELDS,
+    summary,
+    sobject,
+  );
+}
+
+export function timesheetHourSobjects(summary: TargetRecruitOasSummary | null): string[] {
+  const fromOas = (summary?.objects ?? []).filter((name) =>
+    /timesheet|timecard|time.?entry|hours/i.test(name),
+  );
+  return unique([...fromOas, ...TIMESHEET_SOBJECT_CANDIDATES]);
+}
+
 function selectSoqlFields(
   core: string[],
   optional: readonly string[],
@@ -237,6 +319,123 @@ export function mapTargetRecruitCandidate(raw: unknown): TargetRecruitCandidateD
   };
 }
 
+export function mapTargetRecruitAccount(raw: unknown): TargetRecruitAccountDraft | null {
+  const row = asRecord(raw);
+  if (!row) {
+    return null;
+  }
+  const externalId = salesforceId(row.Id) ?? asString(row.Id);
+  const name = asString(row.Name);
+  if (!externalId || !name) {
+    return null;
+  }
+  return {
+    externalId,
+    name,
+    website: asString(row.Website),
+    phone: asString(row.Phone),
+    industry: asString(row.Industry),
+    country: asString(row.BillingCountry),
+    accountType: asString(row.Type),
+    accountCode: asString(row.AccountNumber),
+  };
+}
+
+export function mapTargetRecruitDeliveryJob(raw: unknown): TargetRecruitDeliveryJobDraft | null {
+  const job = mapTargetRecruitJob(raw);
+  if (!job) {
+    return null;
+  }
+  const row = asRecord(raw) ?? {};
+  return {
+    externalId: job.externalId,
+    name: job.title,
+    description: job.description,
+    accountExternalId: salesforceId(row.TR1__Account__c),
+    status: mapDeliveryStatus(job.status),
+    startDate: isoDate(row.TR1__Open_Date__c),
+    endDate: isoDate(row.TR1__Closed_Date__c),
+  };
+}
+
+export function mapTargetRecruitAllocation(raw: unknown): TargetRecruitAllocationDraft | null {
+  const row = asRecord(raw);
+  if (!row) {
+    return null;
+  }
+  const externalId = salesforceId(row.Id) ?? asString(row.Id);
+  const startDate = isoDate(row.TR1__Start_Date__c) ?? isoDate(row.LastModifiedDate)?.slice(0, 10);
+  if (!externalId || !startDate) {
+    return null;
+  }
+  const endDate = isoDate(row.TR1__End_Date__c);
+  const statusFold = fold(asString(row.TR1__Status__c) ?? '');
+  const ended =
+    Boolean(endDate && endDate < new Date().toISOString().slice(0, 10)) ||
+    statusFold.includes('END') ||
+    statusFold.includes('CLOSE') ||
+    statusFold.includes('INACTIVE');
+  return {
+    externalId,
+    jobExternalId: salesforceId(row.TR1__Job__c),
+    accountExternalId: salesforceId(row.TR1__Account__c),
+    talentEmail: relatedEmail(row, [
+      'TR1__Candidate__r',
+      'TR1__Person_Placed__r',
+    ]),
+    startDate,
+    endDate,
+    percent: clampPercent(asPositiveInt(row.TR1__Percent_Allocated__c) ?? 100),
+    billingRate: asPositiveInt(row.TR1__Bill_Rate__c),
+    costRate: asPositiveInt(row.TR1__Pay_Rate__c),
+    status: ended ? 'ENDED' : 'ACTIVE',
+  };
+}
+
+export function mapTargetRecruitHour(raw: unknown): TargetRecruitHourDraft | null {
+  const row = asRecord(raw);
+  if (!row) {
+    return null;
+  }
+  const externalId = salesforceId(row.Id) ?? asString(row.Id);
+  const workDate =
+    isoDate(row.TR1__Date__c) ?? isoDate(row.Date__c) ?? isoDate(row.Work_Date__c);
+  const hours =
+    asNumber(row.TR1__Hours__c) ?? asNumber(row.Hours__c) ?? asNumber(row.TR1__Total_Hours__c);
+  if (!externalId || !workDate || hours == null || hours <= 0) {
+    return null;
+  }
+  return {
+    externalId,
+    workDate,
+    minutes: Math.round(hours * 60),
+    jobExternalId: salesforceId(row.TR1__Job__c),
+    talentEmail: relatedEmail(row, [
+      'TR1__Candidate__r',
+      'TR1__Contact__r',
+      'TR1__Employee__r',
+      'TR1__Consultant__r',
+      'TR1__Person__r',
+    ]),
+    description: asString(row.TR1__Comments__c) ?? asString(row.TR1__Notes__c) ?? asString(row.Name),
+  };
+}
+
+export function mapDeliveryStatus(
+  status: TargetRecruitJobDraft['status'],
+): TargetRecruitDeliveryJobDraft['status'] {
+  if (status === 'ON_HOLD') {
+    return 'ON_HOLD';
+  }
+  if (status === 'CLOSED') {
+    return 'COMPLETED';
+  }
+  if (status === 'DRAFT') {
+    return 'PLANNED';
+  }
+  return 'ACTIVE';
+}
+
 export function isClientContactRecordType(name: string | null): boolean {
   if (!name) {
     return false;
@@ -307,6 +506,55 @@ function asStringArrayMap(value: unknown): Record<string, string[]> {
     }
   }
   return result;
+}
+
+function salesforceId(value: unknown): string | null {
+  const text = asString(value);
+  if (text) {
+    return text;
+  }
+  const nested = asRecord(value);
+  return nested ? asString(nested.Id) : null;
+}
+
+function relatedEmail(row: Record<string, unknown>, keys: string[]): string | null {
+  for (const key of keys) {
+    const nested = asRecord(row[key]);
+    const email = asString(nested?.Email)?.toLowerCase();
+    if (email?.includes('@')) {
+      return email;
+    }
+    const dotted = asString(row[`${key}.Email`])?.toLowerCase();
+    if (dotted?.includes('@')) {
+      return dotted;
+    }
+  }
+  return null;
+}
+
+function isoDate(value: unknown): string | null {
+  const text = asString(value);
+  if (!text) {
+    return null;
+  }
+  const match = text.match(/^(\d{4}-\d{2}-\d{2})/);
+  return match?.[1] ?? null;
+}
+
+function clampPercent(value: number): number {
+  return Math.min(100, Math.max(1, value));
+}
+
+function asNumber(value: unknown): number | null {
+  if (typeof value === 'number' && Number.isFinite(value)) {
+    return value;
+  }
+  const text = asString(value);
+  if (!text) {
+    return null;
+  }
+  const parsed = Number(text.replace(/,/g, ''));
+  return Number.isFinite(parsed) ? parsed : null;
 }
 
 function asString(value: unknown): string | null {

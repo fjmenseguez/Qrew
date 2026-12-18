@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   upsertTargetRecruitCandidate,
   upsertTargetRecruitJob,
+  weekBoundsUtc,
   type TargetRecruitDb,
 } from './target-recruit-sync.js';
 import type { TargetRecruitCandidateDraft, TargetRecruitJobDraft } from './target-recruit-map.js';
@@ -176,5 +177,13 @@ describe('upsertTargetRecruitCandidate', () => {
     expect(await upsertTargetRecruitCandidate(db, 'org-a', 'actor', candidate)).toBe('created');
     expect(db.candidates.find((row) => row.id === 'cand-b')?.firstName).toBe('Kept');
     expect(db.candidates.filter((row) => row.organizationId === 'org-a')).toHaveLength(1);
+  });
+});
+
+describe('weekBoundsUtc', () => {
+  it('uses Monday–Sunday UTC for imported hours', () => {
+    const week = weekBoundsUtc('2026-01-07');
+    expect(week.periodStart.toISOString().slice(0, 10)).toBe('2026-01-05');
+    expect(week.periodEnd.toISOString().slice(0, 10)).toBe('2026-01-11');
   });
 });

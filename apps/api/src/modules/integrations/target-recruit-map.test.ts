@@ -2,7 +2,11 @@ import { describe, expect, it } from 'vitest';
 import { DOCUMENTED_TR1_REST_PATHS } from './target-recruit-inventory.js';
 import {
   isClientContactRecordType,
+  mapTargetRecruitAccount,
+  mapTargetRecruitAllocation,
   mapTargetRecruitCandidate,
+  mapTargetRecruitDeliveryJob,
+  mapTargetRecruitHour,
   mapTargetRecruitJob,
   mergeDiscoveredPaths,
   normalizeSalesforceInstanceUrl,
@@ -165,6 +169,59 @@ describe('isClientContactRecordType', () => {
     expect(isClientContactRecordType(null)).toBe(false);
     expect(isClientContactRecordType('Candidate')).toBe(false);
     expect(isClientContactRecordType('Hiring Manager')).toBe(true);
+  });
+});
+
+describe('delivery maps', () => {
+  it('maps Account, Job→Delivery, Closing Report→allocation, and hours', () => {
+    expect(
+      mapTargetRecruitAccount({
+        Id: '001000000000001',
+        Name: 'Acme',
+        BillingCountry: 'AR',
+        Website: 'https://acme.test',
+      }),
+    ).toMatchObject({ externalId: '001000000000001', name: 'Acme', country: 'AR' });
+    expect(
+      mapTargetRecruitDeliveryJob({
+        Id: 'a0J000000000001',
+        Name: 'Platform',
+        TR1__Status__c: 'Open',
+        TR1__Account__c: '001000000000001',
+      }),
+    ).toMatchObject({
+      externalId: 'a0J000000000001',
+      name: 'Platform',
+      status: 'ACTIVE',
+      accountExternalId: '001000000000001',
+    });
+    expect(
+      mapTargetRecruitAllocation({
+        Id: 'a1C000000000001',
+        TR1__Job__c: 'a0J000000000001',
+        TR1__Start_Date__c: '2026-01-05',
+        TR1__Candidate__r: { Email: 'maya@example.test' },
+        TR1__Percent_Allocated__c: 50,
+      }),
+    ).toMatchObject({
+      talentEmail: 'maya@example.test',
+      jobExternalId: 'a0J000000000001',
+      percent: 50,
+      status: 'ACTIVE',
+    });
+    expect(
+      mapTargetRecruitHour({
+        Id: 'a2H000000000001',
+        TR1__Date__c: '2026-01-06',
+        TR1__Hours__c: 8,
+        TR1__Job__c: 'a0J000000000001',
+        TR1__Employee__r: { Email: 'maya@example.test' },
+      }),
+    ).toMatchObject({
+      minutes: 480,
+      workDate: '2026-01-06',
+      talentEmail: 'maya@example.test',
+    });
   });
 });
 

@@ -871,6 +871,7 @@ model Account {
   referringEmployee    String?       @map("referring_employee")
   contractAdmin        Json?         @map("contract_admin")
   notes                String?
+  externalId           String?       @map("external_id")
   createdAt            DateTime      @default(now()) @map("created_at") @db.Timestamptz(6)
   createdBy            String?       @map("created_by") @db.Uuid
   updatedAt            DateTime      @updatedAt @map("updated_at") @db.Timestamptz(6)
@@ -887,6 +888,7 @@ model Account {
   deliveryProjects DeliveryProject[]
 
   @@index([organizationId, status])
+  @@unique([organizationId, externalId])
   @@map("accounts")
 }
 
@@ -1371,6 +1373,7 @@ model Allocation {
   costRate           Int?             @map("cost_rate")
   status             AllocationStatus @default(ACTIVE)
   overrideOverlap    Boolean          @default(false) @map("override_overlap")
+  externalId         String?          @map("external_id")
   createdAt          DateTime         @default(now()) @map("created_at") @db.Timestamptz(6)
   createdBy          String?          @map("created_by") @db.Uuid
   updatedAt          DateTime         @updatedAt @map("updated_at") @db.Timestamptz(6)
@@ -1385,6 +1388,7 @@ model Allocation {
   @@index([talentProfileId, startDate])
   @@index([requestId])
   @@index([projectId])
+  @@unique([organizationId, externalId])
   @@map("allocations")
 }
 
@@ -1492,6 +1496,7 @@ model DeliveryProject {
   startDate      DateTime?             @map("start_date") @db.Date
   endDate        DateTime?             @map("end_date") @db.Date
   notes          String?
+  externalId     String?               @map("external_id")
   createdAt      DateTime              @default(now()) @map("created_at") @db.Timestamptz(6)
   createdBy      String?               @map("created_by") @db.Uuid
   updatedAt      DateTime              @updatedAt @map("updated_at") @db.Timestamptz(6)
@@ -1508,6 +1513,7 @@ model DeliveryProject {
   timesheetEntries TimesheetEntry[]
 
   @@index([organizationId, status])
+  @@unique([organizationId, externalId])
   @@map("delivery_projects")
 }
 
@@ -1613,6 +1619,7 @@ model TimesheetEntry {
   description String?
   billable    Boolean  @default(true)
   locked      Boolean  @default(false)
+  externalId  String?  @map("external_id")
 
   timesheet Timesheet        @relation(fields: [timesheetId], references: [id], onDelete: Cascade)
   project   DeliveryProject? @relation(fields: [projectId], references: [id], onDelete: SetNull)
@@ -1621,6 +1628,7 @@ model TimesheetEntry {
   @@index([timesheetId, workDate])
   @@index([workDate])
   @@index([projectId])
+  @@unique([externalId])
   @@map("timesheet_entries")
 }
 

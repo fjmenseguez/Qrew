@@ -1,11 +1,23 @@
 import { newId } from '../../common/ids.js';
 import {
+  mapTargetRecruitAccount,
+  mapTargetRecruitAllocation,
   mapTargetRecruitCandidate,
+  mapTargetRecruitDeliveryJob,
+  mapTargetRecruitHour,
   mapTargetRecruitJob,
+  soqlFieldsForAccount,
+  soqlFieldsForClosingReport,
   soqlFieldsForContact,
   soqlFieldsForJob,
+  soqlFieldsForTimesheetHours,
   stripInvalidSoqlField,
+  timesheetHourSobjects,
+  type TargetRecruitAccountDraft,
+  type TargetRecruitAllocationDraft,
   type TargetRecruitCandidateDraft,
+  type TargetRecruitDeliveryJobDraft,
+  type TargetRecruitHourDraft,
   type TargetRecruitJobDraft,
   type TargetRecruitOasSummary,
 } from './target-recruit-map.js';
@@ -184,4 +196,293 @@ export function mapCandidateRecords(records: unknown[]): TargetRecruitCandidateD
   return records
     .map(mapTargetRecruitCandidate)
     .filter((row): row is TargetRecruitCandidateDraft => Boolean(row));
+}
+
+export function mapAccountRecords(records: unknown[]): TargetRecruitAccountDraft[] {
+  return records
+    .map(mapTargetRecruitAccount)
+    .filter((row): row is TargetRecruitAccountDraft => Boolean(row));
+}
+
+export function mapDeliveryJobRecords(records: unknown[]): TargetRecruitDeliveryJobDraft[] {
+  return records
+    .map(mapTargetRecruitDeliveryJob)
+    .filter((row): row is TargetRecruitDeliveryJobDraft => Boolean(row));
+}
+
+export function mapAllocationRecords(records: unknown[]): TargetRecruitAllocationDraft[] {
+  return records
+    .map(mapTargetRecruitAllocation)
+    .filter((row): row is TargetRecruitAllocationDraft => Boolean(row));
+}
+
+export function mapHourRecords(records: unknown[]): TargetRecruitHourDraft[] {
+  return records.map(mapTargetRecruitHour).filter((row): row is TargetRecruitHourDraft => Boolean(row));
+}
+
+export async function fetchAccounts(
+  client: TargetRecruitClient,
+  summary: TargetRecruitOasSummary | null,
+  deadline: number,
+) {
+  return queryWithOptionalFields(
+    client,
+    soqlFieldsForAccount(summary),
+    'FROM Account ORDER BY LastModifiedDate DESC',
+    deadline,
+  );
+}
+
+export async function fetchClosingReports(
+  client: TargetRecruitClient,
+  summary: TargetRecruitOasSummary | null,
+  deadline: number,
+) {
+  return queryWithOptionalFields(
+    client,
+    soqlFieldsForClosingReport(summary),
+    'FROM TR1__Closing_Report__c ORDER BY LastModifiedDate DESC',
+    deadline,
+  );
+}
+
+export async function fetchTimesheetHours(
+  client: TargetRecruitClient,
+  summary: TargetRecruitOasSummary | null,
+  deadline: number,
+) {
+  let lastError: Error | null = null;
+  for (const sobject of timesheetHourSobjects(summary)) {
+    try {
+      return await queryWithOptionalFields(
+        client,
+        soqlFieldsForTimesheetHours(summary, sobject),
+        `FROM ${sobject} ORDER BY LastModifiedDate DESC`,
+        deadline,
+      );
+    } catch (error) {
+      lastError = error instanceof Error ? error : new Error(String(error));
+      if (!/sObject type|INVALID_TYPE|does not exist/i.test(lastError.message)) {
+        throw lastError;
+      }
+    }
+  }
+  if (lastError) {
+    throw lastError;
+  }
+  return { records: [], timedOut: false, fetched: 0 };
+}
+
+const DEFAULT_PROJECT_TASKS = [
+  { name: '1.Regular', billable: true, sortOrder: 1 },
+  { name: '2.Overtime', billable: true, sortOrder: 2 },
+  { name: '3.Internal Projects', billable: false, sortOrder: 3 },
+  { name: '4.PTO', billable: false, sortOrder: 4 },
+  { name: '5.Candidate Interview', billable: false, sortOrder: 5 },
+  { name: '6.Bench', billable: false, sortOrder: 6 },
+  { name: '7.Holiday', billable: false, sortOrder: 7 },
+  { name: 'Unpaid Time Off', billable: false, sortOrder: 8 },
+];
+
+export async function upsertTargetRecruitAccount(
+  db: {
+    account: {
+      findFirst: (args: unknown) => Promise<{ id: string } | null>;
+      create: (args: unknown) => Promise<{ id: string }>;
+      update: (args: unknown) => Promise<unknown>;
+    };
+  },
+  organizationId: string,
+  actorUserId: string | null,
+  draft: TargetRecruitAccountDraft,
+): Promise<string> {
+  const existing = await db.account.findFirst({
+    where: { organizationId, externalId: draft.externalId, deletedAt: null },
+    select: { id: true },
+  } as never);
+  const data = {
+    name: draft.name,
+    website: draft.website,
+    phone: draft.phone,
+    industry: draft.industry,
+    country: draft.country,
+    accountType: draft.accountType,
+    accountCode: draft.accountCode,
+    source: 'TARGET_RECRUIT',
+    externalId: draft.externalId,
+    updatedBy: actorUserId,
+    deletedAt: null,
+  };
+  if (existing) {
+    await db.account.update({ where: { id: existing.id }, data } as never);
+    return existing.id;
+  }
+  const created = await db.account.create({
+    data: {
+      id: newId(),
+      organizationId,
+      createdBy: actorUserId,
+      ...data,
+    },
+  } as never);
+  return created.id;
+}
+
+export async function upsertTargetRecruitDeliveryProject(
+  db: {
+    deliveryProject: {
+      findFirst: (args: unknown) => Promise<{ id: string } | null>;
+      create: (args: unknown) => Promise<{ id: string }>;
+      update: (args: unknown) => Promise<unknown>;
+    };
+  },
+  organizationId: string,
+  actorUserId: string | null,
+  draft: TargetRecruitDeliveryJobDraft,
+  accountId: string | null,
+): Promise<string> {
+  const existing = await db.deliveryProject.findFirst({
+    where: { organizationId, externalId: draft.externalId, deletedAt: null },
+    select: { id: true },
+  } as never);
+  const data = {
+    name: draft.name,
+    description: draft.description,
+    accountId,
+    status: draft.status,
+    startDate: draft.startDate ? new Date(`${draft.startDate}T00:00:00.000Z`) : null,
+    endDate: draft.endDate ? new Date(`${draft.endDate}T00:00:00.000Z`) : null,
+    externalId: draft.externalId,
+    updatedBy: actorUserId,
+    deletedAt: null,
+  };
+  if (existing) {
+    await db.deliveryProject.update({ where: { id: existing.id }, data } as never);
+    return existing.id;
+  }
+  const created = await db.deliveryProject.create({
+    data: {
+      id: newId(),
+      organizationId,
+      createdBy: actorUserId,
+      ...data,
+      tasks: { create: DEFAULT_PROJECT_TASKS.map((task) => ({ id: newId(), ...task })) },
+    },
+  } as never);
+  return created.id;
+}
+
+export async function upsertTargetRecruitAllocationRow(
+  db: {
+    allocation: {
+      findFirst: (args: unknown) => Promise<{ id: string } | null>;
+      create: (args: unknown) => Promise<{ id: string }>;
+      update: (args: unknown) => Promise<unknown>;
+    };
+  },
+  organizationId: string,
+  actorUserId: string | null,
+  draft: TargetRecruitAllocationDraft,
+  talentProfileId: string,
+  projectId: string | null,
+): Promise<string> {
+  const existing = await db.allocation.findFirst({
+    where: { organizationId, externalId: draft.externalId },
+    select: { id: true },
+  } as never);
+  const data = {
+    talentProfileId,
+    projectId,
+    startDate: new Date(`${draft.startDate}T00:00:00.000Z`),
+    endDate: draft.endDate ? new Date(`${draft.endDate}T00:00:00.000Z`) : null,
+    percent: draft.percent,
+    billingRate: draft.billingRate,
+    costRate: draft.costRate,
+    status: draft.status,
+    externalId: draft.externalId,
+    updatedBy: actorUserId,
+  };
+  if (existing) {
+    await db.allocation.update({ where: { id: existing.id }, data } as never);
+    return existing.id;
+  }
+  const created = await db.allocation.create({
+    data: {
+      id: newId(),
+      organizationId,
+      createdBy: actorUserId,
+      ...data,
+    },
+  } as never);
+  return created.id;
+}
+
+export function weekBoundsUtc(isoDate: string): { periodStart: Date; periodEnd: Date } {
+  const periodStart = new Date(`${isoDate}T00:00:00.000Z`);
+  const day = periodStart.getUTCDay();
+  const diff = day === 0 ? -6 : 1 - day;
+  periodStart.setUTCDate(periodStart.getUTCDate() + diff);
+  const periodEnd = new Date(periodStart);
+  periodEnd.setUTCDate(periodEnd.getUTCDate() + 6);
+  return { periodStart, periodEnd };
+}
+
+export async function upsertTargetRecruitHourRow(
+  db: {
+    timesheet: {
+      findFirst: (args: unknown) => Promise<{ id: string } | null>;
+      create: (args: unknown) => Promise<{ id: string }>;
+    };
+    timesheetEntry: {
+      findFirst: (args: unknown) => Promise<{ id: string } | null>;
+      create: (args: unknown) => Promise<unknown>;
+      update: (args: unknown) => Promise<unknown>;
+    };
+  },
+  organizationId: string,
+  actorUserId: string | null,
+  draft: TargetRecruitHourDraft,
+  talentProfileId: string,
+  projectId: string | null,
+): Promise<'created' | 'updated'> {
+  const { periodStart, periodEnd } = weekBoundsUtc(draft.workDate);
+  let sheet = await db.timesheet.findFirst({
+    where: { organizationId, talentProfileId, periodStart },
+    select: { id: true },
+  } as never);
+  if (!sheet) {
+    sheet = await db.timesheet.create({
+      data: {
+        id: newId(),
+        organizationId,
+        talentProfileId,
+        periodStart,
+        periodEnd,
+        status: 'APPROVED',
+        createdBy: actorUserId,
+        updatedBy: actorUserId,
+      },
+      select: { id: true },
+    } as never);
+  }
+  const existing = await db.timesheetEntry.findFirst({
+    where: { externalId: draft.externalId },
+    select: { id: true },
+  } as never);
+  const data = {
+    workDate: new Date(`${draft.workDate}T00:00:00.000Z`),
+    projectId,
+    minutes: draft.minutes,
+    description: draft.description,
+    billable: true,
+    externalId: draft.externalId,
+  };
+  if (existing) {
+    await db.timesheetEntry.update({ where: { id: existing.id }, data } as never);
+    return 'updated';
+  }
+  await db.timesheetEntry.create({
+    data: { id: newId(), timesheetId: sheet.id, ...data },
+  } as never);
+  return 'created';
 }

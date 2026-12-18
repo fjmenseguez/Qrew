@@ -40,7 +40,7 @@ const CATALOG: Array<{
   {
     provider: INTEGRATION_PROVIDERS.TARGET_RECRUIT,
     title: 'TargetRecruit (Bullhorn Recruitment Cloud)',
-    help: 'Connected App consumer key + secret and instance URL. Qrew requests an OAuth token (client credentials), then syncs TR1__Job__c and Contact. Does not overwrite Humand employees.',
+    help: 'Syncs Salesforce Accounts, Jobs (Delivery projects), Closing Reports (allocations), and timesheet hours so employees can load hours. Recruiting candidates are paused.',
     settings: [
       {
         name: 'instanceUrl',

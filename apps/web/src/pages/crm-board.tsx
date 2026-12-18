@@ -34,11 +34,11 @@ export function CrmBoardPage() {
     try {
       const [pipeline, items, accountPage] = await Promise.all([
         api.listCrmPipeline(),
-        api.listOpportunities(),
-        api.listAccounts(),
+        api.listOpportunities({ pageSize: '100' }),
+        api.listAccounts({ pageSize: '100' }),
       ]);
       setStages(pipeline);
-      setRows(items);
+      setRows(items.data);
       setAccounts(accountPage.data);
       setError(null);
     } catch (cause) {

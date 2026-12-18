@@ -41,8 +41,8 @@ export function TalentPersonDetailPage() {
   useEffect(() => {
     void load();
     void api
-      .members()
-      .then(setMembers)
+      .members({ pageSize: '100' })
+      .then((result) => setMembers(result.data))
       .catch(() => undefined);
     void api
       .listHolidayCalendars()

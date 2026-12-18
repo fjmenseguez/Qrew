@@ -1,8 +1,10 @@
 import { Inject, Injectable } from '@nestjs/common';
 import { ROLE_KEYS } from '@qrew/types';
+import type { MembershipStatus, Prisma } from '@qrew/database';
 import { PrismaService } from '../../infrastructure/prisma.service.js';
 import { AuditService } from '../audit/audit.service.js';
 import { validationError } from '../../common/app.exception.js';
+import { paginationMeta, parsePage } from '../../common/pagination.js';
 import { sortRoleKeys } from './membership-roles.js';
 
 const ASSIGNABLE_ROLE_KEYS = new Set<string>(Object.values(ROLE_KEYS));
@@ -14,25 +16,52 @@ export class MembershipService {
     @Inject(AuditService) private readonly audit: AuditService,
   ) {}
 
-  async list(organizationId: string) {
-    const rows = await this.prisma.membership.findMany({
-      where: { organizationId },
-      include: {
-        user: true,
-        roles: { include: { role: true } },
-      },
-      orderBy: { createdAt: 'asc' },
-    });
+  async list(
+    organizationId: string,
+    query: { q?: string; status?: string; page?: string; pageSize?: string } = {},
+  ) {
+    const { page, pageSize, skip } = parsePage(query.page, query.pageSize);
+    const q = query.q?.trim();
+    const status: MembershipStatus | undefined =
+      query.status === 'ACTIVE' || query.status === 'DISABLED' ? query.status : undefined;
+    const where: Prisma.MembershipWhereInput = {
+      organizationId,
+      ...(status ? { status } : {}),
+      ...(q
+        ? {
+            OR: [
+              { user: { name: { contains: q, mode: 'insensitive' as const } } },
+              { user: { email: { contains: q, mode: 'insensitive' as const } } },
+            ],
+          }
+        : {}),
+    };
+    const [total, rows] = await this.prisma.$transaction([
+      this.prisma.membership.count({ where }),
+      this.prisma.membership.findMany({
+        where,
+        include: {
+          user: true,
+          roles: { include: { role: true } },
+        },
+        orderBy: { createdAt: 'asc' },
+        skip,
+        take: pageSize,
+      }),
+    ]);
 
-    return rows.map((row) => ({
-      id: row.id,
-      userId: row.userId,
-      name: row.user.name,
-      email: row.user.email,
-      status: row.status,
-      roles: sortRoleKeys(row.roles.map((item) => item.role.key)),
-      joinedAt: row.createdAt.toISOString(),
-    }));
+    return {
+      data: rows.map((row) => ({
+        id: row.id,
+        userId: row.userId,
+        name: row.user.name,
+        email: row.user.email,
+        status: row.status,
+        roles: sortRoleKeys(row.roles.map((item) => item.role.key)),
+        joinedAt: row.createdAt.toISOString(),
+      })),
+      pagination: paginationMeta(page, pageSize, total),
+    };
   }
 
   async findById(organizationId: string, membershipId: string) {

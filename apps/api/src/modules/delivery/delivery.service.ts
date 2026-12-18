@@ -102,7 +102,7 @@ export class DeliveryService {
     ]);
     return {
       data: rows.map((row) => this.toList(row)),
-      meta: { pagination: paginationMeta(page, pageSize, total) },
+      pagination: paginationMeta(page, pageSize, total),
     };
   }
 

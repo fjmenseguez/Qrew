@@ -52,9 +52,8 @@ export class TargetRecruitClient {
     soql: string,
     options: { deadline: number; pageLimit?: number },
   ): Promise<{ records: unknown[]; timedOut: boolean; fetched: number }> {
-    const pageLimit = options.pageLimit ?? 200;
     const records: unknown[] = [];
-    let page = await this.query(`${soql} LIMIT ${pageLimit}`);
+    let page = await this.query(soql);
     records.push(...page.records);
     let timedOut = false;
     while (!page.done && page.nextRecordsUrl) {
@@ -64,6 +63,9 @@ export class TargetRecruitClient {
       }
       page = await this.queryNext(page.nextRecordsUrl);
       records.push(...page.records);
+      if (options.pageLimit && records.length >= options.pageLimit) {
+        break;
+      }
     }
     return { records, timedOut, fetched: records.length };
   }

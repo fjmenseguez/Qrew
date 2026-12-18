@@ -21,8 +21,8 @@ export function RecruitingBoardPage() {
       const [pipeline, items, candidatePage, jobPage] = await Promise.all([
         api.listPipeline(),
         api.listSubmissions(),
-        api.listCandidates(),
-        api.listJobs(),
+        api.listCandidates({ pageSize: '100' }),
+        api.listJobs({ pageSize: '100' }),
       ]);
       setStages(pipeline);
       setSubmissions(items);

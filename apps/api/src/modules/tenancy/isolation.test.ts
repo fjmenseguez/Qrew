@@ -109,7 +109,7 @@ describe.skipIf(!(await databaseAvailable()))('tenant isolation', () => {
     const sneaky = await memberships.findById(acmeId, bobMembershipId);
     expect(sneaky).toBeNull();
     const visible = await memberships.list(acmeId);
-    expect(visible.every((row) => row.email.includes('@acme.test'))).toBe(true);
+    expect(visible.data.every((row) => row.email.includes('@acme.test'))).toBe(true);
   });
 
   it('enables recruiting for one tenant and denies it for the other', async () => {

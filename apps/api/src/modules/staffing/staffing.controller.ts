@@ -125,14 +125,20 @@ export class StaffingController {
     @Query('talentProfileId') talentProfileId?: string,
     @Query('requestId') requestId?: string,
     @Query('projectId') projectId?: string,
+    @Query('q') q?: string,
+    @Query('status') status?: string,
+    @Query('page') page?: string,
+    @Query('pageSize') pageSize?: string,
   ) {
-    return {
-      data: await this.staffing.listAllocations(context.organizationId, context.modules, {
-        talentProfileId,
-        requestId,
-        projectId,
-      }),
-    };
+    return this.staffing.listAllocations(context.organizationId, context.modules, {
+      talentProfileId,
+      requestId,
+      projectId,
+      q,
+      status,
+      page,
+      pageSize,
+    });
   }
 
   @Post('allocations')

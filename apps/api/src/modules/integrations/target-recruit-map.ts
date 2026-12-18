@@ -54,6 +54,15 @@ export type TargetRecruitAccountDraft = {
   country: string | null;
   accountType: string | null;
   accountCode: string | null;
+  shortName: string | null;
+  billingAddress: string | null;
+  notes: string | null;
+  employeeCount: number | null;
+  annualRevenue: number | null;
+  size: string | null;
+  clientStatus: string | null;
+  leadChannel: string | null;
+  salesRegion: string | null;
 };
 
 export type TargetRecruitDeliveryJobDraft = {
@@ -329,15 +338,30 @@ export function mapTargetRecruitAccount(raw: unknown): TargetRecruitAccountDraft
   if (!externalId || !name) {
     return null;
   }
+  const street = asString(row.BillingStreet);
+  const city = asString(row.BillingCity);
+  const state = asString(row.BillingState);
+  const zip = asString(row.BillingPostalCode);
+  const billingAddress = [street, city, state, zip].filter(Boolean).join(', ') || null;
+  const employees = asPositiveInt(row.NumberOfEmployees);
   return {
     externalId,
     name,
     website: asString(row.Website),
     phone: asString(row.Phone),
     industry: asString(row.Industry),
-    country: asString(row.BillingCountry),
+    country: asString(row.BillingCountry) ?? asString(row.ShippingCountry),
     accountType: asString(row.Type),
     accountCode: asString(row.AccountNumber),
+    shortName: asString(row.Site),
+    billingAddress,
+    notes: asString(row.Description),
+    employeeCount: employees,
+    annualRevenue: asNumber(row.AnnualRevenue),
+    size: employees != null ? String(employees) : asString(row.Sic),
+    clientStatus: asString(row.Rating),
+    leadChannel: asString(row.AccountSource),
+    salesRegion: state,
   };
 }
 

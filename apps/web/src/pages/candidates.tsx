@@ -1,17 +1,21 @@
 import { FormEvent, useEffect, useState } from 'react';
 import { TableSkeleton } from '../components/page-skeleton.js';
 import { Link } from 'react-router-dom';
-import type { CandidateListItem, SavedViewRecord } from '@qrew/types';
+import type { CandidateListItem, Pagination, SavedViewRecord } from '@qrew/types';
 import { ApiClientError } from '@qrew/api-client';
 import { Button } from '@qrew/ui';
 import { api } from '../lib/api.js';
+import { ListPager } from '../components/list-pager.js';
+
+const PAGE_SIZE = 25;
 
 export function CandidatesPage() {
   const [rows, setRows] = useState<CandidateListItem[] | null>(null);
-  const [total, setTotal] = useState(0);
+  const [pagination, setPagination] = useState<Pagination | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [q, setQ] = useState('');
   const [status, setStatus] = useState('');
+  const [page, setPage] = useState(1);
   const [creating, setCreating] = useState(false);
   const [views, setViews] = useState<SavedViewRecord[]>([]);
   const [form, setForm] = useState({
@@ -22,19 +26,22 @@ export function CandidatesPage() {
     resumeText: '',
   });
 
-  async function load(nextQ = q, nextStatus = status) {
+  async function load(nextPage = page, nextQ = q, nextStatus = status) {
     try {
       const result = await api.listCandidates({
         q: nextQ || undefined,
         status: nextStatus || undefined,
+        page: String(nextPage),
+        pageSize: String(PAGE_SIZE),
       });
       setRows(result.data);
-      setTotal(result.pagination?.total ?? result.data.length);
+      setPagination(result.pagination ?? null);
       setViews(await api.listViews());
       setError(null);
     } catch (cause) {
       setError(cause instanceof ApiClientError ? cause.message : 'Unable to load candidates.');
       setRows([]);
+      setPagination(null);
     }
   }
 
@@ -102,7 +109,13 @@ export function CandidatesPage() {
           <option value="ACTIVE">Active</option>
           <option value="ARCHIVED">Archived</option>
         </select>
-        <Button variant="secondary" onClick={() => void load()}>
+        <Button
+          variant="secondary"
+          onClick={() => {
+            setPage(1);
+            void load(1, q, status);
+          }}
+        >
           Apply
         </Button>
         <Button variant="ghost" onClick={() => void saveView()}>
@@ -115,7 +128,8 @@ export function CandidatesPage() {
             onClick={() => {
               setQ(view.filters.q ?? '');
               setStatus(view.filters.status ?? '');
-              void load(view.filters.q ?? '', view.filters.status ?? '');
+              setPage(1);
+              void load(1, view.filters.q ?? '', view.filters.status ?? '');
             }}
           >
             {view.name}
@@ -176,7 +190,7 @@ export function CandidatesPage() {
 
       <article className="mt-4 rounded-[16px] border border-border bg-surface">
         <div className="border-b border-border px-5 py-3 text-[14px] font-semibold">
-          All candidates {rows ? `(${total})` : ''}
+          Candidates
         </div>
         {!rows ? (
           <TableSkeleton />
@@ -216,6 +230,16 @@ export function CandidatesPage() {
             </tbody>
           </table>
         )}
+        {rows && rows.length > 0 ? (
+          <ListPager
+            pagination={pagination}
+            noun="candidates"
+            onPage={(next) => {
+              setPage(next);
+              void load(next, q, status);
+            }}
+          />
+        ) : null}
       </article>
     </div>
   );

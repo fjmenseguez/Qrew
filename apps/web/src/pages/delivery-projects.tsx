@@ -1,31 +1,44 @@
 import { FormEvent, useEffect, useState } from 'react';
 import { TableSkeleton } from '../components/page-skeleton.js';
 import { Link } from 'react-router-dom';
-import type { AccountRecord, DeliveryProjectListItem } from '@qrew/types';
+import type { AccountRecord, DeliveryProjectListItem, Pagination } from '@qrew/types';
 import { ApiClientError } from '@qrew/api-client';
 import { Button } from '@qrew/ui';
 import { api } from '../lib/api.js';
+import { ListPager } from '../components/list-pager.js';
+
+const PAGE_SIZE = 25;
 
 export function DeliveryProjectsPage() {
   const [rows, setRows] = useState<DeliveryProjectListItem[] | null>(null);
+  const [pagination, setPagination] = useState<Pagination | null>(null);
   const [accounts, setAccounts] = useState<AccountRecord[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [creating, setCreating] = useState(false);
   const [q, setQ] = useState('');
+  const [status, setStatus] = useState('');
+  const [page, setPage] = useState(1);
   const [form, setForm] = useState({ name: '', accountId: '', billingModel: 'TIME_AND_MATERIAL', startDate: '' });
 
-  async function load() {
+  async function load(nextPage = page, nextQ = q, nextStatus = status) {
     try {
       const [projRes, accRes] = await Promise.all([
-        api.listDeliveryProjects({ q: q || undefined }),
-        api.listAccounts().catch(() => ({ data: [] as AccountRecord[] })),
+        api.listDeliveryProjects({
+          q: nextQ || undefined,
+          status: nextStatus || undefined,
+          page: String(nextPage),
+          pageSize: String(PAGE_SIZE),
+        }),
+        api.listAccounts({ pageSize: '100' }).catch(() => ({ data: [] as AccountRecord[] })),
       ]);
       setRows(projRes.data);
+      setPagination(projRes.pagination ?? null);
       setAccounts(accRes.data);
       setError(null);
     } catch (cause) {
       setError(cause instanceof ApiClientError ? cause.message : 'Unable to load projects.');
       setRows([]);
+      setPagination(null);
     }
   }
 
@@ -61,14 +74,40 @@ export function DeliveryProjectsPage() {
         </div>
         <Button onClick={() => setCreating(true)}>+ Add project</Button>
       </div>
-      <div className="mt-4 flex gap-2">
+      <div className="mt-4 flex flex-wrap items-end gap-2">
+        <p className="w-full text-[11px] font-medium tracking-[0.12em] text-fg-muted">FILTERS</p>
         <input
           value={q}
           onChange={(event) => setQ(event.target.value)}
+          onKeyDown={(event) => {
+            if (event.key === 'Enter') {
+              setPage(1);
+              void load(1, q, status);
+            }
+          }}
           placeholder="Search projects…"
-          className="h-9 w-64 rounded-[10px] border border-border px-3 text-[13px]"
+          className="h-9 w-64 rounded-[10px] border border-border bg-surface px-3 text-[13px]"
         />
-        <Button variant="secondary" onClick={() => void load()}>
+        <select
+          value={status}
+          onChange={(event) => setStatus(event.target.value)}
+          className="h-9 rounded-[10px] border border-border bg-surface px-3 text-[13px]"
+          aria-label="Status"
+        >
+          <option value="">All statuses</option>
+          <option value="PLANNED">Planned</option>
+          <option value="ACTIVE">Active</option>
+          <option value="ON_HOLD">On hold</option>
+          <option value="COMPLETED">Completed</option>
+          <option value="CANCELLED">Cancelled</option>
+        </select>
+        <Button
+          variant="secondary"
+          onClick={() => {
+            setPage(1);
+            void load(1, q, status);
+          }}
+        >
           Apply
         </Button>
       </div>
@@ -120,7 +159,7 @@ export function DeliveryProjectsPage() {
       ) : null}
       <article className="mt-4 rounded-[16px] border border-border bg-surface">
         <div className="border-b border-border px-5 py-3 text-[14px] font-semibold">
-          All projects {rows ? `(${rows.length})` : ''}
+          Projects
         </div>
         {!rows ? (
           <TableSkeleton />
@@ -155,6 +194,16 @@ export function DeliveryProjectsPage() {
             </tbody>
           </table>
         )}
+        {rows && rows.length > 0 ? (
+          <ListPager
+            pagination={pagination}
+            noun="projects"
+            onPage={(next) => {
+              setPage(next);
+              void load(next, q, status);
+            }}
+          />
+        ) : null}
       </article>
     </div>
   );

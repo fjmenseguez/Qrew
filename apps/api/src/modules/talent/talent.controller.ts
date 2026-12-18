@@ -103,7 +103,7 @@ export class TalentController {
     @Query('page') page?: string,
     @Query('pageSize') pageSize?: string,
   ) {
-    return this.talent.listPeople(context.organizationId, {
+    return this.talent.listPeople(context.organizationId, context.userId, {
       q,
       status,
       department,

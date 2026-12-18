@@ -150,7 +150,7 @@ export async function queryWithOptionalFields(
   for (;;) {
     const soql = `SELECT ${current.join(', ')} ${soqlFrom}`;
     try {
-      return await client.queryAll(soql, { deadline, pageLimit: 200 });
+      return await client.queryAll(soql, { deadline });
     } catch (error) {
       const message = error instanceof Error ? error.message : '';
       const next = stripInvalidSoqlField(current, message);
@@ -308,6 +308,15 @@ export async function upsertTargetRecruitAccount(
     country: draft.country,
     accountType: draft.accountType,
     accountCode: draft.accountCode,
+    shortName: draft.shortName,
+    billingAddress: draft.billingAddress,
+    notes: draft.notes,
+    employeeCount: draft.employeeCount,
+    annualRevenue: draft.annualRevenue,
+    size: draft.size,
+    clientStatus: draft.clientStatus,
+    leadChannel: draft.leadChannel,
+    salesRegion: draft.salesRegion,
     source: 'TARGET_RECRUIT',
     externalId: draft.externalId,
     updatedBy: actorUserId,

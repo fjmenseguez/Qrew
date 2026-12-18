@@ -1,31 +1,46 @@
 import { FormEvent, useEffect, useState } from 'react';
 import { TableSkeleton } from '../components/page-skeleton.js';
 import { Link, useNavigate } from 'react-router-dom';
-import type { TimesheetListItem } from '@qrew/types';
+import type { Pagination, TimesheetListItem } from '@qrew/types';
 import { PERMISSIONS } from '@qrew/types';
 import { ApiClientError } from '@qrew/api-client';
 import { Button } from '@qrew/ui';
 import { api } from '../lib/api.js';
 import { useSession } from '../lib/session.js';
+import { ListPager } from '../components/list-pager.js';
+
+const PAGE_SIZE = 25;
 
 export function TimesheetsPage() {
   const navigate = useNavigate();
   const { session } = useSession();
   const canManageAll = session?.permissions.includes(PERMISSIONS.TIMESHEETS_WRITE) ?? false;
   const [rows, setRows] = useState<TimesheetListItem[] | null>(null);
+  const [pagination, setPagination] = useState<Pagination | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [q, setQ] = useState('');
+  const [status, setStatus] = useState('');
+  const [page, setPage] = useState(1);
   const [openingMine, setOpeningMine] = useState(false);
   const [creating, setCreating] = useState(false);
   const [people, setPeople] = useState<Array<{ id: string; firstName: string; lastName: string }>>([]);
   const [form, setForm] = useState({ talentProfileId: '', periodStart: '' });
 
-  async function load() {
+  async function load(nextPage = page, nextQ = q, nextStatus = status) {
     try {
-      setRows((await api.listTimesheets()).data);
+      const result = await api.listTimesheets({
+        q: nextQ || undefined,
+        status: nextStatus || undefined,
+        page: String(nextPage),
+        pageSize: String(PAGE_SIZE),
+      });
+      setRows(result.data);
+      setPagination(result.pagination ?? null);
       setError(null);
     } catch (cause) {
       setError(cause instanceof ApiClientError ? cause.message : 'Unable to load timesheets.');
       setRows([]);
+      setPagination(null);
     }
   }
 
@@ -83,6 +98,42 @@ export function TimesheetsPage() {
           </Button>
         </div>
       </div>
+      <div className="mt-4 flex flex-wrap items-end gap-2">
+        <p className="w-full text-[11px] font-medium tracking-[0.12em] text-fg-muted">FILTERS</p>
+        <input
+          value={q}
+          onChange={(event) => setQ(event.target.value)}
+          onKeyDown={(event) => {
+            if (event.key === 'Enter') {
+              setPage(1);
+              void load(1, q, status);
+            }
+          }}
+          placeholder="Search person…"
+          className="h-9 w-64 rounded-[10px] border border-border bg-surface px-3 text-[13px]"
+        />
+        <select
+          value={status}
+          onChange={(event) => setStatus(event.target.value)}
+          className="h-9 rounded-[10px] border border-border bg-surface px-3 text-[13px]"
+          aria-label="Status"
+        >
+          <option value="">All statuses</option>
+          <option value="DRAFT">Draft</option>
+          <option value="SUBMITTED">Submitted</option>
+          <option value="APPROVED">Approved</option>
+          <option value="REJECTED">Rejected</option>
+        </select>
+        <Button
+          variant="secondary"
+          onClick={() => {
+            setPage(1);
+            void load(1, q, status);
+          }}
+        >
+          Apply
+        </Button>
+      </div>
       {error ? <p className="mt-3 text-[13px] text-danger">{error}</p> : null}
       {creating && canManageAll ? (
         <form onSubmit={onCreate} className="mt-4 grid gap-2 rounded-[16px] border border-border bg-surface p-5 md:grid-cols-2">
@@ -116,7 +167,7 @@ export function TimesheetsPage() {
       ) : null}
       <article className="mt-4 rounded-[16px] border border-border bg-surface">
         <div className="border-b border-border px-5 py-3 text-[14px] font-semibold">
-          {canManageAll ? 'All timesheets' : 'My timesheets'} {rows ? `(${rows.length})` : ''}
+          {canManageAll ? 'Timesheets' : 'My timesheets'}
         </div>
         {!rows ? (
           <TableSkeleton />
@@ -155,6 +206,16 @@ export function TimesheetsPage() {
             </tbody>
           </table>
         )}
+        {rows && rows.length > 0 ? (
+          <ListPager
+            pagination={pagination}
+            noun="timesheets"
+            onPage={(next) => {
+              setPage(next);
+              void load(next, q, status);
+            }}
+          />
+        ) : null}
       </article>
     </div>
   );

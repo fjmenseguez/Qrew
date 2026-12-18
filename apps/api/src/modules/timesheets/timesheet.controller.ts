@@ -225,11 +225,12 @@ export class TimesheetController {
     @CurrentContext() context: RequestContext,
     @Query('status') status?: string,
     @Query('talentProfileId') talentProfileId?: string,
+    @Query('q') q?: string,
     @Query('page') page?: string,
     @Query('pageSize') pageSize?: string,
   ) {
     assertAnyPermission(context, [PERMISSIONS.TIMESHEETS_READ, PERMISSIONS.TIMESHEETS_EMPLOYEE_LOADER]);
-    return this.timesheets.list(context, { status, talentProfileId, page, pageSize });
+    return this.timesheets.list(context, { status, talentProfileId, q, page, pageSize });
   }
 
   @Post()

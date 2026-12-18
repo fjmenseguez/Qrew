@@ -38,10 +38,23 @@ export const ACCOUNT_CORE_SOQL_FIELDS = ['Id', 'Name', 'LastModifiedDate'] as co
 export const OPTIONAL_ACCOUNT_FIELDS = [
   'Website',
   'Phone',
+  'Fax',
   'Industry',
-  'BillingCountry',
   'Type',
   'AccountNumber',
+  'Site',
+  'Description',
+  'BillingStreet',
+  'BillingCity',
+  'BillingState',
+  'BillingPostalCode',
+  'BillingCountry',
+  'ShippingCountry',
+  'NumberOfEmployees',
+  'AnnualRevenue',
+  'AccountSource',
+  'Rating',
+  'Sic',
 ] as const;
 
 export const OPTIONAL_CLOSING_REPORT_FIELDS = [

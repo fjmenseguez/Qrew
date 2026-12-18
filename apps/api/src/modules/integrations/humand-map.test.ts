@@ -6,6 +6,7 @@ import {
   mapHumandTimeOff,
   mapHumandUser,
   matchHolidayCalendarId,
+  membershipStatusFromHumand,
   mergeHumandMembershipRoles,
   timeOffIsStale,
 } from './humand-map.js';
@@ -121,6 +122,13 @@ describe('humandIsManager', () => {
     expect(humandIsManager('Yes')).toBe(true);
     expect(humandIsManager('People Manager')).toBe(true);
     expect(humandIsManager(['Manager'])).toBe(true);
+  });
+});
+
+describe('membershipStatusFromHumand', () => {
+  it('disables org membership when Humand marks the person terminated', () => {
+    expect(membershipStatusFromHumand('TERMINATED')).toBe('DISABLED');
+    expect(membershipStatusFromHumand('ACTIVE')).toBe('ACTIVE');
   });
 });
 

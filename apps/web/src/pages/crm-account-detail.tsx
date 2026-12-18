@@ -69,18 +69,18 @@ export function CrmAccountDetailPage() {
       const [next, nextSummary, contactPage, nextOpps, memberList] = await Promise.all([
         api.getAccount(id),
         api.getAccountSummary(id),
-        api.listContacts({ accountId: id }),
-        api.listOpportunities({ accountId: id }),
-        api.members().catch(() => [] as MemberRecord[]),
+        api.listContacts({ accountId: id, pageSize: '100' }),
+        api.listOpportunities({ accountId: id, pageSize: '100' }),
+        api.members({ pageSize: '100' }).catch(() => ({ data: [] as MemberRecord[] })),
       ]);
       setAccount(next);
       setSummary(nextSummary);
       setContacts(contactPage.data);
-      setOpportunities(nextOpps);
-      setMembers(memberList);
+      setOpportunities(nextOpps.data);
+      setMembers(memberList.data);
       if (hasRecruiting) {
         const [jobPage, pipelineStages] = await Promise.all([
-          api.listJobs({ accountId: id }).catch(() => ({ data: [] as JobListItem[] })),
+          api.listJobs({ accountId: id, pageSize: '100' }).catch(() => ({ data: [] as JobListItem[] })),
           api.listPipeline().catch(() => [] as PipelineStageRecord[]),
         ]);
         setJobs(jobPage.data);

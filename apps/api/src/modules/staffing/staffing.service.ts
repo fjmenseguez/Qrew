@@ -156,19 +156,50 @@ export class StaffingService {
   async listAllocations(
     organizationId: string,
     modules: string[],
-    query: { talentProfileId?: string; requestId?: string; projectId?: string },
+    query: {
+      talentProfileId?: string;
+      requestId?: string;
+      projectId?: string;
+      q?: string;
+      status?: string;
+      page?: string;
+      pageSize?: string;
+    },
   ) {
-    const rows = await this.prisma.allocation.findMany({
-      where: {
-        organizationId,
-        ...(query.talentProfileId ? { talentProfileId: query.talentProfileId } : {}),
-        ...(query.requestId ? { requestId: query.requestId } : {}),
-        ...(query.projectId ? { projectId: query.projectId } : {}),
-      },
-      include: { talent: true, request: true },
-      orderBy: { startDate: 'desc' },
-    });
-    return rows.map((row) => this.toAllocation(row, modules));
+    const { page, pageSize, skip } = parsePage(query.page, query.pageSize);
+    const status = this.optionalEnum(query.status, ALLOC_STATUSES, 'status');
+    const q = query.q?.trim();
+    const where = {
+      organizationId,
+      ...(query.talentProfileId ? { talentProfileId: query.talentProfileId } : {}),
+      ...(query.requestId ? { requestId: query.requestId } : {}),
+      ...(query.projectId ? { projectId: query.projectId } : {}),
+      ...(status ? { status } : {}),
+      ...(q
+        ? {
+            OR: [
+              { talent: { firstName: { contains: q, mode: 'insensitive' as const } } },
+              { talent: { lastName: { contains: q, mode: 'insensitive' as const } } },
+              { talent: { email: { contains: q, mode: 'insensitive' as const } } },
+              { request: { title: { contains: q, mode: 'insensitive' as const } } },
+            ],
+          }
+        : {}),
+    };
+    const [total, rows] = await this.prisma.$transaction([
+      this.prisma.allocation.count({ where }),
+      this.prisma.allocation.findMany({
+        where,
+        include: { talent: true, request: true },
+        orderBy: { startDate: 'desc' },
+        skip,
+        take: pageSize,
+      }),
+    ]);
+    return {
+      data: rows.map((row) => this.toAllocation(row, modules)),
+      pagination: paginationMeta(page, pageSize, total),
+    };
   }
 
   async createAllocation(

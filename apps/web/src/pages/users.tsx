@@ -1,11 +1,14 @@
 import { FormEvent, useEffect, useState } from 'react';
 import { TableSkeleton } from '../components/page-skeleton.js';
-import type { MemberRecord } from '@qrew/types';
+import type { MemberRecord, Pagination } from '@qrew/types';
 import { PERMISSIONS, ROLE_KEYS } from '@qrew/types';
 import { ApiClientError } from '@qrew/api-client';
 import { Button } from '@qrew/ui';
 import { api } from '../lib/api.js';
 import { useSession } from '../lib/session.js';
+import { ListPager } from '../components/list-pager.js';
+
+const PAGE_SIZE = 25;
 
 const ROLE_OPTIONS = [
   { key: ROLE_KEYS.ADMIN, label: 'Admin' },
@@ -25,19 +28,31 @@ export function UsersPage() {
   const { session } = useSession();
   const canUpdate = session?.permissions.includes(PERMISSIONS.MEMBERSHIP_UPDATE) ?? false;
   const [members, setMembers] = useState<MemberRecord[] | null>(null);
+  const [pagination, setPagination] = useState<Pagination | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [q, setQ] = useState('');
+  const [status, setStatus] = useState('');
+  const [page, setPage] = useState(1);
   const [busyId, setBusyId] = useState<string | null>(null);
   const [email, setEmail] = useState('');
   const [inviteRoles, setInviteRoles] = useState<string[]>([ROLE_KEYS.EMPLOYEE]);
   const [inviteToken, setInviteToken] = useState<string | null>(null);
   const [inviteSentEmail, setInviteSentEmail] = useState<string | null>(null);
 
-  async function load() {
+  async function load(nextPage = page, nextQ = q, nextStatus = status) {
     try {
-      setMembers(await api.members());
+      const result = await api.members({
+        q: nextQ || undefined,
+        status: nextStatus || undefined,
+        page: String(nextPage),
+        pageSize: String(PAGE_SIZE),
+      });
+      setMembers(result.data);
+      setPagination(result.pagination ?? null);
       setError(null);
     } catch (cause) {
       setError(cause instanceof ApiClientError ? cause.message : 'Unable to load users.');
+      setPagination(null);
     }
   }
 
@@ -184,6 +199,40 @@ export function UsersPage() {
         </div>
       ) : null}
 
+      <div className="mt-4 flex flex-wrap items-end gap-2">
+        <p className="w-full text-[11px] font-medium tracking-[0.12em] text-fg-muted">FILTERS</p>
+        <input
+          value={q}
+          onChange={(event) => setQ(event.target.value)}
+          onKeyDown={(event) => {
+            if (event.key === 'Enter') {
+              setPage(1);
+              void load(1, q, status);
+            }
+          }}
+          placeholder="Search name, email…"
+          className="h-9 w-64 rounded-[10px] border border-border bg-surface px-3 text-[13px]"
+        />
+        <select
+          value={status}
+          onChange={(event) => setStatus(event.target.value)}
+          className="h-9 rounded-[10px] border border-border bg-surface px-3 text-[13px]"
+          aria-label="Status"
+        >
+          <option value="">All statuses</option>
+          <option value="ACTIVE">Active</option>
+          <option value="DISABLED">Disabled</option>
+        </select>
+        <Button
+          variant="secondary"
+          onClick={() => {
+            setPage(1);
+            void load(1, q, status);
+          }}
+        >
+          Apply
+        </Button>
+      </div>
       {error ? (
         <p role="alert" className="mt-3 text-[13px] text-danger">
           {error}
@@ -192,7 +241,7 @@ export function UsersPage() {
 
       <article className="mt-4 overflow-x-auto rounded-[16px] border border-border bg-surface">
         <div className="border-b border-border px-5 py-3 text-[14px] font-semibold">
-          All users {members ? `(${members.length})` : ''}
+          Users
         </div>
         {!members ? (
           <TableSkeleton />
@@ -291,6 +340,16 @@ export function UsersPage() {
             </tbody>
           </table>
         )}
+        {members && members.length > 0 ? (
+          <ListPager
+            pagination={pagination}
+            noun="users"
+            onPage={(next) => {
+              setPage(next);
+              void load(next, q, status);
+            }}
+          />
+        ) : null}
       </article>
     </section>
   );

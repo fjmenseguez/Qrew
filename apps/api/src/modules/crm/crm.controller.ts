@@ -200,8 +200,16 @@ export class CrmController {
     @Query('q') q?: string,
     @Query('accountId') accountId?: string,
     @Query('stageKey') stageKey?: string,
+    @Query('page') page?: string,
+    @Query('pageSize') pageSize?: string,
   ) {
-    return { data: await this.crm.listOpportunities(context.organizationId, context.permissions, { q, accountId, stageKey }) };
+    return this.crm.listOpportunities(context.organizationId, context.permissions, {
+      q,
+      accountId,
+      stageKey,
+      page,
+      pageSize,
+    });
   }
 
   @Post('opportunities')

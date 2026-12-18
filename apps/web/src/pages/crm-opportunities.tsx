@@ -1,20 +1,26 @@
 import { FormEvent, useEffect, useState } from 'react';
 import { TableSkeleton } from '../components/page-skeleton.js';
 import { Link } from 'react-router-dom';
-import type { AccountRecord, OpportunityRecord } from '@qrew/types';
+import type { AccountRecord, OpportunityRecord, Pagination } from '@qrew/types';
 import { PERMISSIONS } from '@qrew/types';
 import { ApiClientError } from '@qrew/api-client';
 import { Button } from '@qrew/ui';
 import { api } from '../lib/api.js';
 import { useSession } from '../lib/session.js';
+import { ListPager } from '../components/list-pager.js';
+
+const PAGE_SIZE = 25;
 
 export function CrmOpportunitiesPage() {
   const { session } = useSession();
   const canSeeAmount = session?.permissions.includes(PERMISSIONS.FORECAST_SENSITIVE) ?? false;
   const [rows, setRows] = useState<OpportunityRecord[] | null>(null);
+  const [pagination, setPagination] = useState<Pagination | null>(null);
   const [accounts, setAccounts] = useState<AccountRecord[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [creating, setCreating] = useState(false);
+  const [q, setQ] = useState('');
+  const [page, setPage] = useState(1);
   const [form, setForm] = useState({
     accountId: '',
     name: '',
@@ -23,15 +29,24 @@ export function CrmOpportunitiesPage() {
     expectedCloseDate: '',
   });
 
-  async function load() {
+  async function load(nextPage = page, nextQ = q) {
     try {
-      const [items, accountPage] = await Promise.all([api.listOpportunities(), api.listAccounts()]);
-      setRows(items);
+      const [items, accountPage] = await Promise.all([
+        api.listOpportunities({
+          q: nextQ || undefined,
+          page: String(nextPage),
+          pageSize: String(PAGE_SIZE),
+        }),
+        api.listAccounts({ pageSize: '100' }),
+      ]);
+      setRows(items.data);
+      setPagination(items.pagination ?? null);
       setAccounts(accountPage.data);
       setError(null);
     } catch (cause) {
       setError(cause instanceof ApiClientError ? cause.message : 'Unable to load opportunities.');
       setRows([]);
+      setPagination(null);
     }
   }
 
@@ -67,6 +82,30 @@ export function CrmOpportunitiesPage() {
           <p className="mt-1 text-[13px] text-fg-secondary">Deals moving through the sales pipeline.</p>
         </div>
         <Button onClick={() => setCreating(true)}>+ Add opportunity</Button>
+      </div>
+      <div className="mt-4 flex flex-wrap items-end gap-2">
+        <p className="w-full text-[11px] font-medium tracking-[0.12em] text-fg-muted">FILTERS</p>
+        <input
+          value={q}
+          onChange={(event) => setQ(event.target.value)}
+          onKeyDown={(event) => {
+            if (event.key === 'Enter') {
+              setPage(1);
+              void load(1, q);
+            }
+          }}
+          placeholder="Search name, account…"
+          className="h-9 w-64 rounded-[10px] border border-border bg-surface px-3 text-[13px]"
+        />
+        <Button
+          variant="secondary"
+          onClick={() => {
+            setPage(1);
+            void load(1, q);
+          }}
+        >
+          Apply
+        </Button>
       </div>
       {error ? <p className="mt-3 text-[13px] text-danger">{error}</p> : null}
       {creating ? (
@@ -126,7 +165,7 @@ export function CrmOpportunitiesPage() {
       ) : null}
       <article className="mt-4 rounded-[16px] border border-border bg-surface">
         <div className="border-b border-border px-5 py-3 text-[14px] font-semibold">
-          All opportunities {rows ? `(${rows.length})` : ''}
+          Opportunities
         </div>
         {!rows ? (
           <TableSkeleton />
@@ -165,6 +204,16 @@ export function CrmOpportunitiesPage() {
             </tbody>
           </table>
         )}
+        {rows && rows.length > 0 ? (
+          <ListPager
+            pagination={pagination}
+            noun="opportunities"
+            onPage={(next) => {
+              setPage(next);
+              void load(next, q);
+            }}
+          />
+        ) : null}
       </article>
     </div>
   );

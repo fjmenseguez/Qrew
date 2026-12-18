@@ -144,6 +144,10 @@ export function humandIsManager(value: unknown): boolean {
   return !NOT_MANAGER.has(fold(text));
 }
 
+export function membershipStatusFromHumand(status: 'ACTIVE' | 'TERMINATED'): 'ACTIVE' | 'DISABLED' {
+  return status === 'TERMINATED' ? 'DISABLED' : 'ACTIVE';
+}
+
 /** Additive membership keys for Humand employees. Never removes existing roles. */
 export function mergeHumandMembershipRoles(current: string[], isManager: boolean): string[] {
   const next = new Set(current.map((key) => key.trim().toLowerCase()).filter(Boolean));

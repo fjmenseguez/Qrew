@@ -1128,21 +1128,31 @@ export class TimesheetService {
 
   async list(
     context: RequestContext,
-    query: { status?: string; talentProfileId?: string; page?: string; pageSize?: string },
+    query: { status?: string; talentProfileId?: string; q?: string; page?: string; pageSize?: string },
   ) {
     const { page, pageSize, skip } = parsePage(query.page, query.pageSize);
     let scopedTalentId = query.talentProfileId;
     if (this.isEmployeeOnlyRead(context)) {
       const ownId = await this.resolveOwnTalentProfileId(context.organizationId, context.userId, false);
       if (!ownId) {
-        return { data: [], meta: { pagination: paginationMeta(page, pageSize, 0) } };
+        return { data: [], pagination: paginationMeta(page, pageSize, 0) };
       }
       scopedTalentId = ownId;
     }
+    const q = query.q?.trim();
     const where = {
       organizationId: context.organizationId,
       ...(query.status ? { status: this.requireEnum(query.status, STATUSES, 'status') } : {}),
       ...(scopedTalentId ? { talentProfileId: scopedTalentId } : {}),
+      ...(q
+        ? {
+            OR: [
+              { talent: { firstName: { contains: q, mode: 'insensitive' as const } } },
+              { talent: { lastName: { contains: q, mode: 'insensitive' as const } } },
+              { talent: { email: { contains: q, mode: 'insensitive' as const } } },
+            ],
+          }
+        : {}),
     };
     const [total, rows] = await this.prisma.$transaction([
       this.prisma.timesheet.count({ where }),
@@ -1173,7 +1183,7 @@ export class TimesheetService {
     const minutesBySheet = new Map(sums.map((row) => [row.timesheetId, row._sum.minutes ?? 0]));
     return {
       data: rows.map((row) => this.toList(row, minutesBySheet.get(row.id) ?? 0)),
-      meta: { pagination: paginationMeta(page, pageSize, total) },
+      pagination: paginationMeta(page, pageSize, total),
     };
   }
 

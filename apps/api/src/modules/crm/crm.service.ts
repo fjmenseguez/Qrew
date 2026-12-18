@@ -753,28 +753,38 @@ export class CrmService {
   async listOpportunities(
     organizationId: string,
     permissions: string[],
-    query: { q?: string; accountId?: string; stageKey?: string },
+    query: { q?: string; accountId?: string; stageKey?: string; page?: string; pageSize?: string },
   ) {
     await this.ensurePipeline(organizationId);
-    const rows = await this.prisma.opportunity.findMany({
-      where: {
-        organizationId,
-        deletedAt: null,
-        ...(query.accountId ? { accountId: query.accountId } : {}),
-        ...(query.stageKey ? { stageKey: query.stageKey } : {}),
-        ...(query.q?.trim()
-          ? {
-              OR: [
-                { name: { contains: query.q.trim(), mode: 'insensitive' as const } },
-                { account: { name: { contains: query.q.trim(), mode: 'insensitive' as const } } },
-              ],
-            }
-          : {}),
-      },
-      include: opportunityInclude,
-      orderBy: { updatedAt: 'desc' },
-    });
-    return rows.map((row) => this.toOpportunity(row, permissions));
+    const { page, pageSize, skip } = parsePage(query.page, query.pageSize);
+    const where = {
+      organizationId,
+      deletedAt: null,
+      ...(query.accountId ? { accountId: query.accountId } : {}),
+      ...(query.stageKey ? { stageKey: query.stageKey } : {}),
+      ...(query.q?.trim()
+        ? {
+            OR: [
+              { name: { contains: query.q.trim(), mode: 'insensitive' as const } },
+              { account: { name: { contains: query.q.trim(), mode: 'insensitive' as const } } },
+            ],
+          }
+        : {}),
+    };
+    const [total, rows] = await this.prisma.$transaction([
+      this.prisma.opportunity.count({ where }),
+      this.prisma.opportunity.findMany({
+        where,
+        include: opportunityInclude,
+        orderBy: { updatedAt: 'desc' },
+        skip,
+        take: pageSize,
+      }),
+    ]);
+    return {
+      data: rows.map((row) => this.toOpportunity(row, permissions)),
+      pagination: paginationMeta(page, pageSize, total),
+    };
   }
 
   async getOpportunity(organizationId: string, id: string, permissions: string[]): Promise<OpportunityRecord> {

@@ -3,6 +3,7 @@ import {
   canViewTalentCompensation,
   FEATURE_KEYS,
   MODULE_KEYS,
+  ROLE_KEYS,
   type CareerEventRecord,
   type CareerGoalRecord,
   type CertificationRecord,
@@ -99,6 +100,7 @@ export class TalentService implements OnModuleInit {
 
   async listPeople(
     organizationId: string,
+    actorUserId: string,
     query: {
       q?: string;
       status?: string;
@@ -109,6 +111,7 @@ export class TalentService implements OnModuleInit {
       pageSize?: string;
     },
   ) {
+    await this.backfillMissingUsers(organizationId, actorUserId);
     const { page, pageSize, skip } = parsePage(query.page, query.pageSize);
     const status = this.optionalEnum(query.status, STATUSES, 'status');
     const employmentType = this.optionalEnum(query.employmentType, EMPLOYMENT, 'employmentType');
@@ -184,6 +187,10 @@ export class TalentService implements OnModuleInit {
       },
       include: personInclude,
     });
+    const userId = await this.ensurePersonUser(organizationId, actorUserId, row);
+    if (userId && !row.userId) {
+      await this.prisma.talentProfile.update({ where: { id: row.id }, data: { userId } });
+    }
     await this.events.emit({
       organizationId,
       actorUserId,
@@ -232,6 +239,12 @@ export class TalentService implements OnModuleInit {
         resourceType: 'talent_profile',
         resourceId: id,
       });
+      const userId = existing.userId ?? row.userId;
+      if (userId && nextStatus === 'TERMINATED') {
+        await this.setPersonMembershipStatus(organizationId, actorUserId, userId, 'DISABLED');
+      } else if (userId && existing.status === 'TERMINATED' && nextStatus === 'ACTIVE') {
+        await this.setPersonMembershipStatus(organizationId, actorUserId, userId, 'ACTIVE');
+      }
     }
     return this.maskCompensation(this.toPerson(row), viewerRoles);
   }
@@ -775,6 +788,98 @@ export class TalentService implements OnModuleInit {
       include: { talent: true, cycle: true },
     });
     return this.toReview(row);
+  }
+
+  private async backfillMissingUsers(organizationId: string, actorUserId: string) {
+    const missing = await this.prisma.talentProfile.findMany({
+      where: { organizationId, deletedAt: null, userId: null },
+      select: { id: true, email: true, firstName: true, lastName: true, status: true },
+      take: 100,
+    });
+    for (const person of missing) {
+      const userId = await this.ensurePersonUser(organizationId, actorUserId, person);
+      if (userId) {
+        await this.prisma.talentProfile.update({ where: { id: person.id }, data: { userId } });
+      }
+    }
+  }
+
+  private async ensurePersonUser(
+    organizationId: string,
+    actorUserId: string,
+    person: { email: string; firstName: string; lastName: string; status?: string },
+  ): Promise<string | null> {
+    const email = person.email.toLowerCase();
+    const name = `${person.firstName} ${person.lastName}`.trim() || email;
+    const membershipStatus = person.status === 'TERMINATED' ? 'DISABLED' : 'ACTIVE';
+    let user = await this.prisma.user.findUnique({
+      where: { email },
+      select: { id: true, status: true },
+    });
+    if (!user) {
+      user = await this.prisma.user.create({
+        data: { id: newId(), email, name, status: 'ACTIVE' },
+        select: { id: true, status: true },
+      });
+    }
+    if (user.status === 'SUSPENDED' || user.status === 'DEACTIVATED') {
+      return user.id;
+    }
+    let membership = await this.prisma.membership.findUnique({
+      where: { organizationId_userId: { organizationId, userId: user.id } },
+      select: { id: true, status: true },
+    });
+    if (!membership) {
+      membership = await this.prisma.membership.create({
+        data: {
+          id: newId(),
+          organizationId,
+          userId: user.id,
+          status: membershipStatus,
+          createdBy: actorUserId,
+          updatedBy: actorUserId,
+        },
+        select: { id: true, status: true },
+      });
+    } else if (membership.status !== membershipStatus) {
+      await this.setPersonMembershipStatus(organizationId, actorUserId, user.id, membershipStatus);
+    }
+    const employee = await this.prisma.role.findFirst({
+      where: { organizationId, key: ROLE_KEYS.EMPLOYEE },
+      select: { id: true },
+    });
+    if (employee) {
+      await this.prisma.membershipRole.createMany({
+        data: [{ membershipId: membership.id, roleId: employee.id }],
+        skipDuplicates: true,
+      });
+    }
+    return user.id;
+  }
+
+  private async setPersonMembershipStatus(
+    organizationId: string,
+    actorUserId: string,
+    userId: string,
+    status: 'ACTIVE' | 'DISABLED',
+  ) {
+    const membership = await this.prisma.membership.findUnique({
+      where: { organizationId_userId: { organizationId, userId } },
+      select: { id: true, status: true },
+    });
+    if (!membership || membership.status === status) {
+      return;
+    }
+    await this.prisma.membership.update({
+      where: { id: membership.id },
+      data: { status, updatedBy: actorUserId },
+    });
+    if (status === 'DISABLED') {
+      await this.prisma.session.updateMany({
+        where: { userId, organizationId, revokedAt: null },
+        data: { revokedAt: new Date() },
+      });
+    }
   }
 
   private async requirePerson(organizationId: string, id: string) {

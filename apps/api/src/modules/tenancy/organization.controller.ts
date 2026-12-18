@@ -1,4 +1,4 @@
-import { Body, Controller, Delete, Get, Inject, Param, Patch, Post, UseGuards } from '@nestjs/common';
+import { Body, Controller, Delete, Get, Inject, Param, Patch, Post, Query, UseGuards } from '@nestjs/common';
 import { ApiBody, ApiOperation, ApiTags } from '@nestjs/swagger';
 import { PERMISSIONS } from '@qrew/types';
 import { AuthGuard } from '../../common/auth.guard.js';
@@ -46,8 +46,14 @@ export class OrganizationController {
 
   @Get('members')
   @RequirePermission(PERMISSIONS.MEMBERSHIP_READ)
-  async members(@CurrentContext() context: RequestContext) {
-    return { data: await this.memberships.list(context.organizationId) };
+  async members(
+    @CurrentContext() context: RequestContext,
+    @Query('q') q?: string,
+    @Query('status') status?: string,
+    @Query('page') page?: string,
+    @Query('pageSize') pageSize?: string,
+  ) {
+    return this.memberships.list(context.organizationId, { q, status, page, pageSize });
   }
 
   @Get('members/:id')
@@ -98,8 +104,8 @@ export class OrganizationController {
         throw notFound();
       }
     }
-    const members = await this.memberships.list(context.organizationId);
-    const current = members.find((m) => m.id === id);
+    const members = await this.memberships.list(context.organizationId, { pageSize: '100' });
+    const current = members.data.find((m) => m.id === id);
     return { data: current ?? { id } };
   }
 

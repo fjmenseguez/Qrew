@@ -113,12 +113,20 @@ function run(cliArgs) {
 
 async function migrateDeploy() {
   const signed = await run(['db', 'sign']);
+  const onVercel = process.env.VERCEL === '1';
+  console.info('[prisma] db sign', {
+    code: signed.code,
+    sawMismatch: signed.sawMismatch,
+    sawMissing: signed.sawMissing,
+    sawUnsigned: signed.sawUnsigned,
+    onVercel,
+  });
   if (signed.code === 0) {
     const migrated = await run(['db', 'migrate']);
     process.exit(migrated.code);
   }
 
-  const existingSchema = signed.sawMismatch || (signed.sawUnsigned && !signed.sawMissing);
+  const existingSchema = onVercel || signed.sawMismatch || (signed.sawUnsigned && !signed.sawMissing);
   if (existingSchema) {
     const dbName = databaseNameFromUrl(process.env.DATABASE_URL ?? '');
     console.warn(

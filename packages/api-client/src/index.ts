@@ -449,8 +449,17 @@ export function createApiClient(baseUrl: string) {
     completeCrmActivity: (id: string) =>
       request<CrmActivityRecord>(`/crm/activities/${id}/complete`, { method: 'POST' }),
     talentSnapshot: () => request<TalentSnapshot>('/talent/snapshot'),
-    listTalent: (params: { q?: string; status?: string; page?: string } = {}) =>
-      requestEnvelope<TalentListItem[]>(`/talent/people${query(params)}`),
+    listTalent: (
+      params: {
+        q?: string;
+        status?: string;
+        department?: string;
+        employmentType?: string;
+        location?: string;
+        page?: string;
+        pageSize?: string;
+      } = {},
+    ) => requestEnvelope<TalentListItem[]>(`/talent/people${query(params)}`),
     createTalent: (body: Record<string, unknown>) =>
       request<TalentRecord>('/talent/people', { method: 'POST', body: JSON.stringify(body) }),
     getTalent: (id: string) => request<TalentRecord>(`/talent/people/${id}`),

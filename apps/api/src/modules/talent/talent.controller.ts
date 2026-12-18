@@ -97,10 +97,21 @@ export class TalentController {
     @CurrentContext() context: RequestContext,
     @Query('q') q?: string,
     @Query('status') status?: string,
+    @Query('department') department?: string,
+    @Query('employmentType') employmentType?: string,
+    @Query('location') location?: string,
     @Query('page') page?: string,
     @Query('pageSize') pageSize?: string,
   ) {
-    return this.talent.listPeople(context.organizationId, { q, status, page, pageSize });
+    return this.talent.listPeople(context.organizationId, {
+      q,
+      status,
+      department,
+      employmentType,
+      location,
+      page,
+      pageSize,
+    });
   }
 
   @Post('people')

@@ -1,6 +1,6 @@
 import { FormEvent, useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
-import type { TalentListItem } from '@qrew/types';
+import type { Pagination, TalentListItem } from '@qrew/types';
 import { ApiClientError } from '@qrew/api-client';
 import { Button } from '@qrew/ui';
 import { api } from '../lib/api.js';
@@ -12,28 +12,64 @@ const statusTone: Record<string, string> = {
   TERMINATED: 'text-fg-muted',
 };
 
+const PAGE_SIZE = 25;
+
+const emptyFilters = {
+  q: '',
+  status: 'ACTIVE',
+  department: '',
+  employmentType: '',
+  location: '',
+};
+
 export function TalentPeoplePage() {
   const [rows, setRows] = useState<TalentListItem[] | null>(null);
+  const [pagination, setPagination] = useState<Pagination | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [creating, setCreating] = useState(false);
-  const [q, setQ] = useState('');
+  const [page, setPage] = useState(1);
+  const [draft, setDraft] = useState(emptyFilters);
+  const [applied, setApplied] = useState(emptyFilters);
   const [form, setForm] = useState({ firstName: '', lastName: '', email: '', jobTitle: '', department: '' });
 
-  async function load() {
+  async function load(nextPage = page, filters = applied) {
     try {
-      const result = await api.listTalent({ q: q || undefined });
+      const result = await api.listTalent({
+        q: filters.q || undefined,
+        status: filters.status || undefined,
+        department: filters.department || undefined,
+        employmentType: filters.employmentType || undefined,
+        location: filters.location || undefined,
+        page: String(nextPage),
+        pageSize: String(PAGE_SIZE),
+      });
       setRows(result.data);
+      setPagination(result.pagination ?? { page: nextPage, pageSize: PAGE_SIZE, total: result.data.length, totalPages: 1 });
       setError(null);
     } catch (cause) {
       setError(cause instanceof ApiClientError ? cause.message : 'Unable to load people.');
       setRows([]);
+      setPagination(null);
     }
   }
 
   useEffect(() => {
-    void load();
+    void load(1, emptyFilters);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  function applyFilters() {
+    setApplied(draft);
+    setPage(1);
+    void load(1, draft);
+  }
+
+  function clearFilters() {
+    setDraft(emptyFilters);
+    setApplied(emptyFilters);
+    setPage(1);
+    void load(1, emptyFilters);
+  }
 
   async function onCreate(event: FormEvent) {
     event.preventDefault();
@@ -41,11 +77,23 @@ export function TalentPeoplePage() {
       await api.createTalent(form);
       setForm({ firstName: '', lastName: '', email: '', jobTitle: '', department: '' });
       setCreating(false);
-      await load();
+      await load(page, applied);
     } catch (cause) {
       setError(cause instanceof ApiClientError ? cause.message : 'Unable to create profile.');
     }
   }
+
+  function goToPage(next: number) {
+    setPage(next);
+    void load(next, applied);
+  }
+
+  const heading =
+    applied.status === 'ACTIVE'
+      ? 'Active people'
+      : applied.status === ''
+        ? 'All people'
+        : `${applied.status.charAt(0)}${applied.status.slice(1).toLowerCase()} people`;
 
   return (
     <div>
@@ -56,15 +104,58 @@ export function TalentPeoplePage() {
         </div>
         <Button onClick={() => setCreating(true)}>+ Add person</Button>
       </div>
-      <div className="mt-4 flex gap-2">
+      <div className="mt-4 flex flex-wrap items-end gap-2">
+        <p className="w-full text-[11px] font-medium tracking-[0.12em] text-fg-muted">FILTERS</p>
         <input
-          value={q}
-          onChange={(event) => setQ(event.target.value)}
-          placeholder="Search people…"
-          className="h-9 w-64 rounded-[10px] border border-border px-3 text-[13px]"
+          value={draft.q}
+          onChange={(event) => setDraft((current) => ({ ...current, q: event.target.value }))}
+          onKeyDown={(event) => {
+            if (event.key === 'Enter') {
+              applyFilters();
+            }
+          }}
+          placeholder="Search name, email, title…"
+          className="h-9 w-64 rounded-[10px] border border-border bg-surface px-3 text-[13px]"
         />
-        <Button variant="secondary" onClick={() => void load()}>
+        <select
+          value={draft.status}
+          onChange={(event) => setDraft((current) => ({ ...current, status: event.target.value }))}
+          className="h-9 rounded-[10px] border border-border bg-surface px-3 text-[13px]"
+          aria-label="Status"
+        >
+          <option value="ACTIVE">Active</option>
+          <option value="BENCH">Bench</option>
+          <option value="LEAVE">Leave</option>
+          <option value="TERMINATED">Terminated</option>
+          <option value="">All statuses</option>
+        </select>
+        <select
+          value={draft.employmentType}
+          onChange={(event) => setDraft((current) => ({ ...current, employmentType: event.target.value }))}
+          className="h-9 rounded-[10px] border border-border bg-surface px-3 text-[13px]"
+          aria-label="Employment type"
+        >
+          <option value="">All employment</option>
+          <option value="FULL_TIME">Full time</option>
+          <option value="CONTRACT">Contract</option>
+        </select>
+        <input
+          value={draft.department}
+          onChange={(event) => setDraft((current) => ({ ...current, department: event.target.value }))}
+          placeholder="Department"
+          className="h-9 w-44 rounded-[10px] border border-border bg-surface px-3 text-[13px]"
+        />
+        <input
+          value={draft.location}
+          onChange={(event) => setDraft((current) => ({ ...current, location: event.target.value }))}
+          placeholder="Location"
+          className="h-9 w-40 rounded-[10px] border border-border bg-surface px-3 text-[13px]"
+        />
+        <Button variant="secondary" onClick={() => applyFilters()}>
           Apply
+        </Button>
+        <Button variant="ghost" onClick={() => clearFilters()}>
+          Reset
         </Button>
       </div>
       {error ? <p className="mt-3 text-[13px] text-danger">{error}</p> : null}
@@ -114,43 +205,72 @@ export function TalentPeoplePage() {
       ) : null}
       <article className="mt-4 rounded-[16px] border border-border bg-surface">
         <div className="border-b border-border px-5 py-3 text-[14px] font-semibold">
-          All people {rows ? `(${rows.length})` : ''}
+          {heading} {pagination ? `(${pagination.total})` : ''}
         </div>
         {!rows ? (
           <div className="h-24 animate-pulse bg-muted" />
         ) : rows.length === 0 ? (
           <div className="px-5 py-10 text-center">
-            <p className="text-[13px] text-fg-secondary">No talent profiles yet.</p>
-            <Button className="mt-3" onClick={() => setCreating(true)}>
-              + Add person
+            <p className="text-[13px] text-fg-secondary">No people match these filters.</p>
+            <Button className="mt-3" variant="secondary" onClick={() => clearFilters()}>
+              Reset filters
             </Button>
           </div>
         ) : (
-          <table className="w-full text-left text-[13px]">
-            <thead>
-              <tr className="text-[12px] font-medium text-fg-secondary">
-                <th className="px-5 py-2">Name</th>
-                <th className="px-5 py-2">Title</th>
-                <th className="px-5 py-2">Department</th>
-                <th className="px-5 py-2">Status</th>
-              </tr>
-            </thead>
-            <tbody>
-              {rows.map((row) => (
-                <tr key={row.id} className="border-t border-border">
-                  <td className="px-5 py-3">
-                    <Link to={`/talent/people/${row.id}`} className="font-medium">
-                      {row.firstName} {row.lastName}
-                    </Link>
-                    <p className="text-[12px] text-fg-muted">{row.email}</p>
-                  </td>
-                  <td className="px-5 py-3 text-fg-secondary">{row.jobTitle ?? '—'}</td>
-                  <td className="px-5 py-3 text-fg-secondary">{row.department ?? '—'}</td>
-                  <td className={`px-5 py-3 ${statusTone[row.status] ?? 'text-fg-muted'}`}>{row.status}</td>
+          <>
+            <table className="w-full text-left text-[13px]">
+              <thead>
+                <tr className="text-[12px] font-medium text-fg-secondary">
+                  <th className="px-5 py-2">Name</th>
+                  <th className="px-5 py-2">Title</th>
+                  <th className="px-5 py-2">Department</th>
+                  <th className="px-5 py-2">Status</th>
                 </tr>
-              ))}
-            </tbody>
-          </table>
+              </thead>
+              <tbody>
+                {rows.map((row) => (
+                  <tr key={row.id} className="border-t border-border">
+                    <td className="px-5 py-3">
+                      <Link to={`/talent/people/${row.id}`} className="font-medium">
+                        {row.firstName} {row.lastName}
+                      </Link>
+                      <p className="text-[12px] text-fg-muted">{row.email}</p>
+                    </td>
+                    <td className="px-5 py-3 text-fg-secondary">{row.jobTitle ?? '—'}</td>
+                    <td className="px-5 py-3 text-fg-secondary">{row.department ?? '—'}</td>
+                    <td className={`px-5 py-3 ${statusTone[row.status] ?? 'text-fg-muted'}`}>{row.status}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+            {pagination && pagination.totalPages > 1 ? (
+              <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border px-5 py-3 text-[13px] text-fg-secondary">
+                <p>
+                  Page {pagination.page} of {pagination.totalPages} · {pagination.total} people
+                </p>
+                <div className="flex gap-2">
+                  <Button
+                    variant="secondary"
+                    disabled={pagination.page <= 1}
+                    onClick={() => goToPage(pagination.page - 1)}
+                  >
+                    Previous
+                  </Button>
+                  <Button
+                    variant="secondary"
+                    disabled={pagination.page >= pagination.totalPages}
+                    onClick={() => goToPage(pagination.page + 1)}
+                  >
+                    Next
+                  </Button>
+                </div>
+              </div>
+            ) : pagination ? (
+              <p className="border-t border-border px-5 py-3 text-[13px] text-fg-secondary">
+                {pagination.total} people
+              </p>
+            ) : null}
+          </>
         )}
       </article>
     </div>

@@ -99,14 +99,28 @@ export class TalentService implements OnModuleInit {
 
   async listPeople(
     organizationId: string,
-    query: { q?: string; status?: string; page?: string; pageSize?: string },
+    query: {
+      q?: string;
+      status?: string;
+      department?: string;
+      employmentType?: string;
+      location?: string;
+      page?: string;
+      pageSize?: string;
+    },
   ) {
     const { page, pageSize, skip } = parsePage(query.page, query.pageSize);
     const status = this.optionalEnum(query.status, STATUSES, 'status');
+    const employmentType = this.optionalEnum(query.employmentType, EMPLOYMENT, 'employmentType');
+    const department = query.department?.trim();
+    const location = query.location?.trim();
     const where = {
       organizationId,
       deletedAt: null,
       ...(status ? { status } : {}),
+      ...(employmentType ? { employmentType } : {}),
+      ...(department ? { department: { contains: department, mode: 'insensitive' as const } } : {}),
+      ...(location ? { location: { contains: location, mode: 'insensitive' as const } } : {}),
       ...(query.q?.trim()
         ? {
             OR: [
@@ -135,7 +149,7 @@ export class TalentService implements OnModuleInit {
           hireDate: true,
           updatedAt: true,
         },
-        orderBy: { updatedAt: 'desc' },
+        orderBy: [{ lastName: 'asc' }, { firstName: 'asc' }],
         skip,
         take: pageSize,
       }),

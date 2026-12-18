@@ -441,6 +441,84 @@ function applyNestedWrite(related: AnyRecord, spec: AnyRecord): unknown {
   throw new Error(`Unsupported nested write ${Object.keys(spec).join(',')}`);
 }
 
+function temporalToDate(value: object): Date | unknown {
+  const rec = value as {
+    epochMilliseconds?: number;
+    toInstant?: () => { epochMilliseconds: number };
+    toString?: () => string;
+    year?: number;
+    month?: number;
+    day?: number;
+    hour?: number;
+    minute?: number;
+    second?: number;
+    toISOString?: () => string;
+  };
+  if (typeof rec.epochMilliseconds === 'number') {
+    return new Date(rec.epochMilliseconds);
+  }
+  if (typeof rec.toInstant === 'function') {
+    const instant = rec.toInstant();
+    if (typeof instant?.epochMilliseconds === 'number') {
+      return new Date(instant.epochMilliseconds);
+    }
+  }
+  if (typeof rec.year === 'number' && typeof rec.month === 'number' && typeof rec.day === 'number') {
+    return new Date(Date.UTC(rec.year, rec.month - 1, rec.day, rec.hour ?? 0, rec.minute ?? 0, rec.second ?? 0));
+  }
+  if (typeof rec.toISOString === 'function') {
+    try {
+      const parsed = new Date(rec.toISOString());
+      if (!Number.isNaN(parsed.getTime())) {
+        return parsed;
+      }
+    } catch {
+      /* fall through */
+    }
+  }
+  if (typeof rec.toString === 'function') {
+    const parsed = new Date(rec.toString());
+    if (!Number.isNaN(parsed.getTime())) {
+      return parsed;
+    }
+  }
+  return value;
+}
+
+function hydrateDates(value: unknown, depth = 0): unknown {
+  if (value == null || depth > 8) {
+    return value;
+  }
+  if (value instanceof Date) {
+    return value;
+  }
+  if (Array.isArray(value)) {
+    return value.map((item) => hydrateDates(item, depth + 1));
+  }
+  if (typeof value === 'string') {
+    if (/^\d{4}-\d{2}-\d{2}(?:[T\s].*)?$/.test(value)) {
+      const parsed = new Date(value.length === 10 ? `${value}T00:00:00.000Z` : value);
+      return Number.isNaN(parsed.getTime()) ? value : parsed;
+    }
+    return value;
+  }
+  if (typeof value !== 'object') {
+    return value;
+  }
+  const tag = Object.prototype.toString.call(value);
+  if (tag.includes('Temporal') || typeof (value as { epochMilliseconds?: unknown }).epochMilliseconds === 'number') {
+    return temporalToDate(value);
+  }
+  if (typeof (value as { toISOString?: unknown }).toISOString === 'function' && typeof (value as Date).getTime !== 'function') {
+    return temporalToDate(value);
+  }
+  const next: AnyRecord = {};
+  for (const [key, nested] of Object.entries(value as AnyRecord)) {
+    next[key] = hydrateDates(nested, depth + 1);
+  }
+  return next;
+}
+
 function wrapCollection(collection: Collection): ModelDelegate {
   return {
     findMany(args: AnyRecord = {}) {
@@ -457,14 +535,14 @@ function wrapCollection(collection: Collection): ModelDelegate {
       if (Array.isArray(args.distinct)) {
         query = query.distinct(...args.distinct);
       }
-      return query.all().then((rows) => mapCountRows(rows, included.countKeys) as Row[]);
+      return query.all().then((rows) => hydrateDates(mapCountRows(rows, included.countKeys)) as Row[]);
     },
     findFirst(args: AnyRecord = {}) {
       const split = splitSelectInclude(args.select, args.include);
       const included = applyInclude(applySelect(applyWhere(collection, args.where), split.select), split.include);
       let query = included.query;
       query = applyOrder(query, args.orderBy);
-      return query.first().then((row) => mapCountRows(row, included.countKeys));
+      return query.first().then((row) => hydrateDates(mapCountRows(row, included.countKeys)));
     },
     findFirstOrThrow(args: AnyRecord = {}) {
       return this.findFirst(args).then((row: Row | null) => {
@@ -484,7 +562,7 @@ function wrapCollection(collection: Collection): ModelDelegate {
     },
     create(args: AnyRecord) {
       const included = applyInclude(collection, args.include);
-      return included.query.create(mapWriteData(args.data)).then((row) => mapCountRows(row, included.countKeys));
+      return included.query.create(mapWriteData(args.data)).then((row) => hydrateDates(mapCountRows(row, included.countKeys)));
     },
     createMany(args: AnyRecord) {
       const rows = (Array.isArray(args.data) ? args.data : [args.data]).map((row: unknown) => mapWriteData(row));
@@ -493,7 +571,7 @@ function wrapCollection(collection: Collection): ModelDelegate {
     },
     update(args: AnyRecord) {
       const included = applyInclude(applyWhere(collection, flattenConflict(args.where as AnyRecord)), args.include);
-      return included.query.updateFirst(mapWriteData(args.data)).then((row) => mapCountRows(row, included.countKeys));
+      return included.query.updateFirst(mapWriteData(args.data)).then((row) => hydrateDates(mapCountRows(row, included.countKeys)));
     },
     updateMany(args: AnyRecord) {
       return applyWhere(collection, args.where)
@@ -501,7 +579,7 @@ function wrapCollection(collection: Collection): ModelDelegate {
         .then((count) => ({ count }));
     },
     delete(args: AnyRecord) {
-      return applyWhere(collection, flattenConflict(args.where as AnyRecord)).deleteFirst();
+      return applyWhere(collection, flattenConflict(args.where as AnyRecord)).deleteFirst().then((row) => hydrateDates(row));
     },
     deleteMany(args: AnyRecord = {}) {
       return applyWhere(collection, args.where)
@@ -510,11 +588,13 @@ function wrapCollection(collection: Collection): ModelDelegate {
     },
     upsert(args: AnyRecord) {
       const conflictOn = flattenConflict(args.where as AnyRecord);
-      return collection.upsert({
-        create: mapWriteData({ ...(args.create as AnyRecord), ...conflictOn }),
-        update: mapWriteData(args.update),
-        conflictOn,
-      });
+      return collection
+        .upsert({
+          create: mapWriteData({ ...(args.create as AnyRecord), ...conflictOn }),
+          update: mapWriteData(args.update),
+          conflictOn,
+        })
+        .then((row) => hydrateDates(row));
     },
     count(args: AnyRecord = {}) {
       return applyWhere(collection, args.where)

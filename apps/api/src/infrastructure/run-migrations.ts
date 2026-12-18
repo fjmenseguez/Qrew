@@ -4,9 +4,10 @@ import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 /**
- * Apply pending Prisma migrations (`migrate deploy`) whenever DATABASE_URL is set.
- * Vercel build also runs `db:migrate`; boot is the safety net if a function
- * starts against a database that missed the build step.
+ * Apply pending Prisma migrations (`migrate deploy`) on long-running process boot.
+ * Vercel serverless skips this unless MIGRATE_ON_BOOT=true: the Prisma CLI/schema
+ * engine is incomplete in the function, and a failed deploy was taking the API down.
+ * Vercel still runs `db:migrate` in the build against DATABASE_URL.
  */
 export function shouldMigrateOnBoot(
   env: NodeJS.ProcessEnv = process.env,
@@ -14,7 +15,13 @@ export function shouldMigrateOnBoot(
   if (env.MIGRATE_ON_BOOT === 'false') {
     return false;
   }
-  return Boolean(env.DATABASE_URL?.trim());
+  if (!env.DATABASE_URL?.trim()) {
+    return false;
+  }
+  if (env.VERCEL === '1' && env.MIGRATE_ON_BOOT !== 'true') {
+    return false;
+  }
+  return true;
 }
 
 export function prismaScriptCandidates(here: string, cwd: string): string[] {

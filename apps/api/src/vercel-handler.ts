@@ -105,8 +105,15 @@ async function getServer(): Promise<express.Express> {
       shouldMigrateOnBoot: () => boolean;
     }>('infrastructure/run-migrations.js');
     if (shouldMigrateOnBoot()) {
-      await runMigrations();
-      console.info('[api] migrations applied', `${Date.now() - started}ms`);
+      try {
+        await runMigrations();
+        console.info('[api] migrations applied', `${Date.now() - started}ms`);
+      } catch (error) {
+        console.error(
+          '[api] boot migrate failed; continuing (Vercel build migrate is source of truth)',
+          error instanceof Error ? error.message : error,
+        );
+      }
     }
     const { AppModule } = await importFromApiDist<{ AppModule: new () => unknown }>('app.module.js');
     const { HttpExceptionFilter } = await importFromApiDist<{

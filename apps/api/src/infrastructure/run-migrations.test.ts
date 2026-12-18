@@ -2,11 +2,22 @@ import { describe, expect, it } from 'vitest';
 import { prismaScriptCandidates, shouldMigrateOnBoot } from './run-migrations.js';
 
 describe('shouldMigrateOnBoot', () => {
-  it('runs whenever DATABASE_URL is set, including Vercel', () => {
+  it('runs on long-running boot when DATABASE_URL is set', () => {
+    expect(shouldMigrateOnBoot({ DATABASE_URL: 'postgresql://user:pass@host/db' })).toBe(true);
+  });
+
+  it('skips Vercel function boot unless MIGRATE_ON_BOOT=true', () => {
     expect(
       shouldMigrateOnBoot({
         DATABASE_URL: 'postgresql://user:pass@host/db',
         VERCEL: '1',
+      }),
+    ).toBe(false);
+    expect(
+      shouldMigrateOnBoot({
+        DATABASE_URL: 'postgresql://user:pass@host/db',
+        VERCEL: '1',
+        MIGRATE_ON_BOOT: 'true',
       }),
     ).toBe(true);
   });

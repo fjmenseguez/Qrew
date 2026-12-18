@@ -17,6 +17,20 @@ function copyDir(from, to) {
   cpSync(from, to, { recursive: true });
 }
 
+/** Schema + SQL only — seed/bootstrap .ts imports apps/api/src and breaks Vercel function compile. */
+function copyPrismaMigrateFiles() {
+  const from = join(root, 'apps', 'api', 'prisma');
+  const to = join(bundleRoot, 'prisma');
+  const schema = join(from, 'schema.prisma');
+  const migrations = join(from, 'migrations');
+  if (!existsSync(schema) || !existsSync(migrations)) {
+    throw new Error('vercel-prepare: missing prisma schema or migrations');
+  }
+  mkdirSync(to, { recursive: true });
+  copyFileSync(schema, join(to, 'schema.prisma'));
+  copyDir(migrations, join(to, 'migrations'));
+}
+
 function copyWorkspacePackage(name, { includeGenerated = false } = {}) {
   const pkgRoot = join(root, 'packages', name);
   const dist = join(pkgRoot, 'dist');
@@ -46,7 +60,7 @@ writeFileSync(join(bundleRoot, 'package.json'), JSON.stringify({ private: true, 
 
 copyDir(join(root, 'apps', 'api', 'dist'), join(bundleRoot, 'api-dist'));
 copyDir(join(root, 'packages', 'database', 'generated'), join(bundleRoot, 'prisma-generated'));
-copyDir(join(root, 'apps', 'api', 'prisma'), join(bundleRoot, 'prisma'));
+copyPrismaMigrateFiles();
 mkdirSync(join(bundleRoot, 'scripts'), { recursive: true });
 copyFileSync(join(root, 'apps', 'api', 'scripts', 'prisma.mjs'), join(bundleRoot, 'scripts', 'prisma.mjs'));
 try {

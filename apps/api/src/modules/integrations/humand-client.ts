@@ -33,6 +33,7 @@ export class HumandClient {
     private readonly baseUrl: string,
     private readonly apiKey: string,
     private readonly fetchImpl: FetchLike = fetch,
+    private readonly timeoutMs = 8_000,
   ) {}
 
   async getUsers(
@@ -80,7 +81,7 @@ export class HumandClient {
   private async getJson(path: string): Promise<Record<string, unknown>> {
     const url = `${this.baseUrl}${path.startsWith('/') ? path : `/${path}`}`;
     const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 20_000);
+    const timer = setTimeout(() => controller.abort(), this.timeoutMs);
     try {
       const response = await this.fetchImpl(url, {
         method: 'GET',
@@ -108,7 +109,7 @@ export class HumandClient {
       return json;
     } catch (error) {
       if (error instanceof Error && error.name === 'AbortError') {
-        throw new Error('Humand timed out after 20 seconds.');
+        throw new Error(`Humand timed out after ${Math.round(this.timeoutMs / 1000)} seconds.`);
       }
       throw error;
     } finally {

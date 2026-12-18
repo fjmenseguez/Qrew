@@ -53,9 +53,12 @@ export class TargetRecruitClient {
     options: { deadline: number; pageLimit?: number },
   ): Promise<{ records: unknown[]; timedOut: boolean; fetched: number }> {
     const records: unknown[] = [];
+    let timedOut = false;
+    if (Date.now() > options.deadline) {
+      return { records, timedOut: true, fetched: 0 };
+    }
     let page = await this.query(soql);
     records.push(...page.records);
-    let timedOut = false;
     while (!page.done && page.nextRecordsUrl) {
       if (Date.now() > options.deadline) {
         timedOut = true;

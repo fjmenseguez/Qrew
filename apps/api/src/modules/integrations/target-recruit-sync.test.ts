@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
+  nextTargetRecruitCursor,
+  soqlPagedFrom,
   upsertTargetRecruitCandidate,
   upsertTargetRecruitJob,
   weekBoundsUtc,
@@ -177,6 +179,34 @@ describe('upsertTargetRecruitCandidate', () => {
     expect(await upsertTargetRecruitCandidate(db, 'org-a', 'actor', candidate)).toBe('created');
     expect(db.candidates.find((row) => row.id === 'cand-b')?.firstName).toBe('Kept');
     expect(db.candidates.filter((row) => row.organizationId === 'org-a')).toHaveLength(1);
+  });
+});
+
+describe('soqlPagedFrom', () => {
+  it('pages Salesforce objects by Id with a small LIMIT', () => {
+    expect(soqlPagedFrom('TR1__Job__c')).toBe('FROM TR1__Job__c ORDER BY Id ASC LIMIT 50');
+    expect(soqlPagedFrom('Account', '001xx000003DGbqAAG')).toBe(
+      "FROM Account WHERE Id > '001xx000003DGbqAAG' ORDER BY Id ASC LIMIT 50",
+    );
+  });
+});
+
+describe('nextTargetRecruitCursor', () => {
+  it('stays on the same step while a full page remains', () => {
+    expect(nextTargetRecruitCursor('jobs', 50, 'a0Bxx0000000001')).toEqual({
+      step: 'jobs',
+      afterId: 'a0Bxx0000000001',
+      cycleDone: false,
+    });
+  });
+
+  it('advances jobs → allocations → hours → accounts then wraps', () => {
+    expect(nextTargetRecruitCursor('jobs', 3, 'x')).toMatchObject({ step: 'allocations', afterId: '' });
+    expect(nextTargetRecruitCursor('accounts', 2, 'x')).toEqual({
+      step: 'jobs',
+      afterId: '',
+      cycleDone: true,
+    });
   });
 });
 

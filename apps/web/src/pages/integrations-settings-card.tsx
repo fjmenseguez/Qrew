@@ -17,6 +17,19 @@ import { SettingsSection } from './settings-section.js';
 
 const INPUT = 'h-9 w-full rounded-[10px] border border-border bg-surface px-3 text-[13px] text-fg disabled:opacity-60';
 
+function vercelSyncCutShort(cause: unknown) {
+  return (
+    cause instanceof ApiClientError &&
+    (cause.status === 504 ||
+      cause.status === 502 ||
+      cause.code === 'FUNCTION_INVOCATION_TIMEOUT' ||
+      /timeout|504/i.test(cause.message))
+  );
+}
+
+const SYNC_CUT_MESSAGE =
+  'Vercel cut the request short. Click Sync again — progress is saved and the next pass continues.';
+
 const CATALOG: Array<{
   provider: IntegrationProviderKey;
   title: string;
@@ -154,10 +167,22 @@ export function IntegrationsSettingsCard() {
     setSyncing(INTEGRATION_PROVIDERS.HUMAND);
     setError(null);
     try {
-      const result = await api.syncHumand(search?.trim() ? { search: search.trim() } : {});
-      setHumandSync(result);
+      const payload = search?.trim() ? { search: search.trim() } : {};
+      for (let pass = 0; pass < 12; pass += 1) {
+        const result = await api.syncHumand(payload);
+        setHumandSync(result);
+        if (!result.timedOut) {
+          break;
+        }
+      }
     } catch (cause) {
-      setError(cause instanceof ApiClientError ? cause.message : 'Unable to sync Humand.');
+      setError(
+        vercelSyncCutShort(cause)
+          ? SYNC_CUT_MESSAGE
+          : cause instanceof ApiClientError
+            ? cause.message
+            : 'Unable to sync Humand.',
+      );
     } finally {
       setSyncing(null);
     }
@@ -170,10 +195,21 @@ export function IntegrationsSettingsCard() {
     setSyncing(INTEGRATION_PROVIDERS.TARGET_RECRUIT);
     setError(null);
     try {
-      const result = await api.syncTargetRecruit();
-      setTargetRecruitSync(result);
+      for (let pass = 0; pass < 12; pass += 1) {
+        const last = await api.syncTargetRecruit();
+        setTargetRecruitSync(last);
+        if (!last.timedOut) {
+          break;
+        }
+      }
     } catch (cause) {
-      setError(cause instanceof ApiClientError ? cause.message : 'Unable to sync TargetRecruit.');
+      setError(
+        vercelSyncCutShort(cause)
+          ? SYNC_CUT_MESSAGE
+          : cause instanceof ApiClientError
+            ? cause.message
+            : 'Unable to sync TargetRecruit.',
+      );
     } finally {
       setSyncing(null);
     }

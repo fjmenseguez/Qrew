@@ -140,6 +140,62 @@ export async function upsertTargetRecruitCandidate(
   return 'created';
 }
 
+export const TR_SYNC_PAGE_SIZE = 50;
+
+const STEPS = ['jobs', 'allocations', 'hours', 'accounts'] as const;
+export type TargetRecruitSyncStep = (typeof STEPS)[number];
+
+export function isSalesforceId(value: string | undefined): value is string {
+  return Boolean(value && /^[a-zA-Z0-9]{15,18}$/.test(value));
+}
+
+export function lastSalesforceId(records: unknown[]): string {
+  for (let index = records.length - 1; index >= 0; index -= 1) {
+    const row = records[index];
+    if (!row || typeof row !== 'object') {
+      continue;
+    }
+    const id = (row as { Id?: unknown }).Id;
+    if (typeof id === 'string' && isSalesforceId(id)) {
+      return id;
+    }
+  }
+  return '';
+}
+
+export function soqlPagedFrom(sobject: string, afterId?: string, limit = TR_SYNC_PAGE_SIZE): string {
+  const safeId = isSalesforceId(afterId) ? afterId : '';
+  const where = safeId ? ` WHERE Id > '${safeId}'` : '';
+  return `FROM ${sobject}${where} ORDER BY Id ASC LIMIT ${limit}`;
+}
+
+export function nextTargetRecruitCursor(
+  step: TargetRecruitSyncStep,
+  fetched: number,
+  lastId: string,
+  pageSize = TR_SYNC_PAGE_SIZE,
+): { step: TargetRecruitSyncStep; afterId: string; cycleDone: boolean } {
+  if (fetched >= pageSize && lastId) {
+    return { step, afterId: lastId, cycleDone: false };
+  }
+  const index = STEPS.indexOf(step);
+  if (index < STEPS.length - 1) {
+    return { step: STEPS[index + 1]!, afterId: '', cycleDone: false };
+  }
+  return { step: 'jobs', afterId: '', cycleDone: true };
+}
+
+export function parseTargetRecruitCursor(settings: Record<string, string>): {
+  step: TargetRecruitSyncStep;
+  afterId: string;
+} {
+  const step = STEPS.includes(settings.trCursorStep as TargetRecruitSyncStep)
+    ? (settings.trCursorStep as TargetRecruitSyncStep)
+    : 'jobs';
+  const afterId = isSalesforceId(settings.trCursorAfterId) ? settings.trCursorAfterId : '';
+  return { step, afterId };
+}
+
 export async function queryWithOptionalFields(
   client: TargetRecruitClient,
   fields: string[],
@@ -166,11 +222,12 @@ export async function fetchJobs(
   client: TargetRecruitClient,
   summary: TargetRecruitOasSummary | null,
   deadline: number,
+  afterId?: string,
 ) {
   return queryWithOptionalFields(
     client,
     soqlFieldsForJob(summary),
-    'FROM TR1__Job__c ORDER BY LastModifiedDate DESC',
+    soqlPagedFrom('TR1__Job__c', afterId),
     deadline,
   );
 }
@@ -224,11 +281,12 @@ export async function fetchAccounts(
   client: TargetRecruitClient,
   summary: TargetRecruitOasSummary | null,
   deadline: number,
+  afterId?: string,
 ) {
   return queryWithOptionalFields(
     client,
     soqlFieldsForAccount(summary),
-    'FROM Account ORDER BY LastModifiedDate DESC',
+    soqlPagedFrom('Account', afterId),
     deadline,
   );
 }
@@ -237,11 +295,12 @@ export async function fetchClosingReports(
   client: TargetRecruitClient,
   summary: TargetRecruitOasSummary | null,
   deadline: number,
+  afterId?: string,
 ) {
   return queryWithOptionalFields(
     client,
     soqlFieldsForClosingReport(summary),
-    'FROM TR1__Closing_Report__c ORDER BY LastModifiedDate DESC',
+    soqlPagedFrom('TR1__Closing_Report__c', afterId),
     deadline,
   );
 }
@@ -250,6 +309,7 @@ export async function fetchTimesheetHours(
   client: TargetRecruitClient,
   summary: TargetRecruitOasSummary | null,
   deadline: number,
+  afterId?: string,
 ) {
   let lastError: Error | null = null;
   for (const sobject of timesheetHourSobjects(summary)) {
@@ -257,7 +317,7 @@ export async function fetchTimesheetHours(
       return await queryWithOptionalFields(
         client,
         soqlFieldsForTimesheetHours(summary, sobject),
-        `FROM ${sobject} ORDER BY LastModifiedDate DESC`,
+        soqlPagedFrom(sobject, afterId),
         deadline,
       );
     } catch (error) {

@@ -10,6 +10,7 @@ import {
   type TargetRecruitSyncResult,
 } from '@qrew/types';
 import { validationError } from '../../common/app.exception.js';
+import { hasWorkBudget, invocationDeadlineMs } from '../../common/invocation-deadline.js';
 import { newId } from '../../common/ids.js';
 import { PrismaService } from '../../infrastructure/prisma.service.js';
 import { AuditService } from '../audit/audit.service.js';
@@ -36,14 +37,18 @@ import {
   fetchClosingReports,
   fetchJobs,
   fetchTimesheetHours,
+  lastSalesforceId,
   mapAccountRecords,
   mapAllocationRecords,
   mapDeliveryJobRecords,
   mapHourRecords,
+  nextTargetRecruitCursor,
+  parseTargetRecruitCursor,
   upsertTargetRecruitAccount,
   upsertTargetRecruitAllocationRow,
   upsertTargetRecruitDeliveryProject,
   upsertTargetRecruitHourRow,
+  type TargetRecruitSyncStep,
 } from './target-recruit-sync.js';
 
 const PROVIDERS = Object.values(INTEGRATION_PROVIDERS);
@@ -202,8 +207,9 @@ export class IntegrationsService {
       return { ...empty, message: 'Save a Humand API key first.' };
     }
     const client = new HumandClient(normalizeHumandBaseUrl(settings.baseUrl), apiKey);
-    const deadline = Date.now() + 45_000;
-    const pageSize = 50;
+    const deadline = invocationDeadlineMs();
+    const onVercel = Boolean(process.env.VERCEL);
+    const pageSize = onVercel ? 20 : 50;
     const search = options.search?.trim() || '';
     const oneOff = Boolean(search);
     const runEmployees = oneOff || this.jobEnabled(settings, 'jobEmployeesEnabled');
@@ -223,38 +229,75 @@ export class IntegrationsService {
     let leaveDaysImported = 0;
     const touchedSheets = new Set<string>();
     let timedOut = false;
+    const withinBudget = () => hasWorkBudget(deadline);
+    let cursorStep = oneOff
+      ? 'employees'
+      : settings.humandCursorStep === 'timeoff'
+        ? 'timeoff'
+        : 'employees';
+    let employeesPage = Math.max(1, Number.parseInt(settings.humandEmployeesPage ?? '1', 10) || 1);
+    let timeOffPage = Math.max(1, Number.parseInt(settings.humandTimeOffPage ?? '1', 10) || 1);
+    if (oneOff) {
+      employeesPage = 1;
+      timeOffPage = 1;
+      cursorStep = 'employees';
+    }
+
+    const persistCursor = async (message: string) => {
+      Object.assign(settings, {
+        lastSyncAt: new Date().toISOString(),
+        lastSyncMessage: message,
+        humandCursorStep: cursorStep,
+        humandEmployeesPage: String(employeesPage),
+        humandTimeOffPage: String(timeOffPage),
+      });
+      await this.prisma.organizationIntegration.update({
+        where: { id: row.id },
+        data: { settings },
+      });
+    };
 
     try {
       const syncedEmails: string[] = [];
-      if (runEmployees) {
-        let page = 1;
-        let userTotal = Number.POSITIVE_INFINITY;
-        while (usersFetched < userTotal) {
-          if (Date.now() > deadline) {
-            timedOut = true;
-            break;
-          }
-          const batch = await client.getUsers(page, pageSize, search || undefined);
-          userTotal = batch.count;
+      if (runEmployees && cursorStep === 'employees') {
+        while (withinBudget()) {
+          const batch = await client.getUsers(employeesPage, pageSize, search || undefined);
           usersFetched += batch.users.length;
           for (const raw of batch.users) {
+            if (!withinBudget()) {
+              timedOut = true;
+              break;
+            }
             const draft = mapHumandUser(raw);
             if (!draft) continue;
             await this.upsertHumandTalent(organizationId, actor, draft, calendars);
             usersUpserted += 1;
             syncedEmails.push(draft.employeeInternalId ?? draft.email);
           }
-          if (batch.users.length === 0 || usersFetched >= userTotal) {
+          const employeesDone =
+            batch.users.length === 0 || employeesPage * pageSize >= batch.count || batch.users.length < pageSize;
+          if (employeesDone) {
+            if (withinBudget()) {
+              const orphans = await this.prisma.talentProfile.findMany({
+                where: { organizationId, deletedAt: null, userId: null },
+                select: { email: true, firstName: true, lastName: true, userId: true, status: true },
+                take: 20,
+              });
+              await this.ensureTalentLoginUsers(organizationId, actor, orphans);
+            }
+            cursorStep = runTimeOff ? 'timeoff' : 'employees';
+            employeesPage = 1;
+            if (onVercel && runTimeOff && !oneOff) {
+              timedOut = true;
+            }
             break;
           }
-          page += 1;
+          employeesPage += 1;
+          if (onVercel || !withinBudget()) {
+            timedOut = true;
+            break;
+          }
         }
-        const orphans = await this.prisma.talentProfile.findMany({
-          where: { organizationId, deletedAt: null, userId: null },
-          select: { email: true, firstName: true, lastName: true, userId: true, status: true },
-          take: 500,
-        });
-        await this.ensureTalentLoginUsers(organizationId, actor, orphans);
         if (search && usersFetched === 0) {
           skipped.push({ email: search, reason: 'No Humand users matched this search.' });
           if (search.includes('@')) {
@@ -266,22 +309,20 @@ export class IntegrationsService {
       const cutoff = new Date();
       cutoff.setUTCDate(cutoff.getUTCDate() - 90);
       const cutoffIso = cutoff.toISOString().slice(0, 10);
-      const timeOffSubjects = oneOff
-        ? [...new Set(syncedEmails)]
-        : [undefined];
-      if (runTimeOff) {
-        for (const employeeInternalId of timeOffSubjects) {
-          let page = 1;
+      const timeOffSubjects = oneOff ? [...new Set(syncedEmails)] : [undefined];
+      if (runTimeOff && cursorStep === 'timeoff' && (!onVercel || oneOff || usersFetched === 0)) {
+        cursorStep = 'timeoff';
+        subjectLoop: for (const employeeInternalId of timeOffSubjects) {
           let stalePages = 0;
-          while (!timedOut) {
-            if (Date.now() > deadline) {
-              timedOut = true;
-              break;
-            }
-            const batch = await client.getTimeOffRequests(page, pageSize, employeeInternalId);
+          while (withinBudget()) {
+            const batch = await client.getTimeOffRequests(timeOffPage, pageSize, employeeInternalId);
             timeOffFetched += batch.items.length;
             let staleOnPage = 0;
             for (const raw of batch.items) {
+              if (!withinBudget()) {
+                timedOut = true;
+                break;
+              }
               const draft = mapHumandTimeOff(raw);
               if (!draft) continue;
               if (timeOffIsStale(draft, cutoffIso)) {
@@ -295,37 +336,54 @@ export class IntegrationsService {
               }
               skipped.push(...applied.skipped);
             }
-            if (batch.items.length === 0 || page >= batch.totalPages) {
+            stalePages = staleOnPage === batch.items.length && batch.items.length > 0 ? stalePages + 1 : 0;
+            const timeOffDone =
+              batch.items.length === 0 || timeOffPage >= batch.totalPages || stalePages >= 2;
+            if (timeOffDone) {
+              timeOffPage = 1;
+              cursorStep = 'employees';
+              employeesPage = 1;
               break;
             }
-            stalePages = staleOnPage === batch.items.length ? stalePages + 1 : 0;
-            if (stalePages >= 2) {
-              break;
+            timeOffPage += 1;
+            if (onVercel || !withinBudget()) {
+              timedOut = true;
+              break subjectLoop;
             }
-            page += 1;
+          }
+          if (!withinBudget()) {
+            timedOut = true;
+            break;
           }
         }
       }
 
-      await this.prisma.organizationIntegration.update({
-        where: { id: row.id },
-        data: {
-          settings: {
-            ...settings,
-            lastSyncAt: new Date().toISOString(),
-            lastSyncMessage: timedOut
-              ? 'Partial sync: hit the 45s function budget. The next daily run continues.'
-              : `Synced ${usersUpserted} employees and ${leaveDaysImported} leave day(s).`,
-          },
-        },
-      });
+      if (!withinBudget()) {
+        timedOut = true;
+      }
+
+      const lastSyncMessage = timedOut
+        ? `Partial Humand sync this pass (${usersUpserted} employees, ${leaveDaysImported} leave days). Click Sync again to continue.`
+        : `Synced ${usersUpserted} employees and ${leaveDaysImported} leave day(s).`;
+      await persistCursor(lastSyncMessage);
     } catch (error) {
       const message = error instanceof Error ? error.message : 'Humand sync failed.';
-      return { ...empty, skipped, usersFetched, usersUpserted, timeOffFetched, leaveDaysImported, message };
+      const retryable = /timed out|abort|network|ECONNRESET|ETIMEDOUT/i.test(message);
+      await persistCursor(`Humand sync stopped: ${message}. Click Sync again to continue.`).catch(() => undefined);
+      return {
+        ...empty,
+        skipped,
+        usersFetched,
+        usersUpserted,
+        timeOffFetched,
+        leaveDaysImported,
+        timedOut: retryable,
+        message,
+      };
     }
 
     const message = timedOut
-      ? `Partial Humand sync (${usersUpserted} employees, ${leaveDaysImported} leave days) before the time budget.`
+      ? `Partial Humand sync (${usersUpserted} employees, ${leaveDaysImported} leave days) this pass. Click Sync again to continue.`
       : `Humand synced ${usersUpserted} employees and ${leaveDaysImported} leave day(s) across ${touchedSheets.size} timesheet(s).`;
 
     await this.audit.record({
@@ -406,9 +464,9 @@ export class IntegrationsService {
     } catch (error) {
       return { ...empty, message: error instanceof Error ? error.message : 'Invalid instance URL.' };
     }
-    const client = new TargetRecruitClient(instanceUrl, apiKey, fetch, 15_000, apiSecret);
+    const client = new TargetRecruitClient(instanceUrl, apiKey, fetch, 8_000, apiSecret);
     const summary = parseOasSummary(settings.oasSummary);
-    const deadline = Date.now() + 45_000;
+    const deadline = invocationDeadlineMs();
     const actor = actorUserId ?? row.updatedBy ?? row.createdBy ?? null;
     const skipped: TargetRecruitSyncResult['skipped'] = [];
     let jobsFetched = 0;
@@ -448,151 +506,211 @@ export class IntegrationsService {
       });
     };
 
-    const withinBudget = () => Date.now() < deadline;
+    const withinBudget = () => hasWorkBudget(deadline);
+    let cursor: { step: TargetRecruitSyncStep; afterId: string; cycleDone?: boolean } = {
+      ...parseTargetRecruitCursor(settings),
+      cycleDone: false,
+    };
+    let talentByEmail: Map<string, string> | null = null;
 
-    try {
-      try {
-        const jobs = await fetchJobs(client, summary, deadline);
-        jobsFetched = jobs.fetched;
-        timedOut = jobs.timedOut;
-        for (const draft of mapDeliveryJobRecords(jobs.records)) {
-          if (!withinBudget()) {
-            timedOut = true;
-            break;
-          }
-          const accountId = draft.accountExternalId ? accountIds.get(draft.accountExternalId) ?? null : null;
-          const id = await upsertTargetRecruitDeliveryProject(
-            this.prisma as never,
-            organizationId,
-            actor,
-            draft,
-            accountId,
-          );
-          projectIds.set(draft.externalId, id);
-          jobsUpserted += 1;
-        }
-      } catch (error) {
-        failStep('TR1__Job__c', error, 'Job query failed.');
+    const loadTalentIndex = async () => {
+      if (talentByEmail) {
+        return talentByEmail;
       }
-
       const talents = await this.prisma.talentProfile.findMany({
         where: { organizationId, deletedAt: null },
         select: { id: true, email: true, firstName: true, lastName: true, userId: true, status: true },
       });
       await this.ensureTalentLoginUsers(organizationId, actor, talents);
-      const talentByEmail = new Map(
+      talentByEmail = new Map(
         talents
-          .filter((row) => row.email.includes('@'))
-          .map((row) => [row.email.toLowerCase(), row.id]),
+          .filter((item) => item.email.includes('@'))
+          .map((item) => [item.email.toLowerCase(), item.id]),
       );
+      return talentByEmail;
+    };
 
-      if (withinBudget()) {
-        try {
-          const reports = await fetchClosingReports(client, summary, deadline);
-          allocationsFetched = reports.fetched;
-          timedOut = timedOut || reports.timedOut;
-          for (const draft of mapAllocationRecords(reports.records)) {
-            if (Date.now() > deadline) {
-              timedOut = true;
+    try {
+      if (!withinBudget()) {
+        timedOut = true;
+      } else {
+        const onVercel = Boolean(process.env.VERCEL);
+        let stepsThisRun = 0;
+        while (withinBudget()) {
+          const step: TargetRecruitSyncStep = cursor.step;
+          let fetched = 0;
+          let lastId = cursor.afterId;
+          try {
+            if (step === 'jobs') {
+              const jobs = await fetchJobs(client, summary, deadline, cursor.afterId);
+              fetched = jobs.fetched;
+              timedOut = timedOut || jobs.timedOut;
+              lastId = lastSalesforceId(jobs.records) || lastId;
+              for (const draft of mapDeliveryJobRecords(jobs.records)) {
+                if (!withinBudget()) {
+                  timedOut = true;
+                  lastId = draft.externalId;
+                  break;
+                }
+                const accountId = draft.accountExternalId
+                  ? accountIds.get(draft.accountExternalId) ?? null
+                  : null;
+                const id = await upsertTargetRecruitDeliveryProject(
+                  this.prisma as never,
+                  organizationId,
+                  actor,
+                  draft,
+                  accountId,
+                );
+                projectIds.set(draft.externalId, id);
+                jobsFetched += 1;
+                jobsUpserted += 1;
+                lastId = draft.externalId;
+              }
+            } else if (step === 'allocations') {
+              const emails = await loadTalentIndex();
+              const reports = await fetchClosingReports(client, summary, deadline, cursor.afterId);
+              fetched = reports.fetched;
+              timedOut = timedOut || reports.timedOut;
+              lastId = lastSalesforceId(reports.records) || lastId;
+              for (const draft of mapAllocationRecords(reports.records)) {
+                if (!withinBudget()) {
+                  timedOut = true;
+                  lastId = draft.externalId;
+                  break;
+                }
+                allocationsFetched += 1;
+                lastId = draft.externalId;
+                if (!draft.talentEmail) {
+                  skipped.push({
+                    externalId: draft.externalId,
+                    reason: 'Closing report has no talent email.',
+                  });
+                  continue;
+                }
+                const talentProfileId = emails.get(draft.talentEmail);
+                if (!talentProfileId) {
+                  skipped.push({
+                    email: draft.talentEmail,
+                    externalId: draft.externalId,
+                    reason: 'No Humand/Qrew talent profile for this email.',
+                  });
+                  continue;
+                }
+                const projectId = draft.jobExternalId ? projectIds.get(draft.jobExternalId) ?? null : null;
+                await upsertTargetRecruitAllocationRow(
+                  this.prisma as never,
+                  organizationId,
+                  actor,
+                  draft,
+                  talentProfileId,
+                  projectId,
+                );
+                allocationsUpserted += 1;
+              }
+            } else if (step === 'hours') {
+              const emails = await loadTalentIndex();
+              const hours = await fetchTimesheetHours(client, summary, deadline, cursor.afterId);
+              fetched = hours.fetched;
+              timedOut = timedOut || hours.timedOut;
+              lastId = lastSalesforceId(hours.records) || lastId;
+              for (const draft of mapHourRecords(hours.records)) {
+                if (!withinBudget()) {
+                  timedOut = true;
+                  lastId = draft.externalId;
+                  break;
+                }
+                hoursFetched += 1;
+                lastId = draft.externalId;
+                if (!draft.talentEmail) {
+                  skipped.push({
+                    externalId: draft.externalId,
+                    reason: 'Hour row has no talent email.',
+                  });
+                  continue;
+                }
+                const talentProfileId = emails.get(draft.talentEmail);
+                if (!talentProfileId) {
+                  skipped.push({
+                    email: draft.talentEmail,
+                    externalId: draft.externalId,
+                    reason: 'No talent profile for hour row email.',
+                  });
+                  continue;
+                }
+                const projectId = draft.jobExternalId ? projectIds.get(draft.jobExternalId) ?? null : null;
+                await upsertTargetRecruitHourRow(
+                  this.prisma as never,
+                  organizationId,
+                  actor,
+                  draft,
+                  talentProfileId,
+                  projectId,
+                );
+                hoursUpserted += 1;
+              }
+            } else {
+              const accounts = await fetchAccounts(client, summary, deadline, cursor.afterId);
+              fetched = accounts.fetched;
+              timedOut = timedOut || accounts.timedOut;
+              lastId = lastSalesforceId(accounts.records) || lastId;
+              for (const draft of mapAccountRecords(accounts.records)) {
+                if (!withinBudget()) {
+                  timedOut = true;
+                  lastId = draft.externalId;
+                  break;
+                }
+                const id = await upsertTargetRecruitAccount(
+                  this.prisma as never,
+                  organizationId,
+                  actor,
+                  draft,
+                );
+                accountIds.set(draft.externalId, id);
+                accountsFetched += 1;
+                accountsUpserted += 1;
+                lastId = draft.externalId;
+              }
+            }
+          } catch (error) {
+            const labels: Record<TargetRecruitSyncStep, [string, string]> = {
+              jobs: ['TR1__Job__c', 'Job query failed.'],
+              allocations: ['TR1__Closing_Report__c', 'Closing report query failed.'],
+              hours: ['TimesheetHours', 'Timesheet hour query failed or no hour object in Salesforce.'],
+              accounts: ['Account', 'Account query failed.'],
+            };
+            failStep(labels[step][0], error, labels[step][1]);
+            cursor = nextTargetRecruitCursor(step, 0, '');
+            stepsThisRun += 1;
+            if (onVercel || cursor.cycleDone) {
               break;
             }
-            if (!draft.talentEmail) {
-              skipped.push({
-                externalId: draft.externalId,
-                reason: 'Closing report has no talent email.',
-              });
-              continue;
-            }
-            const talentProfileId = talentByEmail.get(draft.talentEmail);
-            if (!talentProfileId) {
-              skipped.push({
-                email: draft.talentEmail,
-                externalId: draft.externalId,
-                reason: 'No Humand/Qrew talent profile for this email.',
-              });
-              continue;
-            }
-            const projectId = draft.jobExternalId ? projectIds.get(draft.jobExternalId) ?? null : null;
-            await upsertTargetRecruitAllocationRow(
-              this.prisma as never,
-              organizationId,
-              actor,
-              draft,
-              talentProfileId,
-              projectId,
-            );
-            allocationsUpserted += 1;
+            continue;
           }
-        } catch (error) {
-          failStep('TR1__Closing_Report__c', error, 'Closing report query failed.');
-        }
-      }
 
-      if (withinBudget()) {
-        try {
-          const hours = await fetchTimesheetHours(client, summary, deadline);
-          hoursFetched = hours.fetched;
-          timedOut = timedOut || hours.timedOut;
-          for (const draft of mapHourRecords(hours.records)) {
-            if (!withinBudget()) {
-              timedOut = true;
-              break;
-            }
-            if (!draft.talentEmail) {
-              skipped.push({
-                externalId: draft.externalId,
-                reason: 'Hour row has no talent email.',
-              });
-              continue;
-            }
-            const talentProfileId = talentByEmail.get(draft.talentEmail);
-            if (!talentProfileId) {
-              skipped.push({
-                email: draft.talentEmail,
-                externalId: draft.externalId,
-                reason: 'No talent profile for hour row email.',
-              });
-              continue;
-            }
-            const projectId = draft.jobExternalId ? projectIds.get(draft.jobExternalId) ?? null : null;
-            await upsertTargetRecruitHourRow(
-              this.prisma as never,
-              organizationId,
-              actor,
-              draft,
-              talentProfileId,
-              projectId,
-            );
-            hoursUpserted += 1;
+          if (timedOut) {
+            cursor = { step, afterId: lastId || cursor.afterId, cycleDone: false };
+          } else {
+            cursor = nextTargetRecruitCursor(step, fetched, lastId);
           }
-        } catch (error) {
-          failStep('TimesheetHours', error, 'Timesheet hour query failed or no hour object in Salesforce.');
-        }
-      }
-
-      if (withinBudget()) {
-        try {
-          const accounts = await fetchAccounts(client, summary, deadline);
-          accountsFetched = accounts.fetched;
-          timedOut = timedOut || accounts.timedOut;
-          for (const draft of mapAccountRecords(accounts.records)) {
-            if (!withinBudget()) {
-              timedOut = true;
-              break;
-            }
-            const id = await upsertTargetRecruitAccount(this.prisma as never, organizationId, actor, draft);
-            accountIds.set(draft.externalId, id);
-            accountsUpserted += 1;
+          stepsThisRun += 1;
+          if (cursor.cycleDone) {
+            break;
           }
-        } catch (error) {
-          failStep('Account', error, 'Account query failed.');
+          if (onVercel || !withinBudget()) {
+            timedOut = true;
+            break;
+          }
+          if (stepsThisRun >= 4) {
+            break;
+          }
         }
       }
 
       const skipHint = skipped[0]?.reason ? ` First issue: ${skipped[0].reason}` : '';
       const lastSyncMessage = timedOut
-        ? `Partial sync: ${jobsUpserted} jobs, ${allocationsUpserted} allocations, ${hoursUpserted} hours, ${accountsUpserted} accounts before the 45s budget.${skipHint}`
-        : `Synced ${accountsUpserted} account(s), ${jobsUpserted} job(s), ${allocationsUpserted} allocation(s), ${hoursUpserted} hour row(s). Recruiting candidates are paused.${skipHint}`;
+        ? `Partial sync (continues on next Sync): ${jobsUpserted} jobs, ${allocationsUpserted} allocations, ${hoursUpserted} hours, ${accountsUpserted} accounts this pass (${cursor.step}).${skipHint}`
+        : `Synced ${accountsUpserted} account(s), ${jobsUpserted} job(s), ${allocationsUpserted} allocation(s), ${hoursUpserted} hour row(s) this pass. Recruiting candidates are paused.${skipHint}`;
 
       await this.prisma.organizationIntegration.update({
         where: { id: row.id },
@@ -602,6 +720,8 @@ export class IntegrationsService {
             instanceUrl,
             lastSyncAt: new Date().toISOString(),
             lastSyncMessage,
+            trCursorStep: cursor.step,
+            trCursorAfterId: cursor.afterId,
           },
         },
       });
@@ -627,8 +747,8 @@ export class IntegrationsService {
 
     const skipHint = skipped[0]?.reason ? ` First issue: ${skipped[0].reason}` : '';
     const message = timedOut
-      ? `Partial TargetRecruit sync (${jobsUpserted} jobs, ${allocationsUpserted} allocations, ${hoursUpserted} hours, ${accountsUpserted} accounts) before the time budget.${skipHint}`
-      : `TargetRecruit synced ${accountsUpserted} account(s), ${jobsUpserted} job(s), ${allocationsUpserted} allocation(s), ${hoursUpserted} hour row(s). Recruiting is paused.${skipHint}`;
+      ? `Partial TargetRecruit sync this pass (${jobsUpserted} jobs, ${allocationsUpserted} allocations, ${hoursUpserted} hours, ${accountsUpserted} accounts). Click Sync again to continue.${skipHint}`
+      : `TargetRecruit synced ${accountsUpserted} account(s), ${jobsUpserted} job(s), ${allocationsUpserted} allocation(s), ${hoursUpserted} hour row(s) this pass. Recruiting is paused.${skipHint}`;
 
     await this.audit.record({
       organizationId,
@@ -729,6 +849,9 @@ export class IntegrationsService {
     }>,
   ) {
     for (const person of people) {
+      if (person.userId) {
+        continue;
+      }
       const userId = await this.ensureHumandLoginUser(organizationId, actorUserId, {
         email: person.email.toLowerCase(),
         firstName: person.firstName,

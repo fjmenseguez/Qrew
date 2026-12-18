@@ -562,10 +562,10 @@ export class PrismaClient {
   private readonly db: QrewOrm;
 
   constructor(options?: { datasources?: { db?: { url?: string } } }) {
-    const url = options?.datasources?.db?.url ?? process.env.DATABASE_URL;
-    if (!url) {
-      throw new Error('DATABASE_URL is required');
-    }
+    const url =
+      options?.datasources?.db?.url ??
+      process.env.DATABASE_URL ??
+      'postgresql://qrew:qrew@localhost:5433/qrew?schema=public';
     this.db = createOrm(url);
     Object.assign(this, wrapOrm(this.db.orm.public));
   }

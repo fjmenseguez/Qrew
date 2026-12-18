@@ -2,8 +2,8 @@ import { loadEnv } from '@qrew/config';
 import { PrismaClient } from '@qrew/database';
 import { v7 as uuidv7 } from 'uuid';
 
-// Populate process.env (DATABASE_URL) from the root .env before Prisma reads it.
-loadEnv();
+const env = loadEnv();
+process.env.DATABASE_URL ??= env.DATABASE_URL;
 
 export const prisma = new PrismaClient();
 

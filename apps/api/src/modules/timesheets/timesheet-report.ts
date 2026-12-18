@@ -79,9 +79,12 @@ export type HoursReportAllocationInput = {
   } | null;
 };
 
+export const HOLIDAY_ITEM = 'Holiday';
+
 export type HoursReportEntryInput = {
   minutes: number;
   billable: boolean;
+  locked?: boolean;
   description: string | null;
   projectId: string | null;
   timesheet: { talentProfileId: string };
@@ -114,6 +117,34 @@ function hoursFrom(minutes: number) {
 
 function moneyFrom(includeAmounts: boolean, value: number) {
   return includeAmounts ? Math.round(value * 100) / 100 : null;
+}
+
+export function groupProjectTasks(
+  tasks: Array<{ projectId: string; name: string; billRate: DecimalLike; billable: boolean }>,
+) {
+  const byProject = new Map<string, { name: string; billRate: DecimalLike; billable: boolean }[]>();
+  for (const task of tasks) {
+    const list = byProject.get(task.projectId) ?? [];
+    list.push({ name: task.name, billRate: task.billRate, billable: task.billable });
+    byProject.set(task.projectId, list);
+  }
+  return byProject;
+}
+
+export function hoursReportItemName(entry: {
+  locked?: boolean;
+  description: string | null;
+  project?: { name?: string } | null;
+  projectId?: string | null;
+}): string {
+  if (entry.locked) {
+    return HOLIDAY_ITEM;
+  }
+  const description = entry.description?.trim();
+  if (description) {
+    return description;
+  }
+  return entry.project || entry.projectId ? '1.Regular' : 'Unspecified';
 }
 
 function personName(person: HoursReportPersonInput | undefined, talentId: string) {
@@ -208,7 +239,7 @@ export function buildHoursReport(input: {
     const accountName =
       entry.project?.account?.name ?? (entry.projectId ? (entry.project?.name ?? 'Project') : 'No account');
     const accountKey = accountId ?? `none:${entry.projectId ?? 'internal'}`;
-    const itemName = entry.description?.trim() || (entry.project ? '1.Regular' : 'Unspecified');
+    const itemName = hoursReportItemName(entry);
     const task = entry.project?.tasks.find((row) => row.name === itemName);
     const rate = hourlyBillRate({
       taskBillRate: task?.billRate,

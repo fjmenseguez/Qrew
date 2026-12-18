@@ -5,6 +5,7 @@ import { SESSION_COOKIE } from '@qrew/types';
 import type { Request, Response } from 'express';
 import { AppException, unauthenticated, validationError } from '../../common/app.exception.js';
 import { AuthGuard } from '../../common/auth.guard.js';
+import { HttpCache, NoStore } from '../../common/http-cache.js';
 import { RateLimit, RateLimitGuard } from '../../common/rate-limit.guard.js';
 import { getRequestContext } from '../../common/request-context.js';
 import { AuthService } from './auth.service.js';
@@ -19,6 +20,7 @@ export class AuthController {
   ) {}
 
   @Get('providers')
+  @HttpCache({ visibility: 'public', maxAge: 60, swr: 300, etag: true })
   async providers() {
     const env = loadEnv();
     const base = await this.oauth.status();
@@ -36,6 +38,7 @@ export class AuthController {
   }
 
   @Get('oauth/:provider')
+  @NoStore()
   async startOauth(@Param('provider') provider: string, @Res() response: Response) {
     try {
       return response.redirect(await this.oauth.start(provider));
@@ -45,6 +48,7 @@ export class AuthController {
   }
 
   @Get('oauth/:provider/callback')
+  @NoStore()
   async oauthCallback(
     @Param('provider') provider: string,
     @Query('code') code: string | undefined,
@@ -155,6 +159,7 @@ export class AuthController {
   }
 
   @Get('me')
+  @NoStore()
   @UseGuards(AuthGuard)
   async me(@Req() request: Request) {
     const token = request.cookies?.[SESSION_COOKIE] as string | undefined;
@@ -162,6 +167,7 @@ export class AuthController {
   }
 
   @Get('profile')
+  @NoStore()
   @UseGuards(AuthGuard)
   @ApiOperation({ summary: 'General directory fields for the signed-in employee. Compensation is never returned.' })
   async profile(@Req() request: Request) {
@@ -228,6 +234,7 @@ export class AuthController {
   }
 
   @Get('invitations/preview')
+  @NoStore()
   @ApiOperation({ summary: 'Inspect an invitation token before accepting.' })
   async previewInvitation(@Query('token') token: string | undefined) {
     if (!token) {

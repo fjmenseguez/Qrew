@@ -488,18 +488,19 @@ export class AnalyticsService {
   }
 
   private async talent(organizationId: string, features: string[]): Promise<AnalyticsMetricValue[]> {
-    const people = await this.prisma.talentProfile.findMany({
-      where: { organizationId, deletedAt: null, status: 'ACTIVE' },
-      select: {
-        seniority: true,
-        skills: { select: { skillId: true } },
-      },
-    });
+    const [people, skillRows] = await Promise.all([
+      this.prisma.talentProfile.findMany({
+        where: { organizationId, deletedAt: null, status: 'ACTIVE' },
+        select: { seniority: true },
+      }),
+      this.prisma.talentSkill.findMany({
+        where: { talent: { organizationId, deletedAt: null, status: 'ACTIVE' } },
+        select: { skillId: true },
+      }),
+    ]);
     const skillCounts = new Map<string, number>();
-    for (const person of people) {
-      for (const skill of person.skills) {
-        skillCounts.set(skill.skillId, (skillCounts.get(skill.skillId) ?? 0) + 1);
-      }
+    for (const skill of skillRows) {
+      skillCounts.set(skill.skillId, (skillCounts.get(skill.skillId) ?? 0) + 1);
     }
     const soon = new Date();
     soon.setUTCDate(soon.getUTCDate() + 90);
@@ -569,8 +570,9 @@ export class AnalyticsService {
   private async delivery(organizationId: string): Promise<AnalyticsMetricValue[]> {
     const projects = await this.prisma.deliveryProject.findMany({
       where: { organizationId, deletedAt: null, status: 'ACTIVE' },
-      include: {
-        members: { select: { id: true } },
+      select: {
+        id: true,
+        _count: { select: { members: true } },
         health: { orderBy: { capturedAt: 'desc' }, take: 1 },
       },
     });
@@ -579,7 +581,7 @@ export class AnalyticsService {
       select: { percent: true },
     });
     const allocatedFte = allocations.reduce((sum, row) => sum + row.percent, 0) / 100;
-    const members = projects.reduce((sum, project) => sum + project.members.length, 0);
+    const members = projects.reduce((sum, project) => sum + project._count.members, 0);
     const red = projects.filter((project) => {
       const snap = project.health[0];
       if (!snap) {

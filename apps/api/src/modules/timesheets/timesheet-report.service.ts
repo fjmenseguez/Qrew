@@ -3,7 +3,7 @@ import { canViewTalentCompensation, MODULE_KEYS, PERMISSIONS, type TimesheetHour
 import { forbidden, validationError } from '../../common/app.exception.js';
 import type { RequestContext } from '../../common/request-context.js';
 import { PrismaService } from '../../infrastructure/prisma.service.js';
-import { buildHoursReport, monthBounds } from './timesheet-report.js';
+import { buildHoursReport, groupProjectTasks, monthBounds } from './timesheet-report.js';
 
 @Injectable()
 export class TimesheetReportService {
@@ -26,15 +26,15 @@ export class TimesheetReportService {
     const includeAmounts =
       context.permissions.includes(PERMISSIONS.FINANCE_READ) || canViewTalentCompensation(context.roles);
 
-    const [people, allocations, entries] = await Promise.all([
+    const [people, allocations, sheets] = await Promise.all([
       this.prisma.talentProfile.findMany({
         where: { organizationId: context.organizationId, deletedAt: null, status: 'ACTIVE' },
         select: {
           id: true,
           firstName: true,
           lastName: true,
-          clientBillRate: true,
           hoursPerWorkday: true,
+          clientBillRate: true,
         },
       }),
       this.prisma.allocation.findMany({
@@ -47,8 +47,8 @@ export class TimesheetReportService {
         },
         select: {
           talentProfileId: true,
-          billingRate: true,
           projectId: true,
+          billingRate: true,
           project: {
             select: {
               id: true,
@@ -58,33 +58,74 @@ export class TimesheetReportService {
           },
         },
       }),
-      this.prisma.timesheetEntry.findMany({
+      this.prisma.timesheet.findMany({
         where: {
-          workDate: { gte: bounds.start, lte: bounds.end },
-          timesheet: { organizationId: context.organizationId },
+          organizationId: context.organizationId,
+          periodEnd: { gte: bounds.start },
+          periodStart: { lte: bounds.end },
         },
-        select: {
-          minutes: true,
-          billable: true,
-          description: true,
-          projectId: true,
-          timesheet: { select: { talentProfileId: true } },
-          project: {
-            select: {
-              id: true,
-              name: true,
-              accountId: true,
-              billRate: true,
-              billRatePeriod: true,
-              currency: true,
-              account: { select: { id: true, name: true } },
-              tasks: { select: { name: true, billRate: true, billable: true } },
-            },
-          },
-        },
+        select: { id: true, talentProfileId: true },
       }),
     ]);
 
-    return buildHoursReport({ month, includeAmounts, people, allocations, entries });
+    const sheetIds = sheets.map((sheet) => sheet.id);
+    const talentBySheet = new Map(sheets.map((sheet) => [sheet.id, sheet.talentProfileId]));
+    const rawEntries =
+      sheetIds.length === 0
+        ? []
+        : await this.prisma.timesheetEntry.findMany({
+            where: {
+              timesheetId: { in: sheetIds },
+              workDate: { gte: bounds.start, lte: bounds.end },
+            },
+            select: {
+              minutes: true,
+              billable: true,
+              locked: true,
+              description: true,
+              projectId: true,
+              timesheetId: true,
+              project: {
+                select: {
+                  id: true,
+                  name: true,
+                  accountId: true,
+                  billRate: true,
+                  billRatePeriod: true,
+                  account: { select: { id: true, name: true } },
+                },
+              },
+            },
+          });
+
+    const projectIds = [
+      ...new Set(rawEntries.map((entry) => entry.projectId).filter((id): id is string => Boolean(id))),
+    ];
+    const tasks =
+      !includeAmounts || projectIds.length === 0
+        ? []
+        : await this.prisma.deliveryProjectTask.findMany({
+            where: { projectId: { in: projectIds } },
+            select: { projectId: true, name: true, billRate: true, billable: true },
+          });
+    const tasksByProject = groupProjectTasks(tasks);
+
+    return buildHoursReport({
+      month,
+      includeAmounts,
+      people,
+      allocations,
+      entries: rawEntries.map((entry) => ({
+        minutes: entry.minutes,
+        billable: entry.billable,
+        locked: entry.locked,
+        description: entry.description,
+        projectId: entry.projectId,
+        timesheet: { talentProfileId: talentBySheet.get(entry.timesheetId) ?? '' },
+        project: entry.project
+          ? { ...entry.project, tasks: tasksByProject.get(entry.project.id) ?? [] }
+          : null,
+      })),
+    });
   }
 }

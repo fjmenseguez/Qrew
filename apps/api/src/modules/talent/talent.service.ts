@@ -35,14 +35,20 @@ const REVIEW_STATUSES = ['NOT_STARTED', 'SELF_REVIEW', 'MANAGER_REVIEW', 'CALIBR
 const personInclude = {
   skills: {
     include: {
-      skill: true,
+      skill: { select: { name: true } },
       assessments: { orderBy: { assessedAt: 'desc' as const }, take: 1 },
     },
   },
   certifications: { where: { deletedAt: null }, orderBy: { issuedAt: 'desc' as const } },
   careerGoals: { orderBy: { createdAt: 'desc' as const } },
   careerEvents: { orderBy: { occurredAt: 'desc' as const } },
-  reviews: { include: { cycle: true, talent: true }, orderBy: { updatedAt: 'desc' as const } },
+  reviews: {
+    include: {
+      cycle: { select: { name: true } },
+      talent: { select: { firstName: true, lastName: true } },
+    },
+    orderBy: { updatedAt: 'desc' as const },
+  },
 };
 
 @Injectable()
@@ -66,10 +72,13 @@ export class TalentService implements OnModuleInit {
   async snapshot(organizationId: string): Promise<TalentSnapshot> {
     const soon = new Date();
     soon.setDate(soon.getDate() + 30);
-    const [peopleCount, activeCount, benchCount, expiringCertifications] = await this.prisma.$transaction([
-      this.prisma.talentProfile.count({ where: { organizationId, deletedAt: null } }),
-      this.prisma.talentProfile.count({ where: { organizationId, deletedAt: null, status: 'ACTIVE' } }),
-      this.prisma.talentProfile.count({ where: { organizationId, deletedAt: null, status: 'BENCH' } }),
+    const [statusGroups, expiringCertifications] = await Promise.all([
+      this.prisma.talentProfile.groupBy({
+        by: ['status'],
+        where: { organizationId, deletedAt: null },
+        _count: { id: true },
+        orderBy: { status: 'asc' },
+      }),
       this.prisma.certification.count({
         where: {
           deletedAt: null,
@@ -78,7 +87,14 @@ export class TalentService implements OnModuleInit {
         },
       }),
     ]);
-    return { peopleCount, activeCount, benchCount, expiringCertifications };
+    const countFor = (status: (typeof STATUSES)[number]) =>
+      statusGroups.find((row) => row.status === status)?._count.id ?? 0;
+    return {
+      peopleCount: statusGroups.reduce((sum, row) => sum + row._count.id, 0),
+      activeCount: countFor('ACTIVE'),
+      benchCount: countFor('BENCH'),
+      expiringCertifications,
+    };
   }
 
   async listPeople(
@@ -107,6 +123,18 @@ export class TalentService implements OnModuleInit {
       this.prisma.talentProfile.count({ where }),
       this.prisma.talentProfile.findMany({
         where,
+        select: {
+          id: true,
+          firstName: true,
+          lastName: true,
+          email: true,
+          jobTitle: true,
+          department: true,
+          status: true,
+          employmentType: true,
+          hireDate: true,
+          updatedAt: true,
+        },
         orderBy: { updatedAt: 'desc' },
         skip,
         take: pageSize,
@@ -550,7 +578,7 @@ export class TalentService implements OnModuleInit {
       include: {
         skills: {
           include: {
-            skill: true,
+            skill: { select: { name: true } },
             assessments: { orderBy: { assessedAt: 'desc' as const }, take: 1 },
           },
         },

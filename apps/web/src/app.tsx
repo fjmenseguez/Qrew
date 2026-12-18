@@ -1,4 +1,5 @@
-import { Navigate, Route, Routes } from 'react-router-dom';
+import { SpeedInsights } from '@vercel/speed-insights/react';
+import { Navigate, Route, Routes, useLocation } from 'react-router-dom';
 import { AppShell } from './layout/app-shell.js';
 import { RequireSession } from './layout/require-session.js';
 import { CandidateDetailPage } from './pages/candidate-detail.js';
@@ -57,8 +58,11 @@ import { TalentPersonDetailPage } from './pages/talent-person-detail.js';
 import { UsersPage } from './pages/users.js';
 
 export function App() {
+  const location = useLocation();
+
   return (
-    <Routes>
+    <>
+      <Routes>
       <Route path="/login" element={<LoginPage />} />
       <Route path="/register" element={<RegisterPage />} />
       <Route path="/forgot-password" element={<ForgotPasswordPage />} />
@@ -133,6 +137,8 @@ export function App() {
         </Route>
       </Route>
       <Route path="*" element={<Navigate to="/" replace />} />
-    </Routes>
+      </Routes>
+      <SpeedInsights route={location.pathname} />
+    </>
   );
 }

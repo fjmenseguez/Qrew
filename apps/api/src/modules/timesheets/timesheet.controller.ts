@@ -169,9 +169,12 @@ export class TimesheetController {
 
   @Post('my-week')
   @ApiOperation({ summary: 'Open or create the current user timesheet for a week' })
-  async openMyWeek(@CurrentContext() context: RequestContext, @Body() body: { periodStart?: unknown }) {
+  async openMyWeek(
+    @CurrentContext() context: RequestContext,
+    @Body() body: { periodStart?: unknown; talentProfileId?: unknown },
+  ) {
     assertAnyPermission(context, [PERMISSIONS.TIMESHEETS_WRITE, PERMISSIONS.TIMESHEETS_EMPLOYEE_LOADER]);
-    return { data: await this.timesheets.openMyWeek(context, body.periodStart) };
+    return { data: await this.timesheets.openMyWeek(context, body.periodStart, body.talentProfileId) };
   }
 
   @Get('month-summary')
@@ -194,6 +197,17 @@ export class TimesheetController {
   ) {
     assertAnyPermission(context, [PERMISSIONS.TIMESHEETS_READ, PERMISSIONS.TIMESHEETS_EMPLOYEE_LOADER]);
     return { data: await this.timesheets.monthGrid(context, talentProfileId, month) };
+  }
+
+  @Get('month-view')
+  @ApiOperation({ summary: 'Monthly capacity summary and calendar grid in one round trip' })
+  async monthView(
+    @CurrentContext() context: RequestContext,
+    @Query('talentProfileId') talentProfileId = '',
+    @Query('month') month = '',
+  ) {
+    assertAnyPermission(context, [PERMISSIONS.TIMESHEETS_READ, PERMISSIONS.TIMESHEETS_EMPLOYEE_LOADER]);
+    return { data: await this.timesheets.monthView(context, talentProfileId, month) };
   }
 
   @Get('hours-report')
@@ -240,6 +254,28 @@ export class TimesheetController {
   async get(@CurrentContext() context: RequestContext, @Param('id') id: string) {
     assertAnyPermission(context, [PERMISSIONS.TIMESHEETS_READ, PERMISSIONS.TIMESHEETS_EMPLOYEE_LOADER]);
     return { data: await this.timesheets.get(context, id) };
+  }
+
+  @Put(':id/hours')
+  @ApiOperation({ summary: 'Replace hours for a cell in one round trip' })
+  async replaceHours(
+    @CurrentContext() context: RequestContext,
+    @Param('id') id: string,
+    @Body() body: Record<string, unknown>,
+  ) {
+    assertAnyPermission(context, [PERMISSIONS.TIMESHEETS_WRITE, PERMISSIONS.TIMESHEETS_EMPLOYEE_LOADER]);
+    return { data: await this.timesheets.replaceHours(context, id, body) };
+  }
+
+  @Post(':id/entries/bulk-delete')
+  @ApiOperation({ summary: 'Remove multiple timesheet entries in one round trip' })
+  async removeEntries(
+    @CurrentContext() context: RequestContext,
+    @Param('id') id: string,
+    @Body() body: { entryIds?: string[] },
+  ) {
+    assertAnyPermission(context, [PERMISSIONS.TIMESHEETS_WRITE, PERMISSIONS.TIMESHEETS_EMPLOYEE_LOADER]);
+    return { data: await this.timesheets.removeEntries(context, id, body.entryIds ?? []) };
   }
 
   @Post(':id/entries')

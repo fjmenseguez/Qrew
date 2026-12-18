@@ -1,6 +1,8 @@
 import { Module } from '@nestjs/common';
+import { APP_INTERCEPTOR } from '@nestjs/core';
 import { loadEnv } from '@qrew/config';
 import { AuthGuard } from './common/auth.guard.js';
+import { HttpCacheInterceptor } from './common/http-cache.interceptor.js';
 import { FeatureGuard } from './common/feature.guard.js';
 import { ModuleGuard } from './common/module.guard.js';
 import { PermissionGuard } from './common/permission.guard.js';
@@ -111,6 +113,7 @@ import { AiGatewayService } from './modules/ai/ai-gateway.service.js';
     ModuleGuard,
     FeatureGuard,
     RateLimitGuard,
+    { provide: APP_INTERCEPTOR, useClass: HttpCacheInterceptor },
   ],
 })
 export class AppModule {}

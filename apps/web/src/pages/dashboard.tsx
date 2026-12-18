@@ -96,13 +96,7 @@ export function DashboardPage() {
     if (canLoadOwnTimesheet) {
       const currentMonth = new Date().toISOString().slice(0, 7);
       api
-        .getTimesheetOptions()
-        .then((opts) => {
-          if (!cancelled && opts.ownTalentProfileId) {
-            return api.getTimesheetMonthSummary(opts.ownTalentProfileId, currentMonth);
-          }
-          return null;
-        })
+        .getTimesheetMonthSummary('', currentMonth)
         .then((summary) => {
           if (!cancelled && summary) {
             setMyMonth(summary);

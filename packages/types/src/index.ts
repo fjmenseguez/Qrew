@@ -1714,6 +1714,11 @@ export interface TimesheetMonthGrid {
   days: TimesheetMonthGridDay[];
 }
 
+export interface TimesheetMonthView {
+  summary: TimesheetMonthSummary;
+  grid: TimesheetMonthGrid;
+}
+
 export interface OrganizationHolidayRecord {
   id: string;
   date: string;

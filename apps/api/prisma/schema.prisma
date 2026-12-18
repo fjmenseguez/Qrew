@@ -1110,6 +1110,8 @@ model TalentProfile {
 
   @@index([organizationId, lastName])
   @@index([organizationId, status])
+  @@index([organizationId, email])
+  @@index([organizationId, userId])
   @@index([candidateId])
   @@index([holidayCalendarId])
   @@map("talent_profiles")
@@ -1593,6 +1595,7 @@ model Timesheet {
 
   @@unique([organizationId, talentProfileId, periodStart])
   @@index([organizationId, status])
+  @@index([organizationId, periodStart, periodEnd])
   @@map("timesheets")
 }
 
@@ -1610,6 +1613,9 @@ model TimesheetEntry {
   project   DeliveryProject? @relation(fields: [projectId], references: [id], onDelete: SetNull)
 
   @@index([timesheetId])
+  @@index([timesheetId, workDate])
+  @@index([workDate])
+  @@index([projectId])
   @@map("timesheet_entries")
 }
 

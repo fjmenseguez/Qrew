@@ -81,6 +81,7 @@ import type {
   TimesheetListItem,
   TimesheetRecord,
   TimesheetHoursReport,
+  TimesheetMonthView,
   TimesheetSnapshot,
   AnalyticsDashboard,
   AnalyticsExportDownload,
@@ -605,6 +606,13 @@ export function createApiClient(baseUrl: string) {
     getTimesheet: (id: string) => request<TimesheetRecord>(`/timesheets/${id}`),
     addTimesheetEntry: (id: string, body: Record<string, unknown>) =>
       request<TimesheetRecord>(`/timesheets/${id}/entries`, { method: 'POST', body: JSON.stringify(body) }),
+    replaceTimesheetHours: (id: string, body: Record<string, unknown>) =>
+      request<TimesheetRecord>(`/timesheets/${id}/hours`, { method: 'PUT', body: JSON.stringify(body) }),
+    removeTimesheetEntries: (id: string, entryIds: string[]) =>
+      request<TimesheetRecord>(`/timesheets/${id}/entries/bulk-delete`, {
+        method: 'POST',
+        body: JSON.stringify({ entryIds }),
+      }),
     removeTimesheetEntry: (id: string, entryId: string) =>
       request<TimesheetRecord>(`/timesheets/${id}/entries/${entryId}`, { method: 'DELETE' }),
     submitTimesheet: (id: string, body?: { mode?: 'partial' | 'total' }) =>
@@ -672,6 +680,10 @@ export function createApiClient(baseUrl: string) {
       request<TimesheetMonthGrid>(
         `/timesheets/month-grid?talentProfileId=${encodeURIComponent(talentProfileId)}&month=${encodeURIComponent(month)}`,
       ),
+    getTimesheetMonthView: (talentProfileId: string, month: string) =>
+      request<TimesheetMonthView>(
+        `/timesheets/month-view?talentProfileId=${encodeURIComponent(talentProfileId)}&month=${encodeURIComponent(month)}`,
+      ),
     getTimesheetOptions: (talentProfileId?: string, periodStart?: string) => {
       const qs = new URLSearchParams();
       if (talentProfileId) qs.set('talentProfileId', talentProfileId);
@@ -721,10 +733,13 @@ export function createApiClient(baseUrl: string) {
     getTimesheetBasicItems: () => request<string[]>('/timesheets/basic-items'),
     saveTimesheetBasicItems: (items: string[]) =>
       request<string[]>('/timesheets/basic-items', { method: 'PUT', body: JSON.stringify({ items }) }),
-    openMyTimesheetWeek: (periodStart?: string) =>
+    openMyTimesheetWeek: (periodStart?: string, talentProfileId?: string) =>
       request<TimesheetRecord>('/timesheets/my-week', {
         method: 'POST',
-        body: JSON.stringify(periodStart ? { periodStart } : {}),
+        body: JSON.stringify({
+          ...(periodStart ? { periodStart } : {}),
+          ...(talentProfileId ? { talentProfileId } : {}),
+        }),
       }),
     updateMember: (
       id: string,

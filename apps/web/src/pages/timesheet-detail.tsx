@@ -147,12 +147,9 @@ export function TimesheetDetailPage() {
   async function refreshMonth(nextSheet: TimesheetRecord) {
     const ym = nextSheet.periodStart.slice(0, 7);
     try {
-      const [summary, grid] = await Promise.all([
-        api.getTimesheetMonthSummary(nextSheet.talentProfileId, ym),
-        api.getTimesheetMonthGrid(nextSheet.talentProfileId, ym),
-      ]);
-      setMonthSummary(summary);
-      setMonthGrid(grid);
+      const view = await api.getTimesheetMonthView(nextSheet.talentProfileId, ym);
+      setMonthSummary(view.summary);
+      setMonthGrid(view.grid);
     } catch {
       setMonthSummary(null);
       setMonthGrid(null);
@@ -165,30 +162,20 @@ export function TimesheetDetailPage() {
     }
     setPageLoading(true);
     try {
-      let loaded = await api.getTimesheet(id);
-      if (loaded.status === 'DRAFT') {
-        try {
-          const applied = await api.applyTimesheetHolidays(loaded.id);
-          loaded = applied.timesheet;
-        } catch {
-          // Keep the sheet even if holiday fill is unavailable (e.g. submitted race).
-        }
-      }
+      const loaded = await api.getTimesheet(id);
       setSheet(loaded);
       setSelectedDay((prev) =>
         prev && prev >= loaded.periodStart && prev <= loaded.periodEnd ? prev : loaded.periodStart,
       );
       setCellDrafts({});
       setError(null);
-      void refreshMonth(loaded);
-      void api
-        .getTimesheetOptions(loaded.talentProfileId, loaded.periodStart)
-        .then((opts) => {
-          setProjects(opts.projects);
-          setBasicItems(opts.basicItems);
-          setCopyLastWeek(opts.copyLastWeek);
-        })
-        .catch(() => undefined);
+      const [opts] = await Promise.all([
+        api.getTimesheetOptions(loaded.talentProfileId, loaded.periodStart),
+        refreshMonth(loaded),
+      ]);
+      setProjects(opts.projects);
+      setBasicItems(opts.basicItems);
+      setCopyLastWeek(opts.copyLastWeek);
     } catch (cause) {
       setError(cause instanceof ApiClientError ? cause.message : 'Unable to load timesheet.');
     } finally {
@@ -202,17 +189,6 @@ export function TimesheetDetailPage() {
     void load();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [id]);
-
-  useEffect(() => {
-    void api
-      .getTimesheetOptions()
-      .then((opts) => {
-        setProjects(opts.projects);
-        setBasicItems(opts.basicItems);
-        setCopyLastWeek(opts.copyLastWeek);
-      })
-      .catch(() => undefined);
-  }, []);
 
   const weekDays = useMemo(() => {
     if (!sheet) {
@@ -270,17 +246,8 @@ export function TimesheetDetailPage() {
     setSwitchingWeek(true);
     setError(null);
     try {
-      const list = await api.listTimesheets({ talentProfileId: sheet.talentProfileId, pageSize: '50' });
-      const existing = list.data.find((row) => row.periodStart === targetPeriodStart);
-      if (existing) {
-        navigate(`/timesheets/${existing.id}`);
-        return;
-      }
-      const created = await api.createTimesheet({
-        talentProfileId: sheet.talentProfileId,
-        periodStart: targetPeriodStart,
-      });
-      navigate(`/timesheets/${created.id}`);
+      const opened = await api.openMyTimesheetWeek(targetPeriodStart, sheet.talentProfileId);
+      navigate(`/timesheets/${opened.id}`);
     } catch (cause) {
       setError(cause instanceof ApiClientError ? cause.message : 'Unable to switch week.');
     } finally {
@@ -319,26 +286,21 @@ export function TimesheetDetailPage() {
     setSavingCell(cellId);
     setError(null);
     try {
-      let updated = sheet;
-      for (const existing of matchingEntries) {
-        updated = await api.removeTimesheetEntry(updated.id, existing.id);
-      }
-      if (targetMinutes > 0) {
-        const isBasic = rowKey.startsWith(BASIC_PREFIX);
-        const parsed = !isBasic && rowKey !== GENERAL_KEY ? parseProjectRowKey(rowKey) : null;
-        const project = parsed ? projects.find((item) => item.id === parsed.projectId) : undefined;
-        const description = isBasic
-          ? rowKey.slice(BASIC_PREFIX.length)
-          : rowKey === GENERAL_KEY
-            ? 'General work'
-            : (parsed?.taskName ?? defaultTaskName(project));
-        updated = await api.addTimesheetEntry(updated.id, {
-          workDate,
-          minutes: targetMinutes,
-          description,
-          ...(parsed ? { projectId: parsed.projectId } : {}),
-        });
-      }
+      const isBasic = rowKey.startsWith(BASIC_PREFIX);
+      const parsed = !isBasic && rowKey !== GENERAL_KEY ? parseProjectRowKey(rowKey) : null;
+      const project = parsed ? projects.find((item) => item.id === parsed.projectId) : undefined;
+      const description = isBasic
+        ? rowKey.slice(BASIC_PREFIX.length)
+        : rowKey === GENERAL_KEY
+          ? 'General work'
+          : (parsed?.taskName ?? defaultTaskName(project));
+      const updated = await api.replaceTimesheetHours(sheet.id, {
+        workDate,
+        minutes: targetMinutes,
+        description,
+        entryIds: matchingEntries.map((entry) => entry.id),
+        ...(parsed ? { projectId: parsed.projectId } : {}),
+      });
       setSheet(updated);
       setCellDrafts((prev) => {
         const next = { ...prev };
@@ -358,10 +320,10 @@ export function TimesheetDetailPage() {
     setError(null);
     try {
       const matchingEntries = sheet.entries.filter((e) => entryRowKey(e, basicItems, projects) === rowKey);
-      let updated = sheet;
-      for (const existing of matchingEntries) {
-        updated = await api.removeTimesheetEntry(updated.id, existing.id);
-      }
+      const updated = await api.removeTimesheetEntries(
+        sheet.id,
+        matchingEntries.map((entry) => entry.id),
+      );
       setSheet(updated);
       setExtraRows((prev) => prev.filter((k) => k !== rowKey));
       setDismissedRowKeys((prev) => (prev.includes(rowKey) ? prev : [...prev, rowKey]));
@@ -1121,7 +1083,16 @@ export function TimesheetDetailPage() {
                           · {projectMap.get(row.projectId) ?? 'Project'}
                         </span>
                       ) : null}
-                      <span className="ml-2 text-fg-secondary">· {row.description}</span>
+                      {row.locked ? (
+                        <>
+                          <span className="ml-2 text-fg-secondary">· Holiday</span>
+                          {row.description && row.description !== 'Holiday' ? (
+                            <span className="ml-2 text-fg-muted">· {row.description}</span>
+                          ) : null}
+                        </>
+                      ) : (
+                        <span className="ml-2 text-fg-secondary">· {row.description}</span>
+                      )}
                     </span>
                     {editable && !row.locked ? (
                       <button type="button" className="text-danger" onClick={() => void onRemoveEntry(row.id)}>

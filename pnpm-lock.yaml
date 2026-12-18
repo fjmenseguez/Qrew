@@ -356,6 +356,9 @@ importers:
       '@prisma/orm-toolchain':
         specifier: 8.0.0-rc.29
         version: 8.0.0-rc.29(@prisma/cli-engine@0.12.2(@prisma/management-api-sdk@1.119.0)(magicast@0.5.5))(@prisma/orm-framework@8.0.0-rc.29(typescript@5.9.3))(magicast@0.5.5)(typescript@5.9.3)
+      bignumber.js:
+        specifier: ^11.1.5
+        version: 11.1.5
       pg:
         specifier: 8.23.1
         version: 8.23.1

@@ -34,6 +34,7 @@
     "@prisma/orm-postgres": "8.0.0-rc.29",
     "@prisma/orm-target-postgres": "8.0.0-rc.29",
     "@prisma/orm-toolchain": "8.0.0-rc.29",
+    "bignumber.js": "^11.1.5",
     "pg": "8.23.1",
     "temporal-polyfill": "1.0.9"
   }

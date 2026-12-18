@@ -1,9 +1,13 @@
 /* Prisma 6 query API on Prisma 8: no generated row types, so any + merging is intentional. */
 /* eslint-disable @typescript-eslint/no-explicit-any, @typescript-eslint/no-namespace, @typescript-eslint/no-empty-object-type, @typescript-eslint/no-unsafe-declaration-merging */
 import { and, not, or } from '@prisma/orm-postgres/orm-client';
+import BigNumber from 'bignumber.js';
 import { createOrm, type QrewOrm } from './client.js';
 import type { PrismaModels } from './prisma-models.js';
 import contractJson from './prisma/contract.json' with { type: 'json' };
+
+const DECIMAL_FIELDS = new Set(['annualRevenue', 'billRate', 'payRate', 'clientBillRate', 'salaryAmount']);
+let openClients = 0;
 
 export namespace Prisma {
   export type InputJsonValue = string | number | boolean | null | { [key: string]: unknown } | unknown[];
@@ -383,7 +387,10 @@ function mapWriteData(data: unknown): unknown {
       next[key] = (related: AnyRecord) => applyNestedWrite(related, value);
       continue;
     }
-    next[key] = value;
+    next[key] =
+      DECIMAL_FIELDS.has(key) && (typeof value === 'number' || typeof value === 'string')
+        ? new BigNumber(value)
+        : value;
   }
   if (!usesOps) {
     return next;
@@ -491,6 +498,9 @@ function hydrateDates(value: unknown, depth = 0): unknown {
   }
   if (value instanceof Date) {
     return value;
+  }
+  if (BigNumber.isBigNumber(value)) {
+    return value.toNumber();
   }
   if (Array.isArray(value)) {
     return value.map((item) => hydrateDates(item, depth + 1));
@@ -684,6 +694,7 @@ export class PrismaClient {
       process.env.DATABASE_URL ??
       'postgresql://qrew:qrew@localhost:5433/qrew?schema=public';
     this.db = createOrm(url);
+    openClients += 1;
     Object.assign(this, wrapOrm(this.db.orm.public));
     return new Proxy(this, {
       get(target, prop, receiver) {
@@ -706,7 +717,11 @@ export class PrismaClient {
   }
 
   async $disconnect() {
-    await this.db.close();
+    openClients -= 1;
+    if (openClients <= 0) {
+      openClients = 0;
+      await this.db.close();
+    }
   }
 
   async $queryRaw(strings: TemplateStringsArray, ...values: unknown[]) {

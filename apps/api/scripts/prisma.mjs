@@ -35,6 +35,15 @@ function mapArgs(raw) {
   return raw;
 }
 
+function databaseNameFromUrl(url) {
+  try {
+    const path = new URL(url).pathname.replace(/^\//, '');
+    return decodeURIComponent(path.split('/')[0] ?? '').split('?')[0] || 'postgres';
+  } catch {
+    return 'postgres';
+  }
+}
+
 const args = mapArgs(process.argv.slice(2));
 const needsLiveDatabase = args[0] === 'db' && args[1] !== undefined && args[1] !== 'seed';
 const databaseUrl = process.env.DATABASE_URL?.trim() ?? '';
@@ -57,10 +66,21 @@ const prismaCli = require.resolve('prisma/package.json').replace(/package\.json$
 
 function run(cliArgs) {
   return new Promise((resolvePromise, reject) => {
+    let output = '';
     const child = spawn(process.execPath, [prismaCli, ...cliArgs], {
       cwd: apiRoot,
-      stdio: 'inherit',
+      stdio: ['inherit', 'pipe', 'pipe'],
       env: process.env,
+    });
+    child.stdout?.on('data', (chunk) => {
+      const text = chunk.toString();
+      output += text;
+      process.stdout.write(chunk);
+    });
+    child.stderr?.on('data', (chunk) => {
+      const text = chunk.toString();
+      output += text;
+      process.stderr.write(chunk);
     });
     child.on('error', reject);
     child.on('exit', (code, signal) => {
@@ -68,18 +88,53 @@ function run(cliArgs) {
         reject(new Error(`prisma ${cliArgs.join(' ')} interrupted (${signal})`));
         return;
       }
-      resolvePromise(code ?? 1);
+      resolvePromise({ code: code ?? 1, output });
     });
   });
 }
 
-if (args[0] === 'db' && args[1] === 'migrate') {
-  const signed = await run(['db', 'sign']);
-  if (signed !== 0) {
-    console.warn('[prisma] db sign skipped or failed; applying Prisma 8 migrations (empty or unsigned database).');
-  }
-  const migrated = await run(['db', 'migrate']);
-  process.exit(migrated);
+function schemaDoesNotMatch(output) {
+  return /SCHEMA_VERIFICATION_FAILED|does not satisfy contract/i.test(output);
 }
 
-process.exit(await run(args));
+async function migrateDeploy() {
+  const signed = await run(['db', 'sign']);
+  if (signed.code === 0) {
+    const migrated = await run(['db', 'migrate']);
+    process.exit(migrated.code);
+  }
+
+  if (schemaDoesNotMatch(signed.output)) {
+    const dbName = databaseNameFromUrl(process.env.DATABASE_URL ?? '');
+    console.warn(
+      `[prisma] live schema does not match the contract; reconciling with db update (confirm ${dbName}).`,
+    );
+    const updated = await run([
+      'db',
+      'update',
+      '--no-interactive',
+      '--advance-ref',
+      'db',
+      '--confirm',
+      dbName,
+    ]);
+    if (updated.code !== 0) {
+      console.error(
+        '[prisma] db update failed. Do not apply the empty-database baseline onto an existing database.',
+      );
+      process.exit(updated.code);
+    }
+    const migrated = await run(['db', 'migrate']);
+    process.exit(migrated.code);
+  }
+
+  console.warn('[prisma] db sign skipped; applying Prisma 8 migrations (likely empty database).');
+  const migrated = await run(['db', 'migrate']);
+  process.exit(migrated.code);
+}
+
+if (args[0] === 'db' && args[1] === 'migrate') {
+  await migrateDeploy();
+}
+
+process.exit((await run(args)).code);

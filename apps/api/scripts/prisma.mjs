@@ -68,14 +68,22 @@ function run(cliArgs) {
   return new Promise((resolvePromise, reject) => {
     let tail = '';
     let sawMismatch = false;
+    let sawMissing = false;
     let sawVerifyFailed = false;
+    let sawUnsigned = false;
     const scan = (text) => {
       const window = `${tail}${text}`;
       if (/mismatch:/i.test(window)) {
         sawMismatch = true;
       }
+      if (/missing:/i.test(window)) {
+        sawMissing = true;
+      }
       if (/SCHEMA_VERIFICATION_FAILED/i.test(window)) {
         sawVerifyFailed = true;
+      }
+      if (/SIGN_SPACES_NOT_SIGNED/i.test(window)) {
+        sawUnsigned = true;
       }
       tail = window.slice(-80);
     };
@@ -98,7 +106,7 @@ function run(cliArgs) {
         reject(new Error(`prisma ${cliArgs.join(' ')} interrupted (${signal})`));
         return;
       }
-      resolvePromise({ code: code ?? 1, sawMismatch, sawVerifyFailed });
+      resolvePromise({ code: code ?? 1, sawMismatch, sawMissing, sawVerifyFailed, sawUnsigned });
     });
   });
 }
@@ -110,7 +118,9 @@ async function migrateDeploy() {
     process.exit(migrated.code);
   }
 
-  if (signed.sawMismatch) {
+  const existingSchema =
+    signed.sawMismatch || signed.sawUnsigned || (signed.sawVerifyFailed && !signed.sawMissing);
+  if (existingSchema) {
     const dbName = databaseNameFromUrl(process.env.DATABASE_URL ?? '');
     console.warn(
       `[prisma] existing database differs from the contract; reconciling with db update (confirm ${dbName}).`,

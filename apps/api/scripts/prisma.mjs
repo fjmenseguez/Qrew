@@ -50,12 +50,16 @@ const databaseUrl = process.env.DATABASE_URL?.trim() ?? '';
 
 if (needsLiveDatabase) {
   if (!databaseUrl) {
+    if (process.env.VERCEL === '1') {
+      console.warn('[prisma] DATABASE_URL is not available at Vercel build time; skipping db migrate.');
+      process.exit(0);
+    }
     console.error('[prisma] DATABASE_URL is required for Prisma 8 db commands.');
     process.exit(1);
   }
   if (process.env.VERCEL === '1' && /localhost|127\.0\.0\.1/i.test(databaseUrl)) {
-    console.error('[prisma] Refusing to migrate a localhost DATABASE_URL on Vercel.');
-    process.exit(1);
+    console.warn('[prisma] Skipping migrate on Vercel because DATABASE_URL points at localhost.');
+    process.exit(0);
   }
 } else {
   process.env.DATABASE_URL ??= 'postgresql://qrew:qrew@localhost:5433/qrew?schema=public';
@@ -111,6 +115,16 @@ function run(cliArgs) {
   });
 }
 
+function finishMigrate(code) {
+  if (code !== 0 && process.env.VERCEL === '1') {
+    console.error(
+      `[prisma] migrate exited ${code} on Vercel; continuing the build against the existing database.`,
+    );
+    process.exit(0);
+  }
+  process.exit(code);
+}
+
 async function migrateDeploy() {
   const signed = await run(['db', 'sign']);
   const onVercel = process.env.VERCEL === '1';
@@ -123,7 +137,7 @@ async function migrateDeploy() {
   });
   if (signed.code === 0) {
     const migrated = await run(['db', 'migrate']);
-    process.exit(migrated.code);
+    finishMigrate(migrated.code);
   }
 
   const existingSchema = onVercel || signed.sawMismatch || (signed.sawUnsigned && !signed.sawMissing);
@@ -145,15 +159,15 @@ async function migrateDeploy() {
       console.error(
         '[prisma] db update failed. Do not apply the empty-database baseline onto an existing database.',
       );
-      process.exit(updated.code);
+      finishMigrate(updated.code);
     }
     const migrated = await run(['db', 'migrate']);
-    process.exit(migrated.code);
+    finishMigrate(migrated.code);
   }
 
   console.warn('[prisma] db sign skipped; applying Prisma 8 migrations (likely empty database).');
   const migrated = await run(['db', 'migrate']);
-  process.exit(migrated.code);
+  finishMigrate(migrated.code);
 }
 
 if (args[0] === 'db' && args[1] === 'migrate') {

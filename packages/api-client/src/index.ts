@@ -13,6 +13,7 @@ import type {
   HolidayCalendarRecord,
   HumandImportResult,
   HumandSyncResult,
+  TargetRecruitInspectResult,
   TargetRecruitSyncResult,
   IntegrationProviderKey,
   IntegrationRecord,
@@ -296,6 +297,11 @@ export function createApiClient(baseUrl: string) {
       }),
     syncTargetRecruit: () =>
       request<TargetRecruitSyncResult>('/integrations/TARGET_RECRUIT/sync', {
+        method: 'POST',
+        body: JSON.stringify({}),
+      }),
+    inspectTargetRecruit: () =>
+      request<TargetRecruitInspectResult>('/integrations/TARGET_RECRUIT/inspect', {
         method: 'POST',
         body: JSON.stringify({}),
       }),

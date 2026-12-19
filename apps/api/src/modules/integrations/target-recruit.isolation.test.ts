@@ -76,6 +76,7 @@ describe.skipIf(!(await databaseAvailable()))('TargetRecruit tenant isolation', 
       location: null,
       compensationMin: null,
       compensationMax: null,
+      accountExternalId: null,
     });
     await upsertTargetRecruitJob(prisma as never, acmeId, aliceId, {
       externalId: 'a0Jshared',
@@ -87,6 +88,7 @@ describe.skipIf(!(await databaseAvailable()))('TargetRecruit tenant isolation', 
       location: null,
       compensationMin: null,
       compensationMax: null,
+      accountExternalId: null,
     });
 
     const northJob = await prisma.job.findFirst({

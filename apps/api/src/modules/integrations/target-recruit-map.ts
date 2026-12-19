@@ -33,6 +33,7 @@ export type TargetRecruitJobDraft = {
   location: string | null;
   compensationMin: number | null;
   compensationMax: number | null;
+  accountExternalId: string | null;
 };
 
 export type TargetRecruitCandidateDraft = {
@@ -75,6 +76,7 @@ export type TargetRecruitDeliveryJobDraft = {
   status: 'PLANNED' | 'ACTIVE' | 'ON_HOLD' | 'COMPLETED' | 'CANCELLED';
   startDate: string | null;
   endDate: string | null;
+  billRate: number | null;
 };
 
 export type TargetRecruitAllocationDraft = {
@@ -82,6 +84,8 @@ export type TargetRecruitAllocationDraft = {
   jobExternalId: string | null;
   accountExternalId: string | null;
   talentEmail: string | null;
+  talentFirstName: string | null;
+  talentLastName: string | null;
   startDate: string;
   endDate: string | null;
   percent: number;
@@ -240,22 +244,55 @@ export function soqlFieldsForTimesheetHours(
   );
 }
 
-export function timesheetHourSobjects(summary: TargetRecruitOasSummary | null): string[] {
-  const fromOas = (summary?.objects ?? []).filter((name) =>
-    /timesheet|timecard|time.?entry|hours/i.test(name),
+export function timesheetHourSobjects(
+  summary: TargetRecruitOasSummary | null,
+  described: string[] = [],
+): string[] {
+  const fromDescribed = described.filter(
+    (name) => /timesheet/i.test(name) && !isNoiseSobject(name) && !/CustomSettings/i.test(name),
   );
-  return unique([...fromOas, ...TIMESHEET_SOBJECT_CANDIDATES]);
+  const fromOas = (summary?.objects ?? []).filter(
+    (name) => /timesheet|timecard|time.?entry|hours/i.test(name) && !isNoiseSobject(name),
+  );
+  const merged = unique([...TIMESHEET_SOBJECT_CANDIDATES, ...fromDescribed, ...fromOas]);
+  const available = sobjectsAvailableInOrg(merged, described);
+  return available.length > 0 ? available : fromDescribed;
+}
+
+export function isNoiseSobject(name: string): boolean {
+  return (
+    /__(Feed|History|Share|ChangeEvent)$/i.test(name) ||
+    name.endsWith('__mdt') ||
+    /BatchJob|AsyncApexJob|CronJob|Document_Job|Mass_Update|Additional_Button|Broadcast|Opportunity_To_Job|Sales_Opportunity|AutoSyncJob|JobFieldsAndV|Job_State_Automation|Access_To_Import|Import_Timesheet/i.test(
+      name,
+    )
+  );
 }
 
 function isJobLikeSobject(name: string): boolean {
-  if (/timesheet|hour|entry|closing|contact|account/i.test(name)) {
+  if (isNoiseSobject(name)) {
     return false;
   }
-  return /job|vacanc|opening|requisition/i.test(name);
+  if (/timesheet|hour|entry|closing|contact|account|applicant|placement|search/i.test(name)) {
+    return false;
+  }
+  return (
+    name === 'AVTRRT__Job__c' ||
+    name === 'TR1__Job__c' ||
+    name === 'Job__c' ||
+    name === 'TR1__Vacancy__c' ||
+    /__Job__c$/i.test(name)
+  );
 }
 
 function isClosingReportLikeSobject(name: string): boolean {
-  return /closing.?report|placement|assignment/i.test(name) && !/timesheet/i.test(name);
+  if (isNoiseSobject(name) || /timesheet/i.test(name)) {
+    return false;
+  }
+  return (
+    name === 'AVTRRT__Placement__c' ||
+    /closing.?report|__Placement__c$/i.test(name)
+  );
 }
 
 function sobjectsAvailableInOrg(candidates: string[], described: string[]): string[] {
@@ -269,7 +306,7 @@ function sobjectsAvailableInOrg(candidates: string[], described: string[]): stri
 export function jobSobjects(summary: TargetRecruitOasSummary | null, described: string[] = []): string[] {
   const fromDescribed = described.filter(isJobLikeSobject);
   const fromOas = (summary?.objects ?? []).filter(isJobLikeSobject);
-  const merged = unique([...fromDescribed, ...fromOas, ...JOB_SOBJECT_CANDIDATES]);
+  const merged = unique([...JOB_SOBJECT_CANDIDATES, ...fromDescribed, ...fromOas]);
   const available = sobjectsAvailableInOrg(merged, described);
   return available.length > 0 ? available : fromDescribed;
 }
@@ -280,7 +317,7 @@ export function closingReportSobjects(
 ): string[] {
   const fromDescribed = described.filter(isClosingReportLikeSobject);
   const fromOas = (summary?.objects ?? []).filter(isClosingReportLikeSobject);
-  const merged = unique([...fromDescribed, ...fromOas, ...CLOSING_REPORT_SOBJECT_CANDIDATES]);
+  const merged = unique([...CLOSING_REPORT_SOBJECT_CANDIDATES, ...fromDescribed, ...fromOas]);
   const available = sobjectsAvailableInOrg(merged, described);
   return available.length > 0 ? available : fromDescribed;
 }
@@ -321,27 +358,31 @@ export function mapTargetRecruitJob(raw: unknown): TargetRecruitJobDraft | null 
     return null;
   }
   const externalId = asString(row.Id);
-  const title =
-    asString(row.TR1__Job_Title__c) ??
-    asString(row.TR1__External_Job_Title__c) ??
-    asString(row.Name);
+  const title = firstString(row, [
+    'AVTRRT__Job_Title__c',
+    'AVTRRT__Job_Name__c',
+    'TR1__Job_Title__c',
+    'TR1__External_Job_Title__c',
+    'Name',
+  ]);
   if (!externalId || !title) {
     return null;
   }
-  const city = asString(row.TR1__City__c);
-  const region = asString(row.TR1__State_Area__c);
-  const country = asString(row.TR1__Country__c);
+  const city = firstString(row, ['AVTRRT__City__c', 'TR1__City__c']);
+  const region = firstString(row, ['AVTRRT__State__c', 'TR1__State_Area__c']);
+  const country = firstString(row, ['AVTRRT__Country__c', 'TR1__Country__c']);
   const location = [city, region, country].filter(Boolean).join(', ') || null;
   return {
     externalId,
     title,
-    description: asString(row.TR1__Job_Description__c),
-    status: mapJobStatus(asString(row.TR1__Status__c)),
-    employmentType: mapEmploymentType(asString(row.TR1__Job_Type__c)),
-    openings: asPositiveInt(row.TR1__Number_of_Openings__c) ?? 1,
+    description: firstString(row, ['AVTRRT__Job_Description__c', 'AVTRRT__Description__c', 'TR1__Job_Description__c']),
+    status: mapJobStatus(firstString(row, ['AVTRRT__Job_Status__c', 'AVTRRT__Status__c', 'TR1__Status__c'])),
+    employmentType: mapEmploymentType(firstString(row, ['AVTRRT__Employment_Type__c', 'AVTRRT__Job_Type__c', 'TR1__Job_Type__c'])),
+    openings: firstPositiveInt(row, ['AVTRRT__Number_of_Openings__c', 'AVTRRT__Openings__c', 'TR1__Number_of_Openings__c']) ?? 1,
     location,
-    compensationMin: asPositiveInt(row.TR1__Minimum_Salary__c),
-    compensationMax: asPositiveInt(row.TR1__Maximum_Salary__c),
+    compensationMin: firstPositiveInt(row, ['AVTRRT__Min_Pay_Rate__c', 'AVTRRT__Min_Bill_Rate__c', 'TR1__Minimum_Salary__c']),
+    compensationMax: firstPositiveInt(row, ['AVTRRT__Max_Pay_Rate__c', 'AVTRRT__Max_Bill_Rate__c', 'AVTRRT__Pay_Rate__c', 'TR1__Maximum_Salary__c']),
+    accountExternalId: salesforceId(row.AVTRRT__Account__c) ?? salesforceId(row.AVTRRT__Account_Job__c) ?? salesforceId(row.TR1__Account__c),
   };
 }
 
@@ -369,7 +410,7 @@ export function mapTargetRecruitCandidate(raw: unknown): TargetRecruitCandidateD
     phone: asString(row.Phone),
     location: [asString(row.MailingCity), asString(row.MailingCountry)].filter(Boolean).join(', ') || null,
     currentTitle: asString(row.Title),
-    linkedinUrl: asString(row.TR1__LinkedIn__c),
+    linkedinUrl: firstString(row, ['AVTRRT__LinkedIn__c', 'TR1__LinkedIn__c']),
     source: 'TARGET_RECRUIT',
   };
 }
@@ -421,10 +462,11 @@ export function mapTargetRecruitDeliveryJob(raw: unknown): TargetRecruitDelivery
     externalId: job.externalId,
     name: job.title,
     description: job.description,
-    accountExternalId: salesforceId(row.TR1__Account__c),
+    accountExternalId: job.accountExternalId,
     status: mapDeliveryStatus(job.status),
-    startDate: isoDate(row.TR1__Open_Date__c),
-    endDate: isoDate(row.TR1__Closed_Date__c),
+    startDate: firstIsoDate(row, ['AVTRRT__Start_Date__c', 'AVTRRT__Open_Date__c', 'TR1__Open_Date__c']),
+    endDate: firstIsoDate(row, ['AVTRRT__Close_Date__c', 'AVTRRT__End_Date__c', 'TR1__Closed_Date__c']),
+    billRate: firstPositiveInt(row, ['AVTRRT__Bill_Rate__c', 'AVTRRT__Max_Bill_Rate__c', 'TR1__Maximum_Salary__c']),
   };
 }
 
@@ -434,30 +476,39 @@ export function mapTargetRecruitAllocation(raw: unknown): TargetRecruitAllocatio
     return null;
   }
   const externalId = salesforceId(row.Id) ?? asString(row.Id);
-  const startDate = isoDate(row.TR1__Start_Date__c) ?? isoDate(row.LastModifiedDate)?.slice(0, 10);
+  const startDate =
+    firstIsoDate(row, ['AVTRRT__Start_Date__c', 'AVTRRT__Employee_Start_Date__c', 'TR1__Start_Date__c']) ??
+    isoDate(row.LastModifiedDate)?.slice(0, 10);
   if (!externalId || !startDate) {
     return null;
   }
-  const endDate = isoDate(row.TR1__End_Date__c);
-  const statusFold = fold(asString(row.TR1__Status__c) ?? '');
+  const endDate = firstIsoDate(row, ['AVTRRT__End_Date__c', 'TR1__End_Date__c']);
+  const statusFold = fold(firstString(row, ['AVTRRT__Placement_Status__c', 'AVTRRT__Status__c', 'TR1__Status__c']) ?? '');
   const ended =
     Boolean(endDate && endDate < new Date().toISOString().slice(0, 10)) ||
     statusFold.includes('END') ||
     statusFold.includes('CLOSE') ||
-    statusFold.includes('INACTIVE');
+    statusFold.includes('INACTIVE') ||
+    statusFold.includes('TERMINAT');
+  const related = relatedPerson(row, [
+    'AVTRRT__Contact__r',
+    'AVTRRT__Candidate__r',
+    'TR1__Candidate__r',
+    'TR1__Person_Placed__r',
+    'Contact__r',
+  ]);
   return {
     externalId,
-    jobExternalId: salesforceId(row.TR1__Job__c),
-    accountExternalId: salesforceId(row.TR1__Account__c),
-    talentEmail: relatedEmail(row, [
-      'TR1__Candidate__r',
-      'TR1__Person_Placed__r',
-    ]),
+    jobExternalId: salesforceId(row.AVTRRT__Job__c) ?? salesforceId(row.TR1__Job__c),
+    accountExternalId: salesforceId(row.AVTRRT__Account__c) ?? salesforceId(row.TR1__Account__c),
+    talentEmail: related.email,
+    talentFirstName: related.firstName,
+    talentLastName: related.lastName,
     startDate,
     endDate,
-    percent: clampPercent(asPositiveInt(row.TR1__Percent_Allocated__c) ?? 100),
-    billingRate: asPositiveInt(row.TR1__Bill_Rate__c),
-    costRate: asPositiveInt(row.TR1__Pay_Rate__c),
+    percent: clampPercent(firstPositiveInt(row, ['AVTRRT__Percent_Allocated__c', 'AVTRRT__Percent__c', 'TR1__Percent_Allocated__c']) ?? 100),
+    billingRate: firstPositiveInt(row, ['AVTRRT__Bill_Rate__c', 'TR1__Bill_Rate__c']),
+    costRate: firstPositiveInt(row, ['AVTRRT__Pay_Rate__c', 'AVTRRT__Salary__c', 'TR1__Pay_Rate__c']),
     status: ended ? 'ENDED' : 'ACTIVE',
   };
 }
@@ -468,26 +519,45 @@ export function mapTargetRecruitHour(raw: unknown): TargetRecruitHourDraft | nul
     return null;
   }
   const externalId = salesforceId(row.Id) ?? asString(row.Id);
-  const workDate =
-    isoDate(row.TR1__Date__c) ?? isoDate(row.Date__c) ?? isoDate(row.Work_Date__c);
+  const workDate = firstIsoDate(row, [
+    'TMS__Week_Start_Date__c',
+    'TMS__Start_Date__c',
+    'TMS__Date__c',
+    'TMS__Week_End_Date__c',
+    'TR1__Date__c',
+    'Date__c',
+    'Work_Date__c',
+  ]);
   const hours =
-    asNumber(row.TR1__Hours__c) ?? asNumber(row.Hours__c) ?? asNumber(row.TR1__Total_Hours__c);
-  if (!externalId || !workDate || hours == null || hours <= 0) {
+    firstNumber(row, [
+      'TMS__Total_Hours__c',
+      'TMS__Regular_Hours__c',
+      'TMS__Hours__c',
+      'TR1__Hours__c',
+      'Hours__c',
+      'TR1__Total_Hours__c',
+    ]) ?? 0;
+  const overtime = firstNumber(row, ['TMS__OT_Hours__c', 'TMS__Overtime_Hours__c']) ?? 0;
+  const totalHours = hours + overtime;
+  if (!externalId || !workDate || totalHours <= 0) {
     return null;
   }
   return {
     externalId,
     workDate,
-    minutes: Math.round(hours * 60),
-    jobExternalId: salesforceId(row.TR1__Job__c),
-    talentEmail: relatedEmail(row, [
+    minutes: Math.round(totalHours * 60),
+    jobExternalId: salesforceId(row.TMS__Job__c) ?? salesforceId(row.AVTRRT__Job__c) ?? salesforceId(row.TR1__Job__c),
+    talentEmail: relatedPerson(row, [
+      'TMS__Contact__r',
+      'TMS__Employee__r',
+      'TMS__Consultant__r',
       'TR1__Candidate__r',
       'TR1__Contact__r',
       'TR1__Employee__r',
       'TR1__Consultant__r',
       'TR1__Person__r',
-    ]),
-    description: asString(row.TR1__Comments__c) ?? asString(row.TR1__Notes__c) ?? asString(row.Name),
+    ]).email,
+    description: firstString(row, ['TMS__Comments__c', 'TMS__Notes__c', 'TR1__Comments__c', 'TR1__Notes__c', 'Name']),
   };
 }
 
@@ -587,16 +657,59 @@ function salesforceId(value: unknown): string | null {
   return nested ? asString(nested.Id) : null;
 }
 
-function relatedEmail(row: Record<string, unknown>, keys: string[]): string | null {
+function relatedPerson(
+  row: Record<string, unknown>,
+  keys: string[],
+): { email: string | null; firstName: string | null; lastName: string | null } {
   for (const key of keys) {
     const nested = asRecord(row[key]);
-    const email = asString(nested?.Email)?.toLowerCase();
-    if (email?.includes('@')) {
-      return email;
+    const email =
+      asString(nested?.Email)?.toLowerCase() ?? asString(row[`${key}.Email`])?.toLowerCase();
+    if (!email?.includes('@')) {
+      continue;
     }
-    const dotted = asString(row[`${key}.Email`])?.toLowerCase();
-    if (dotted?.includes('@')) {
-      return dotted;
+    const firstName = asString(nested?.FirstName) ?? asString(row[`${key}.FirstName`]);
+    const lastName = asString(nested?.LastName) ?? asString(row[`${key}.LastName`]);
+    return { email, firstName, lastName };
+  }
+  return { email: null, firstName: null, lastName: null };
+}
+
+function firstString(row: Record<string, unknown>, keys: string[]): string | null {
+  for (const key of keys) {
+    const value = asString(row[key]);
+    if (value) {
+      return value;
+    }
+  }
+  return null;
+}
+
+function firstNumber(row: Record<string, unknown>, keys: string[]): number | null {
+  for (const key of keys) {
+    const value = asNumber(row[key]);
+    if (value != null) {
+      return value;
+    }
+  }
+  return null;
+}
+
+function firstPositiveInt(row: Record<string, unknown>, keys: string[]): number | null {
+  for (const key of keys) {
+    const value = asPositiveInt(row[key]);
+    if (value != null) {
+      return value;
+    }
+  }
+  return null;
+}
+
+function firstIsoDate(row: Record<string, unknown>, keys: string[]): string | null {
+  for (const key of keys) {
+    const value = isoDate(row[key]);
+    if (value) {
+      return value;
     }
   }
   return null;

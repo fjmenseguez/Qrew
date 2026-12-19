@@ -7,6 +7,7 @@ import {
   type IntegrationRecord,
   type IntegrationSaveInput,
   type IntegrationTestResult,
+  type TargetRecruitInspectResult,
   type TargetRecruitSyncResult,
 } from '@qrew/types';
 import { validationError } from '../../common/app.exception.js';
@@ -26,8 +27,15 @@ import {
   timeOffIsStale,
   type HumandTalentDraft,
 } from './humand-map.js';
+import {
+  CLOSING_REPORT_SOBJECT_CANDIDATES,
+  JOB_SOBJECT_CANDIDATES,
+  TARGET_RECRUIT_OBJECTS,
+  TIMESHEET_SOBJECT_CANDIDATES,
+} from './target-recruit-inventory.js';
 import { TargetRecruitClient } from './target-recruit-client.js';
 import {
+  isNoiseSobject,
   normalizeSalesforceInstanceUrl,
   parseOasSummary,
   redactSecret,
@@ -42,12 +50,14 @@ import {
   mapAllocationRecords,
   mapDeliveryJobRecords,
   mapHourRecords,
+  mapJobRecords,
   nextTargetRecruitCursor,
   parseTargetRecruitCursor,
   upsertTargetRecruitAccount,
   upsertTargetRecruitAllocationRow,
   upsertTargetRecruitDeliveryProject,
   upsertTargetRecruitHourRow,
+  upsertTargetRecruitJob,
   type TargetRecruitSyncStep,
 } from './target-recruit-sync.js';
 
@@ -558,6 +568,24 @@ export class IntegrationsService {
               fetched = jobs.fetched;
               timedOut = timedOut || jobs.timedOut;
               lastId = lastSalesforceId(jobs.records) || lastId;
+              for (const draft of mapJobRecords(jobs.records)) {
+                if (!withinBudget()) {
+                  timedOut = true;
+                  lastId = draft.externalId;
+                  break;
+                }
+                const accountId = draft.accountExternalId
+                  ? accountIds.get(draft.accountExternalId) ?? null
+                  : null;
+                await upsertTargetRecruitJob(
+                  this.prisma as never,
+                  organizationId,
+                  actor,
+                  draft,
+                  accountId,
+                );
+                lastId = draft.externalId;
+              }
               for (const draft of mapDeliveryJobRecords(jobs.records)) {
                 if (!withinBudget()) {
                   timedOut = true;
@@ -602,16 +630,21 @@ export class IntegrationsService {
                 if (!draft.talentEmail) {
                   skipped.push({
                     externalId: draft.externalId,
-                    reason: 'Closing report has no talent email.',
+                    reason: 'Placement has no talent email.',
                   });
                   continue;
                 }
-                const talentProfileId = emails.get(draft.talentEmail);
+                const talentProfileId = await this.ensureTalentFromSalesforcePlacement(
+                  organizationId,
+                  actor,
+                  draft,
+                  emails,
+                );
                 if (!talentProfileId) {
                   skipped.push({
                     email: draft.talentEmail,
                     externalId: draft.externalId,
-                    reason: 'No Humand/Qrew talent profile for this email.',
+                    reason: 'Could not create a talent profile for this placement email.',
                   });
                   continue;
                 }
@@ -628,7 +661,13 @@ export class IntegrationsService {
               }
             } else if (step === 'hours') {
               const emails = await loadTalentIndex();
-              const hours = await fetchTimesheetHours(client, summary, deadline, cursor.afterId);
+              const hours = await fetchTimesheetHours(
+                client,
+                summary,
+                deadline,
+                cursor.afterId,
+                describedSobjects,
+              );
               fetched = hours.fetched;
               timedOut = timedOut || hours.timedOut;
               lastId = lastSalesforceId(hours.records) || lastId;
@@ -647,12 +686,22 @@ export class IntegrationsService {
                   });
                   continue;
                 }
-                const talentProfileId = emails.get(draft.talentEmail);
+                const talentProfileId = await this.ensureTalentFromSalesforcePlacement(
+                  organizationId,
+                  actor,
+                  {
+                    talentEmail: draft.talentEmail,
+                    talentFirstName: null,
+                    talentLastName: null,
+                    externalId: draft.externalId,
+                  },
+                  emails,
+                );
                 if (!talentProfileId) {
                   skipped.push({
                     email: draft.talentEmail,
                     externalId: draft.externalId,
-                    reason: 'No talent profile for hour row email.',
+                    reason: 'Could not create a talent profile for this timesheet email.',
                   });
                   continue;
                 }
@@ -692,9 +741,9 @@ export class IntegrationsService {
             }
           } catch (error) {
             const labels: Record<TargetRecruitSyncStep, [string, string]> = {
-              jobs: ['TR1__Job__c', 'Job query failed.'],
-              allocations: ['TR1__Closing_Report__c', 'Closing report query failed.'],
-              hours: ['TimesheetHours', 'Timesheet hour query failed or no hour object in Salesforce.'],
+              jobs: ['AVTRRT__Job__c', 'Job query failed.'],
+              allocations: ['AVTRRT__Placement__c', 'Placement query failed.'],
+              hours: ['TMS__Timesheet__c', 'Timesheet query failed or no timesheet object in Salesforce.'],
               accounts: ['Account', 'Account query failed.'],
             };
             failStep(labels[step][0], error, labels[step][1]);
@@ -728,7 +777,7 @@ export class IntegrationsService {
       const skipHint = skipped[0]?.reason ? ` First issue: ${skipped[0].reason}` : '';
       const lastSyncMessage = timedOut
         ? `Partial sync (continues on next Sync): ${jobsUpserted} jobs, ${allocationsUpserted} allocations, ${hoursUpserted} hours, ${accountsUpserted} accounts this pass (${cursor.step}).${skipHint}`
-        : `Synced ${accountsUpserted} account(s), ${jobsUpserted} job(s), ${allocationsUpserted} allocation(s), ${hoursUpserted} hour row(s) this pass. Recruiting candidates are paused.${skipHint}`;
+        : `Synced ${accountsUpserted} account(s), ${jobsUpserted} job(s), ${allocationsUpserted} placement(s), ${hoursUpserted} timesheet row(s) this pass. Applicants are not imported yet.${skipHint}`;
 
       await this.prisma.organizationIntegration.update({
         where: { id: row.id },
@@ -802,6 +851,170 @@ export class IntegrationsService {
     };
   }
 
+  async inspectTargetRecruit(organizationId: string): Promise<TargetRecruitInspectResult> {
+    const empty: TargetRecruitInspectResult = {
+      ok: false,
+      instanceUrl: '',
+      oas: { ok: false, paths: [], objects: [], error: null },
+      queryableSobjects: 0,
+      tr1Sobjects: [],
+      objects: [],
+      message: '',
+    };
+    const row = await this.prisma.organizationIntegration.findUnique({
+      where: { organizationId_provider: { organizationId, provider: INTEGRATION_PROVIDERS.TARGET_RECRUIT } },
+    });
+    if (!row?.enabled) {
+      return { ...empty, message: 'TargetRecruit is not enabled for this organization.' };
+    }
+    const settings = this.asStringMap(row.settings);
+    const secrets = this.readSecrets(row.encryptedSecrets);
+    const apiKey = secrets.apiKey?.trim() || '';
+    const apiSecret = secrets.apiSecret?.trim() || '';
+    if (!apiKey || !apiSecret) {
+      return { ...empty, message: 'Save a Salesforce API key and secret first.' };
+    }
+    let instanceUrl: string;
+    try {
+      instanceUrl = normalizeSalesforceInstanceUrl(settings.instanceUrl);
+    } catch (error) {
+      return { ...empty, message: error instanceof Error ? error.message : 'Invalid instance URL.' };
+    }
+    const client = new TargetRecruitClient(instanceUrl, apiKey, fetch, 8_000, apiSecret);
+    const redact = (text: string) => redactSecret(redactSecret(text, apiKey), apiSecret);
+
+    let oas: TargetRecruitInspectResult['oas'] = { ok: false, paths: [], objects: [], error: null };
+    try {
+      const summary = await client.fetchOasSummary();
+      oas = { ok: true, paths: summary.paths, objects: summary.objects, error: null };
+    } catch (error) {
+      oas = {
+        ok: false,
+        paths: [],
+        objects: [],
+        error: redact(error instanceof Error ? error.message : 'OAS request failed.'),
+      };
+    }
+
+    let queryable: string[] = [];
+    try {
+      queryable = await client.listQueryableSobjects();
+    } catch (error) {
+      return {
+        ...empty,
+        instanceUrl,
+        oas,
+        message: redact(error instanceof Error ? error.message : 'Could not list sObjects.'),
+      };
+    }
+    const tr1Sobjects = queryable.filter(
+      (name) => !isNoiseSobject(name) && /^(TR1|AVTRRT|TMS)__/i.test(name),
+    );
+    const candidates = [
+      'Account',
+      'Contact',
+      ...Object.keys(TARGET_RECRUIT_OBJECTS),
+      ...JOB_SOBJECT_CANDIDATES,
+      ...CLOSING_REPORT_SOBJECT_CANDIDATES,
+      ...TIMESHEET_SOBJECT_CANDIDATES,
+      ...tr1Sobjects.slice(0, 20),
+    ];
+    const seen = new Set<string>();
+    const objects: TargetRecruitInspectResult['objects'] = [];
+    for (const sobject of candidates) {
+      if (seen.has(sobject)) {
+        continue;
+      }
+      seen.add(sobject);
+      objects.push(await this.inspectSalesforceObject(client, sobject, redact));
+    }
+    const reachable = objects.filter((item) => item.ok && (item.recordCount ?? 0) > 0).length;
+    return {
+      ok: objects.some((item) => item.ok),
+      instanceUrl,
+      oas,
+      queryableSobjects: queryable.length,
+      tr1Sobjects,
+      objects,
+      message: `Queryable sObjects: ${queryable.length}. Inspected ${objects.length} (${reachable} with rows). OAS ${oas.ok ? 'ok' : 'failed'}.`,
+    };
+  }
+
+  private async inspectSalesforceObject(
+    client: TargetRecruitClient,
+    sobject: string,
+    redact: (text: string) => string,
+  ): Promise<TargetRecruitInspectResult['objects'][number]> {
+    const blank = {
+      sobject,
+      ok: false,
+      queryable: null as boolean | null,
+      label: null as string | null,
+      fieldCount: 0,
+      sampleFields: [] as string[],
+      recordCount: null as number | null,
+      samples: [] as Array<Record<string, unknown>>,
+      error: null as string | null,
+    };
+    try {
+      const described = await client.describeSobject(sobject);
+      const fieldSet = new Set(described.fields);
+      const prefer = [
+        'Id',
+        'Name',
+        'Email',
+        'LastModifiedDate',
+        'AVTRRT__Status__c',
+        'AVTRRT__Job_Status__c',
+        'AVTRRT__Job__c',
+        'AVTRRT__Account__c',
+        'TMS__Total_Hours__c',
+        'TMS__Week_Start_Date__c',
+        'TR1__Status__c',
+        'TR1__Job__c',
+        'TR1__Account__c',
+      ];
+      const sampleFields = prefer.filter((name) => fieldSet.has(name)).slice(0, 6);
+      if (sampleFields.length === 0) {
+        sampleFields.push(...described.fields.slice(0, 4));
+      }
+      if (!described.queryable) {
+        return { ...blank, ok: true, queryable: false, label: described.label, fieldCount: described.fields.length, sampleFields };
+      }
+      const counted = await client.query(`SELECT COUNT() FROM ${sobject}`);
+      const select = sampleFields.length > 0 ? sampleFields.join(', ') : 'Id';
+      let page;
+      try {
+        page = await client.query(`SELECT ${select} FROM ${sobject} ORDER BY LastModifiedDate DESC LIMIT 3`);
+      } catch {
+        page = await client.query(`SELECT ${select} FROM ${sobject} LIMIT 3`);
+      }
+      return {
+        sobject,
+        ok: true,
+        queryable: true,
+        label: described.label,
+        fieldCount: described.fields.length,
+        sampleFields,
+        recordCount: counted.totalSize,
+        samples: page.records.slice(0, 3).map((row) => {
+          if (!row || typeof row !== 'object') {
+            return {};
+          }
+          const copy = { ...(row as Record<string, unknown>) };
+          delete copy.attributes;
+          return copy;
+        }),
+        error: null,
+      };
+    } catch (error) {
+      return {
+        ...blank,
+        error: redact(error instanceof Error ? error.message : 'Describe/query failed.'),
+      };
+    }
+  }
+
   private async upsertHumandTalent(
     organizationId: string,
     actorUserId: string | null,
@@ -853,6 +1066,57 @@ export class IntegrationsService {
         ...directory,
       },
     });
+  }
+
+  private async ensureTalentFromSalesforcePlacement(
+    organizationId: string,
+    actorUserId: string | null,
+    draft: {
+      talentEmail: string | null;
+      talentFirstName: string | null;
+      talentLastName: string | null;
+      externalId: string;
+    },
+    emails: Map<string, string>,
+  ): Promise<string | null> {
+    const email = draft.talentEmail?.toLowerCase();
+    if (!email?.includes('@')) {
+      return null;
+    }
+    const existing = emails.get(email);
+    if (existing) {
+      return existing;
+    }
+    const firstName = draft.talentFirstName?.trim() || email.split('@')[0] || 'Talent';
+    const lastName = draft.talentLastName?.trim() || 'Unknown';
+    const created = await this.prisma.talentProfile.create({
+      data: {
+        id: newId(),
+        organizationId,
+        firstName,
+        lastName,
+        email,
+        status: 'ACTIVE',
+        createdBy: actorUserId,
+        updatedBy: actorUserId,
+      },
+      select: { id: true },
+    });
+    emails.set(email, created.id);
+    const userId = await this.ensureHumandLoginUser(organizationId, actorUserId, {
+      email,
+      firstName,
+      lastName,
+      isManager: false,
+      status: 'ACTIVE',
+    } as HumandTalentDraft);
+    if (userId) {
+      await this.prisma.talentProfile.update({
+        where: { id: created.id },
+        data: { userId },
+      });
+    }
+    return created.id;
   }
 
   private async ensureTalentLoginUsers(

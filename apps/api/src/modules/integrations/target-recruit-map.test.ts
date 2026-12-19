@@ -1,7 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import { DOCUMENTED_TR1_REST_PATHS } from './target-recruit-inventory.js';
 import {
+  closingReportSobjects,
   isClientContactRecordType,
+  isNoiseSobject,
   mapTargetRecruitAccount,
   mapTargetRecruitAllocation,
   mapTargetRecruitCandidate,
@@ -17,6 +19,7 @@ import {
   soqlFieldsForJob,
   stripInvalidSoqlField,
   summarizeOas,
+  timesheetHourSobjects,
 } from './target-recruit-map.js';
 
 describe('normalizeSalesforceInstanceUrl', () => {
@@ -79,7 +82,9 @@ describe('summarizeOas', () => {
       fieldsByObject: {},
     });
     expect(merged.paths).toEqual([...DOCUMENTED_TR1_REST_PATHS]);
-    expect(merged.objects).toEqual(expect.arrayContaining(['TR1__Closing_Report__c']));
+    expect(merged.objects).toEqual(
+      expect.arrayContaining(['TR1__Closing_Report__c', 'AVTRRT__Job__c', 'AVTRRT__Placement__c']),
+    );
   });
 });
 
@@ -88,14 +93,44 @@ describe('jobSobjects', () => {
     expect(jobSobjects(null, ['Account', 'Contact', 'Job__c', 'Opportunity'])).toEqual(['Job__c']);
   });
 
+  it('prefers Avature jobs when they are queryable', () => {
+    expect(
+      jobSobjects(null, ['Account', 'AVTRRT__Job__c', 'AVTRRT__Placement__c', 'TMS__Timesheet__c']),
+    ).toEqual(['AVTRRT__Job__c']);
+  });
+
+  it('ignores BatchJob and other noise objects', () => {
+    expect(isNoiseSobject('AsyncApexJob')).toBe(true);
+    expect(isNoiseSobject('AVTRRT__Job__Feed')).toBe(true);
+    expect(isNoiseSobject('AVTRRT__Job__c')).toBe(false);
+    expect(jobSobjects(null, ['AsyncApexJob', 'BatchJob', 'AVTRRT__Job__c'])).toEqual(['AVTRRT__Job__c']);
+  });
+
   it('falls back to well-known names when describe has not run', () => {
-    expect(jobSobjects(null, [])).toEqual(expect.arrayContaining(['TR1__Job__c', 'Job__c']));
+    expect(jobSobjects(null, [])).toEqual(
+      expect.arrayContaining(['AVTRRT__Job__c', 'TR1__Job__c', 'Job__c']),
+    );
+  });
+});
+
+describe('placement and timesheet sobjects', () => {
+  it('selects Avature placements and TMS timesheets from describe', () => {
+    const described = [
+      'Account',
+      'AVTRRT__Placement__c',
+      'AVTRRT__Placement__History',
+      'TMS__Timesheet__c',
+      'TMS__Timesheet__History',
+    ];
+    expect(closingReportSobjects(null, described)).toEqual(['AVTRRT__Placement__c']);
+    expect(timesheetHourSobjects(null, described)).toEqual(['TMS__Timesheet__c']);
   });
 });
 
 describe('soql field selection', () => {
   it('keeps well-known optional fields when OAS has no field list', () => {
     expect(soqlFieldsForJob(null)).toContain('TR1__Status__c');
+    expect(soqlFieldsForJob(null)).toContain('AVTRRT__Job_Title__c');
     expect(soqlFieldsForJob(null)).toContain('Id');
   });
 
@@ -139,6 +174,34 @@ describe('mapTargetRecruitJob', () => {
       employmentType: 'CONTRACT',
       openings: 2,
       location: 'Córdoba, Argentina',
+      accountExternalId: null,
+    });
+  });
+
+  it('maps Avature job fields', () => {
+    expect(
+      mapTargetRecruitJob({
+        Id: 'a0A000000000001',
+        Name: 'Fallback',
+        AVTRRT__Job_Title__c: 'Staff Engineer',
+        AVTRRT__Job_Status__c: 'Open',
+        AVTRRT__City__c: 'Córdoba',
+        AVTRRT__Country__c: 'Argentina',
+        AVTRRT__Number_of_Openings__c: 3,
+        AVTRRT__Employment_Type__c: 'Contract',
+        AVTRRT__Account__c: '001000000000009',
+        AVTRRT__Min_Pay_Rate__c: 40,
+        AVTRRT__Max_Pay_Rate__c: 80,
+      }),
+    ).toMatchObject({
+      title: 'Staff Engineer',
+      status: 'OPEN',
+      employmentType: 'CONTRACT',
+      openings: 3,
+      location: 'Córdoba, Argentina',
+      accountExternalId: '001000000000009',
+      compensationMin: 40,
+      compensationMax: 80,
     });
   });
 });
@@ -232,6 +295,42 @@ describe('delivery maps', () => {
       minutes: 480,
       workDate: '2026-01-06',
       talentEmail: 'maya@example.test',
+    });
+    expect(
+      mapTargetRecruitAllocation({
+        Id: 'a1P000000000001',
+        AVTRRT__Job__c: 'a0A000000000001',
+        AVTRRT__Account__c: '001000000000001',
+        AVTRRT__Start_Date__c: '2026-02-01',
+        AVTRRT__End_Date__c: '2026-12-31',
+        AVTRRT__Placement_Status__c: 'Active',
+        AVTRRT__Bill_Rate__c: 120,
+        AVTRRT__Pay_Rate__c: 70,
+        AVTRRT__Contact__r: { Email: 'maya@example.test', FirstName: 'Maya', LastName: 'Chen' },
+      }),
+    ).toMatchObject({
+      talentEmail: 'maya@example.test',
+      talentFirstName: 'Maya',
+      talentLastName: 'Chen',
+      jobExternalId: 'a0A000000000001',
+      billingRate: 120,
+      costRate: 70,
+      status: 'ACTIVE',
+    });
+    expect(
+      mapTargetRecruitHour({
+        Id: 'a2T000000000001',
+        TMS__Week_Start_Date__c: '2026-01-05',
+        TMS__Total_Hours__c: 32,
+        TMS__OT_Hours__c: 8,
+        TMS__Job__c: 'a0A000000000001',
+        TMS__Contact__r: { Email: 'maya@example.test' },
+      }),
+    ).toMatchObject({
+      minutes: 2400,
+      workDate: '2026-01-05',
+      talentEmail: 'maya@example.test',
+      jobExternalId: 'a0A000000000001',
     });
   });
 });

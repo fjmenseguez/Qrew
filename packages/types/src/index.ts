@@ -1700,6 +1700,28 @@ export interface HumandSyncResult {
   message: string;
 }
 
+export interface TargetRecruitInspectObject {
+  sobject: string;
+  ok: boolean;
+  queryable: boolean | null;
+  label: string | null;
+  fieldCount: number;
+  sampleFields: string[];
+  recordCount: number | null;
+  samples: Array<Record<string, unknown>>;
+  error: string | null;
+}
+
+export interface TargetRecruitInspectResult {
+  ok: boolean;
+  instanceUrl: string;
+  oas: { ok: boolean; paths: string[]; objects: string[]; error: string | null };
+  queryableSobjects: number;
+  tr1Sobjects: string[];
+  objects: TargetRecruitInspectObject[];
+  message: string;
+}
+
 export interface TargetRecruitSyncResult {
   ok: boolean;
   organizationId: string;

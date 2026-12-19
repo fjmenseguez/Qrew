@@ -52,8 +52,8 @@ const CATALOG: Array<{
   },
   {
     provider: INTEGRATION_PROVIDERS.TARGET_RECRUIT,
-    title: 'TargetRecruit (Bullhorn Recruitment Cloud)',
-    help: 'Syncs Salesforce Accounts, Jobs (Delivery projects), Closing Reports (allocations), and timesheet hours so employees can load hours. Recruiting candidates are paused.',
+    title: 'Salesforce recruiting (Avature / TargetRecruit)',
+    help: 'Syncs Accounts (CRM), Avature jobs (recruiting + delivery projects), placements (allocations; creates talent if the email is new), and TMS timesheets. Applicants are not imported yet. TR1 orgs still work as a fallback. Apex OAS is optional.',
     settings: [
       {
         name: 'instanceUrl',

@@ -39,6 +39,30 @@ export class TargetRecruitClient {
     await this.query(`SELECT Id FROM Organization LIMIT 1`);
   }
 
+  async describeSobject(name: string): Promise<{
+    name: string;
+    label: string | null;
+    queryable: boolean;
+    fields: string[];
+  }> {
+    const json = await this.requestJson(
+      `/services/data/${SALESFORCE_API_VERSION}/sobjects/${encodeURIComponent(name)}/describe`,
+    );
+    const fields = Array.isArray(json.fields) ? json.fields : [];
+    const fieldNames: string[] = [];
+    for (const field of fields) {
+      if (field && typeof field === 'object' && typeof (field as { name?: unknown }).name === 'string') {
+        fieldNames.push((field as { name: string }).name);
+      }
+    }
+    return {
+      name: typeof json.name === 'string' ? json.name : name,
+      label: typeof json.label === 'string' ? json.label : null,
+      queryable: json.queryable === true,
+      fields: fieldNames,
+    };
+  }
+
   async listQueryableSobjects(): Promise<string[]> {
     const json = await this.requestJson(`/services/data/${SALESFORCE_API_VERSION}/sobjects`);
     const rows = Array.isArray(json.sobjects) ? json.sobjects : [];

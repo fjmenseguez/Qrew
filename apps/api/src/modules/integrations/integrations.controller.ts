@@ -74,4 +74,16 @@ export class IntegrationsController {
     }
     throw validationError('Only Humand and TargetRecruit support sync.');
   }
+
+  @Post(':provider/inspect')
+  @RequirePermission(PERMISSIONS.SETTINGS_API_KEYS)
+  @ApiOperation({
+    summary: 'Probe TargetRecruit Salesforce REST: OAS, sObject list, describe, counts, and sample rows.',
+  })
+  async inspect(@CurrentContext() context: RequestContext, @Param('provider') provider: string) {
+    if (provider !== 'TARGET_RECRUIT') {
+      throw validationError('Only TargetRecruit supports inspect.');
+    }
+    return { data: await this.integrations.inspectTargetRecruit(context.organizationId) };
+  }
 }

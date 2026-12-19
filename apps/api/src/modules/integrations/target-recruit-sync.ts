@@ -57,6 +57,7 @@ export async function upsertTargetRecruitJob(
   organizationId: string,
   actorUserId: string | null,
   draft: TargetRecruitJobDraft,
+  accountId: string | null = null,
 ): Promise<'created' | 'updated'> {
   const existing = await db.job.findFirst({
     where: { organizationId, externalId: draft.externalId, deletedAt: null },
@@ -71,6 +72,7 @@ export async function upsertTargetRecruitJob(
     location: draft.location,
     compensationMin: draft.compensationMin,
     compensationMax: draft.compensationMax,
+    accountId,
     updatedBy: actorUserId,
     deletedAt: null,
   };
@@ -264,7 +266,7 @@ export async function fetchJobs(
     names.length === 0
       ? `No queryable Job sObject. Visible custom objects: ${
           described.filter((name) => name.includes('__c')).slice(0, 12).join(', ') || 'none'
-        }. Grant the connected Salesforce user access to TargetRecruit jobs.`
+        }. Grant the connected Salesforce user access to AVTRRT__Job__c.`
       : `No queryable Job sObject. Tried: ${names.join(', ')}.`,
   );
 }
@@ -343,8 +345,8 @@ export async function fetchClosingReports(
     deadline,
     afterId,
     names.length === 0
-      ? 'No queryable Closing Report sObject in this Salesforce org. Grant the connected user access to TargetRecruit placements.'
-      : `No queryable Closing Report sObject. Tried: ${names.join(', ')}.`,
+      ? 'No queryable Placement sObject in this Salesforce org. Grant the connected user access to AVTRRT__Placement__c.'
+      : `No queryable Placement sObject. Tried: ${names.join(', ')}.`,
   );
 }
 
@@ -353,27 +355,19 @@ export async function fetchTimesheetHours(
   summary: TargetRecruitOasSummary | null,
   deadline: number,
   afterId?: string,
+  described: string[] = [],
 ) {
-  let lastError: Error | null = null;
-  for (const sobject of timesheetHourSobjects(summary)) {
-    try {
-      return await queryWithOptionalFields(
-        client,
-        soqlFieldsForTimesheetHours(summary, sobject),
-        soqlPagedFrom(sobject, afterId),
-        deadline,
-      );
-    } catch (error) {
-      lastError = error instanceof Error ? error : new Error(String(error));
-      if (!/sObject type|INVALID_TYPE|does not exist/i.test(lastError.message)) {
-        throw lastError;
-      }
-    }
-  }
-  if (lastError) {
-    throw lastError;
-  }
-  return { records: [], timedOut: false, fetched: 0 };
+  const names = timesheetHourSobjects(summary, described);
+  return queryFirstAvailableSobject(
+    client,
+    names,
+    (sobject) => soqlFieldsForTimesheetHours(summary, sobject),
+    deadline,
+    afterId,
+    names.length === 0
+      ? 'No queryable Timesheet sObject in this Salesforce org. Grant the connected user access to TMS__Timesheet__c.'
+      : `No queryable Timesheet sObject. Tried: ${names.join(', ')}.`,
+  );
 }
 
 const DEFAULT_PROJECT_TASKS = [
@@ -464,6 +458,7 @@ export async function upsertTargetRecruitDeliveryProject(
     status: draft.status,
     startDate: draft.startDate ? new Date(`${draft.startDate}T00:00:00.000Z`) : null,
     endDate: draft.endDate ? new Date(`${draft.endDate}T00:00:00.000Z`) : null,
+    billRate: draft.billRate,
     externalId: draft.externalId,
     updatedBy: actorUserId,
     deletedAt: null,

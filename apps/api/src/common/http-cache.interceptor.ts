@@ -32,7 +32,7 @@ export class HttpCacheInterceptor implements NestInterceptor {
           return of(data);
         }
 
-        const override = this.reflector.getAllAndOverride<HttpCachePolicy | undefined>(HTTP_CACHE_KEY, [
+        const override = this.reflector?.getAllAndOverride<HttpCachePolicy | undefined>(HTTP_CACHE_KEY, [
           context.getHandler(),
           context.getClass(),
         ]);

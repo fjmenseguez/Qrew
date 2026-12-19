@@ -104,6 +104,7 @@ const job: TargetRecruitJobDraft = {
   location: 'Remote',
   compensationMin: null,
   compensationMax: null,
+  accountExternalId: null,
 };
 
 const candidate: TargetRecruitCandidateDraft = {

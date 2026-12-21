@@ -1,6 +1,6 @@
 import 'reflect-metadata';
 import dns from 'node:dns';
-import { existsSync, readdirSync } from 'node:fs';
+import { existsSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import cookieParser from 'cookie-parser';
@@ -41,26 +41,6 @@ function resolveApiDistRoot(): string {
   );
 }
 
-function wirePrismaGeneratedPath() {
-  const bundleRoot = bundleRootDir();
-  const roots = [
-    join(bundleRoot, 'prisma-generated', 'prisma'),
-    join(bundleRoot, 'prisma-generated'),
-    join(process.cwd(), 'api', '_bundle', 'prisma-generated', 'prisma'),
-    join(process.cwd(), 'api', '_bundle', 'prisma-generated'),
-  ];
-  for (const dir of roots) {
-    if (!existsSync(dir)) {
-      continue;
-    }
-    const engine = readdirSync(dir).find((name) => name.includes('query_engine') && name.endsWith('.node'));
-    if (engine) {
-      process.env.PRISMA_QUERY_ENGINE_LIBRARY = join(dir, engine);
-      return;
-    }
-  }
-}
-
 async function importFromApiDist<T>(relativePath: string): Promise<T> {
   const distRoot = resolveApiDistRoot();
   const href = pathToFileURL(join(distRoot, relativePath)).href;
@@ -97,8 +77,6 @@ async function getServer(): Promise<express.Express> {
   }
   try {
     const started = Date.now();
-    wirePrismaGeneratedPath();
-    console.info('[api] prisma engine', process.env.PRISMA_QUERY_ENGINE_LIBRARY ?? 'not found');
     const env = loadEnv();
     const { runMigrations, shouldMigrateOnBoot } = await importFromApiDist<{
       runMigrations: () => Promise<void>;

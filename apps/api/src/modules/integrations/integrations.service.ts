@@ -695,10 +695,24 @@ export class IntegrationsService {
           settings: {
             ...settings,
             instanceUrl,
-            lastSyncMessage: `Sync queued (${stepsToRun.join(', ')}). Counting Salesforce records…`,
+            lastSyncMessage: `Sync queued (${stepsToRun.join(', ')}). Continues in the background.`,
           },
         },
       });
+    } else if (options.enqueue) {
+      await this.prisma.organizationIntegration.update({
+        where: { id: row.id },
+        data: {
+          settings: {
+            ...settings,
+            instanceUrl,
+            lastSyncMessage: settings.lastSyncMessage || 'Sync queued. Continues in the background.',
+          },
+        },
+      });
+    }
+    if (options.enqueue) {
+      return this.progressTargetRecruit(organizationId);
     }
     let describedSobjects: string[] = (settings.trQueryableSobjects ?? '')
       .split(',')

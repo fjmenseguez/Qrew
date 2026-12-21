@@ -28,9 +28,6 @@ function vercelSyncCutShort(cause: unknown) {
   );
 }
 
-const SYNC_CUT_MESSAGE =
-  'Vercel cut the request short. Progress is saved; Sync all continues on the next pass.';
-
 const TR_STEP_META: Array<{
   key: TargetRecruitSyncStepProgress['key'];
   label: string;
@@ -375,21 +372,21 @@ export function IntegrationsSettingsCard() {
     setError(null);
     try {
       const payload = search?.trim() ? { search: search.trim() } : {};
-      for (let pass = 0; pass < 12; pass += 1) {
-        const result = await api.syncHumand(payload);
-        setHumandSync(result);
-        if (!result.timedOut) {
-          break;
+      for (let pass = 0; pass < 24; pass += 1) {
+        try {
+          const result = await api.syncHumand(payload);
+          setHumandSync(result);
+          if (!result.timedOut) {
+            break;
+          }
+        } catch (cause) {
+          if (!vercelSyncCutShort(cause)) {
+            throw cause;
+          }
         }
       }
     } catch (cause) {
-      setError(
-        vercelSyncCutShort(cause)
-          ? SYNC_CUT_MESSAGE
-          : cause instanceof ApiClientError
-            ? cause.message
-            : 'Unable to sync Humand.',
-      );
+      setError(cause instanceof ApiClientError ? cause.message : 'Unable to sync Humand.');
     } finally {
       setSyncing(null);
     }
@@ -434,31 +431,24 @@ export function IntegrationsSettingsCard() {
     try {
       let last = await api.syncTargetRecruit({ reset: true, enqueue: true, steps: trSteps });
       setTargetRecruitSync(last);
+      void api.syncTargetRecruit({}).then(setTargetRecruitSync).catch(() => undefined);
       for (let pass = 0; pass < 800 && !last.cycleDone; pass += 1) {
         await new Promise((resolve) => setTimeout(resolve, 2000));
-        try {
-          last = await api.syncTargetRecruit({});
-          setTargetRecruitSync(last);
-        } catch (cause) {
-          if (vercelSyncCutShort(cause)) {
-            last = await api.targetRecruitProgress();
-            setTargetRecruitSync(last);
-            continue;
-          }
-          throw cause;
-        }
-        if (!last.running && last.cycleDone) {
+        last = await api.targetRecruitProgress();
+        setTargetRecruitSync(last);
+        if (!last.running || last.cycleDone) {
           break;
         }
       }
     } catch (cause) {
-      setError(
-        vercelSyncCutShort(cause)
-          ? SYNC_CUT_MESSAGE
-          : cause instanceof ApiClientError
-            ? cause.message
-            : 'Unable to sync TargetRecruit.',
-      );
+      if (vercelSyncCutShort(cause)) {
+        const last = await api.targetRecruitProgress().catch(() => null);
+        if (last) {
+          setTargetRecruitSync(last);
+        }
+      } else {
+        setError(cause instanceof ApiClientError ? cause.message : 'Unable to sync TargetRecruit.');
+      }
     } finally {
       setSyncing(null);
     }

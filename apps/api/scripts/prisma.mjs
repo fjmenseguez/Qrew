@@ -91,6 +91,7 @@ function run(cliArgs) {
     let sawUnsigned = false;
     let sawConnectionFailed = false;
     let sawNativeEnumReorder = false;
+    let sawUsersRlsConsent = false;
     const scan = (text) => {
       const window = `${tail}${text}`;
       if (/mismatch:/i.test(window)) {
@@ -110,6 +111,9 @@ function run(cliArgs) {
       }
       if (/Native enum type .+ changed beyond appending/i.test(window)) {
         sawNativeEnumReorder = true;
+      }
+      if (/CLI\.CONSENT_REQUIRED|--allow public\.users|Disable row-level security on "users"/i.test(window)) {
+        sawUsersRlsConsent = true;
       }
       tail = window.slice(-80);
     };
@@ -140,6 +144,7 @@ function run(cliArgs) {
         sawUnsigned,
         sawConnectionFailed,
         sawNativeEnumReorder,
+        sawUsersRlsConsent,
       });
     });
   });
@@ -253,6 +258,12 @@ async function migrateDeploy() {
 
   const existingSchema = signed.sawMismatch || (signed.sawUnsigned && !signed.sawMissing);
   if (existingSchema) {
+    if (onVercel) {
+      console.warn(
+        '[prisma] skipping db update on Vercel. Supabase RLS on public.users is intentional; additive patches still run.',
+      );
+      await finishMigrate(0);
+    }
     const dbName = databaseNameFromUrl(process.env.DATABASE_URL ?? '');
     console.warn(
       `[prisma] existing database differs from the contract; reconciling with db update (confirm ${dbName}).`,
@@ -267,6 +278,12 @@ async function migrateDeploy() {
       dbName,
     ]);
     if (updated.code !== 0) {
+      if (updated.sawUsersRlsConsent) {
+        console.warn(
+          '[prisma] db update wants to disable RLS on public.users; leaving RLS in place and applying additive patches only.',
+        );
+        await finishMigrate(0);
+      }
       if (updated.sawNativeEnumReorder) {
         console.error(
           '[prisma] db update cannot reorder a Postgres native enum (Prisma 8 only appends values). Align the enum member order in schema.prisma with the live database, then retry. Not applying the empty-database baseline.',

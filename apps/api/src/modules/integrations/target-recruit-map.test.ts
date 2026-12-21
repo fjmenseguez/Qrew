@@ -302,6 +302,9 @@ describe('isLikelyEmailAddressField', () => {
     expect(isLikelyEmailAddressField('FCMS__PortalEmailAlert__c')).toBe(false);
     expect(isLikelyEmailAddressField('Groove_Outbound_Email_Counter__c')).toBe(false);
     expect(isLikelyEmailAddressField('Valid_Email__c')).toBe(false);
+    expect(isLikelyEmailAddressField('AVTRRT__Recruiter_Email__c')).toBe(false);
+    expect(isLikelyEmailAddressField('AVTRRT__Assigned_Recruiter_Email__c')).toBe(false);
+    expect(isLikelyEmailAddressField('AVTRRT__Candidate_Email__c')).toBe(true);
   });
 });
 
@@ -493,6 +496,20 @@ describe('delivery maps', () => {
       costRate: 70,
       status: 'ACTIVE',
     });
+    expect(
+      mapTargetRecruitAllocation({
+        Id: 'a3FQm000000G0fSMAS',
+        AVTRRT__Start_Date__c: '2026-02-01',
+        AVTRRT__Job_Applicant__c: 'a32Qm000000ASCZIA4',
+        AVTRRT__Contact_Candidate__r: { AVTRRT__Home_Email__c: null },
+        AVTRRT__Hiring_Manager__r: { Email: 'hiring@client.test' },
+        AVTRRT__Recruiter_Email__c: 'recruiter@distillery.com',
+        AVTRRT__Job_Applicant__r: {
+          AVTRRT__Assigned_Recruiter_Email__c: 'recruiter@distillery.com',
+          AVTRRT__Candidate_Email__c: 'maya.placed@example.test',
+        },
+      }),
+    ).toMatchObject({ talentEmail: 'maya.placed@example.test' });
     expect(
       mapTargetRecruitAllocation({
         Id: 'a1P000000000003',

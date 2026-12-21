@@ -8,5 +8,11 @@ describe('sortRoleKeys', () => {
       'recruiter',
       'employee',
     ]);
+    expect(sortRoleKeys(['recruiter', 'account_manager', 'sales', 'manager'])).toEqual([
+      'sales',
+      'account_manager',
+      'manager',
+      'recruiter',
+    ]);
   });
 });

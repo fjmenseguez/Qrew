@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import type { ApiKeyCreatedRecord, ApiKeyRecord, FeatureEntitlement, ModuleEntitlement, OrganizationProfile } from '@qrew/types';
-import { MODULE_KEYS, PERMISSIONS, ROLE_KEYS } from '@qrew/types';
+import { MODULE_KEYS, PERMISSIONS, ROLE_KEYS, ROLE_TEMPLATES } from '@qrew/types';
 import { ApiClientError } from '@qrew/api-client';
 import { Button } from '@qrew/ui';
 import { ModuleSkeleton } from '../components/page-skeleton.js';
@@ -201,10 +201,11 @@ export function SettingsPage() {
               onChange={(event) => setKeyRole(event.target.value)}
               className="h-10 rounded-[10px] border border-border px-3 text-[14px]"
             >
-              <option value={ROLE_KEYS.ADMIN}>admin</option>
-              <option value={ROLE_KEYS.RECRUITER}>recruiter</option>
-              <option value={ROLE_KEYS.SALES}>sales</option>
-              <option value={ROLE_KEYS.MANAGER}>manager</option>
+              {ROLE_TEMPLATES.filter((role) => role.key !== ROLE_KEYS.EMPLOYEE).map((role) => (
+                <option key={role.key} value={role.key}>
+                  {role.name}
+                </option>
+              ))}
             </select>
             <Button type="submit">Create key</Button>
           </form>

@@ -1,13 +1,17 @@
 import { FormEvent, useCallback, useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import type { AccountRecord, Pagination } from '@qrew/types';
+import { PERMISSIONS } from '@qrew/types';
 import { ApiClientError } from '@qrew/api-client';
 import { Button } from '@qrew/ui';
 import { api } from '../lib/api.js';
 import { DataTable } from '../components/data-table.js';
 import { emptyGrid, toListParams, type GridState } from '../lib/grid-query.js';
+import { useSession } from '../lib/session.js';
 
 export function CrmAccountsPage() {
+  const { session } = useSession();
+  const canWrite = session?.permissions.includes(PERMISSIONS.ACCOUNTS_WRITE) ?? false;
   const [rows, setRows] = useState<AccountRecord[] | null>(null);
   const [pagination, setPagination] = useState<Pagination | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -61,7 +65,7 @@ export function CrmAccountsPage() {
           <h1 className="text-[22px] font-semibold text-fg">Accounts</h1>
           <p className="mt-1 text-[13px] text-fg-secondary">Client companies for this organization.</p>
         </div>
-        <Button onClick={() => setCreating(true)}>+ Add account</Button>
+        {canWrite ? <Button onClick={() => setCreating(true)}>+ Add account</Button> : null}
       </div>
       <div className="mt-4 flex flex-wrap items-end gap-2">
         <p className="w-full text-[11px] font-medium tracking-[0.12em] text-fg-muted">FILTERS</p>
@@ -157,7 +161,7 @@ export function CrmAccountsPage() {
           noun="accounts"
           empty="No accounts yet."
           emptyAction={
-            <Button onClick={() => setCreating(true)}>+ Add account</Button>
+            canWrite ? <Button onClick={() => setCreating(true)}>+ Add account</Button> : undefined
           }
           rowKey={(row) => row.id}
           onGridChange={setGrid}

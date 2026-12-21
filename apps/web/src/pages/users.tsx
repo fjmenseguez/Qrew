@@ -1,7 +1,7 @@
 import { FormEvent, useEffect, useState } from 'react';
 import { TableSkeleton } from '../components/page-skeleton.js';
 import type { MemberRecord, Pagination } from '@qrew/types';
-import { PERMISSIONS, ROLE_KEYS } from '@qrew/types';
+import { PERMISSIONS, ROLE_KEYS, ROLE_TEMPLATES } from '@qrew/types';
 import { ApiClientError } from '@qrew/api-client';
 import { Button } from '@qrew/ui';
 import { api } from '../lib/api.js';
@@ -10,13 +10,7 @@ import { ListPager } from '../components/list-pager.js';
 
 const PAGE_SIZE = 25;
 
-const ROLE_OPTIONS = [
-  { key: ROLE_KEYS.ADMIN, label: 'Admin' },
-  { key: ROLE_KEYS.MANAGER, label: 'Manager' },
-  { key: ROLE_KEYS.RECRUITER, label: 'Recruiter' },
-  { key: ROLE_KEYS.SALES, label: 'Sales' },
-  { key: ROLE_KEYS.EMPLOYEE, label: 'Employee' },
-];
+const ROLE_OPTIONS = ROLE_TEMPLATES.map((role) => ({ key: role.key, label: role.name }));
 
 function formatRoles(keys: string[]) {
   return keys
@@ -147,8 +141,9 @@ export function UsersPage() {
         <div>
           <h1 className="text-[22px] font-semibold text-fg">Users</h1>
           <p className="mt-1 text-[13px] text-fg-secondary">
-            Memberships for {session?.organization.name}. Users can hold several roles (for example
-            Employee and Recruiter).
+            Memberships for {session?.organization.name}. Users can hold several roles. Sales own
+            accounts; Account Manager and Sales can create accounts and opportunities. The account
+            manager on a company can be any member.
           </p>
         </div>
       </div>

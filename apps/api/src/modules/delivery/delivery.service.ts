@@ -671,7 +671,7 @@ export class DeliveryService {
       milestones: milestoneRows.map((item) => this.toMilestone(item)),
       health: healthRows.map((item) => this.toHealth(item)),
       allocations: modules.includes(MODULE_KEYS.STAFFING)
-        ? allocationRows.map((item) => this.toAllocation(item))
+        ? allocationRows.map((item) => this.toAllocation(item, row.name))
         : [],
     };
   }
@@ -733,7 +733,7 @@ export class DeliveryService {
     updatedAt: Date;
     talent: { firstName: string; lastName: string };
     request: { title: string } | null;
-  }): AllocationRecord {
+  }, projectName: string | null): AllocationRecord {
     return {
       id: row.id,
       talentProfileId: row.talentProfileId,
@@ -741,6 +741,7 @@ export class DeliveryService {
       requestId: row.requestId,
       requestTitle: row.request?.title ?? null,
       projectId: row.projectId,
+      projectName,
       startDate: this.isoDate(row.startDate) ?? '',
       endDate: this.isoDate(row.endDate),
       percent: row.percent,

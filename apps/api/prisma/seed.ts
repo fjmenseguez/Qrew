@@ -5,7 +5,6 @@ import {
   DELIVERY_FEATURE_KEYS,
   FINANCE_FEATURE_KEYS,
   MODULE_KEYS,
-  ROLE_TEMPLATES,
   STAFFING_FEATURE_KEYS,
   TALENT_FEATURE_KEYS,
   TIMESHEET_FEATURE_KEYS,
@@ -18,6 +17,7 @@ import { AutomationService } from '../src/modules/automation/automation.service.
 import { PrismaClient } from '@qrew/database';
 import argon2 from 'argon2';
 import { newId } from '../src/common/ids.js';
+import { ensureOrganizationRoleTemplates } from '../src/modules/tenancy/provision-organization.js';
 import { provisionOrganization } from '../src/modules/tenancy/provision-organization.js';
 import { RecruitingService } from '../src/modules/recruiting/recruiting.service.js';
 import { HiringService } from '../src/modules/recruiting/hiring.service.js';
@@ -97,35 +97,7 @@ async function ensureOrg(input: {
 }
 
 async function syncPermissions() {
-  const permissionKeys = [...new Set(ROLE_TEMPLATES.flatMap((role) => [...role.permissions]))];
-  await prisma.permission.createMany({
-    data: permissionKeys.map((key) => ({ key })),
-    skipDuplicates: true,
-  });
-  const organizations = await prisma.organization.findMany({ select: { id: true } });
-  for (const organization of organizations) {
-    for (const template of ROLE_TEMPLATES) {
-      const role =
-        (await prisma.role.findUnique({
-          where: { organizationId_key: { organizationId: organization.id, key: template.key } },
-        })) ??
-        (await prisma.role.create({
-          data: {
-            id: newId(),
-            organizationId: organization.id,
-            key: template.key,
-            name: template.name,
-          },
-        }));
-      await prisma.rolePermission.createMany({
-        data: template.permissions.map((permissionKey) => ({
-          roleId: role.id,
-          permissionKey,
-        })),
-        skipDuplicates: true,
-      });
-    }
-  }
+  await ensureOrganizationRoleTemplates(prisma);
 }
 
 async function main() {

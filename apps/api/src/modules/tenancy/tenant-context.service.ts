@@ -5,6 +5,7 @@ import type { RequestContext } from '../../common/request-context.js';
 import { PrismaService } from '../../infrastructure/prisma.service.js';
 import { EntitlementService } from '../entitlements/entitlement.service.js';
 import { sortRoleKeys } from './membership-roles.js';
+import { ensureOrganizationRoleTemplates } from './provision-organization.js';
 
 @Injectable()
 export class TenantContextService {
@@ -28,6 +29,8 @@ export class TenantContextService {
     if (!organization || organization.status !== 'ACTIVE') {
       throw notFound();
     }
+
+    await ensureOrganizationRoleTemplates(this.prisma, organizationId);
 
     const membership = await this.prisma.membership.findUnique({
       where: { organizationId_userId: { organizationId, userId } },

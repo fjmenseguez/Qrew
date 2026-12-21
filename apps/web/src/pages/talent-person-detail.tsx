@@ -1,12 +1,39 @@
-import { FormEvent, useEffect, useState } from 'react';
+import { FormEvent, useEffect, useMemo, useState } from 'react';
 import { CardSkeleton } from '../components/page-skeleton.js';
 import { Link, useNavigate, useParams } from 'react-router-dom';
-import type { HolidayCalendarRecord, MemberRecord, TalentRecord } from '@qrew/types';
-import { canViewTalentCompensation, FEATURE_KEYS } from '@qrew/types';
+import type { AllocationRecord, HolidayCalendarRecord, MemberRecord, Pagination, TalentRecord } from '@qrew/types';
+import { canViewTalentCompensation, FEATURE_KEYS, MODULE_KEYS } from '@qrew/types';
 import { ApiClientError } from '@qrew/api-client';
 import { Button } from '@qrew/ui';
 import { api } from '../lib/api.js';
 import { useSession } from '../lib/session.js';
+import { DataTable } from '../components/data-table.js';
+import { emptyGrid, type GridState } from '../lib/grid-query.js';
+
+function todayIso() {
+  return new Date().toISOString().slice(0, 10);
+}
+
+function isCurrentAllocation(row: AllocationRecord, today: string) {
+  if (row.status !== 'ACTIVE') {
+    return false;
+  }
+  if (row.startDate && row.startDate > today) {
+    return false;
+  }
+  if (row.endDate && row.endDate < today) {
+    return false;
+  }
+  return true;
+}
+
+function assignmentLabel(row: AllocationRecord) {
+  return row.projectName || row.requestTitle || 'Unassigned';
+}
+
+function formatRange(row: AllocationRecord) {
+  return row.endDate ? `${row.startDate} → ${row.endDate}` : `${row.startDate} → ongoing`;
+}
 
 export function TalentPersonDetailPage() {
   const { id } = useParams<{ id: string }>();
@@ -375,6 +402,8 @@ export function TalentPersonDetailPage() {
         );
       })() : null}
 
+      <TalentAllocations person={person} />
+
       {canSkills ? (
         <article className="mt-4 rounded-[16px] border border-border bg-surface">
           <div className="border-b border-border px-5 py-3 text-[14px] font-semibold">Skills</div>
@@ -559,5 +588,154 @@ export function TalentPersonDetailPage() {
         </article>
       ) : null}
     </div>
+  );
+}
+
+function TalentAllocations({ person }: { person: TalentRecord }) {
+  const { session } = useSession();
+  const canDelivery = session?.modules.includes(MODULE_KEYS.DELIVERY) ?? false;
+  const canStaffing = session?.modules.includes(MODULE_KEYS.STAFFING) ?? false;
+  const canCompensation = canViewTalentCompensation(session?.membership.roles);
+  const [grid, setGrid] = useState<GridState>(emptyGrid());
+  const allocations = person.allocations ?? [];
+  const today = todayIso();
+  const current = allocations.filter((row) => isCurrentAllocation(row, today));
+  const history = allocations.filter((row) => !isCurrentAllocation(row, today));
+
+  const filteredHistory = useMemo(() => {
+    let rows = history;
+    const assignment = grid.columns.assignment?.trim().toLowerCase();
+    const status = grid.columns.status?.trim().toLowerCase();
+    const dates = grid.columns.dates?.trim().toLowerCase();
+    const percent = grid.columns.percent?.trim();
+    if (assignment) {
+      rows = rows.filter((row) => assignmentLabel(row).toLowerCase().includes(assignment));
+    }
+    if (status) {
+      rows = rows.filter((row) => row.status.toLowerCase().includes(status));
+    }
+    if (dates) {
+      rows = rows.filter((row) => formatRange(row).toLowerCase().includes(dates));
+    }
+    if (percent) {
+      rows = rows.filter((row) => String(row.percent).includes(percent));
+    }
+    if (grid.sort && grid.order) {
+      const dir = grid.order === 'asc' ? 1 : -1;
+      rows = [...rows].sort((a, b) => {
+        const left =
+          grid.sort === 'percent'
+            ? a.percent
+            : grid.sort === 'status'
+              ? a.status
+              : grid.sort === 'dates'
+                ? a.startDate
+                : assignmentLabel(a);
+        const right =
+          grid.sort === 'percent'
+            ? b.percent
+            : grid.sort === 'status'
+              ? b.status
+              : grid.sort === 'dates'
+                ? b.startDate
+                : assignmentLabel(b);
+        if (left < right) {
+          return -1 * dir;
+        }
+        if (left > right) {
+          return 1 * dir;
+        }
+        return 0;
+      });
+    }
+    return rows;
+  }, [history, grid]);
+
+  const pagination: Pagination = {
+    page: 1,
+    pageSize: Math.max(filteredHistory.length, 1),
+    total: filteredHistory.length,
+    totalPages: 1,
+  };
+
+  function assignmentLink(row: AllocationRecord) {
+    const label = assignmentLabel(row);
+    if (row.projectId && canDelivery) {
+      return (
+        <Link to={`/delivery/projects/${row.projectId}`} className="font-medium">
+          {label}
+        </Link>
+      );
+    }
+    if (row.requestId && canStaffing) {
+      return (
+        <Link to={`/staffing/requests/${row.requestId}`} className="font-medium">
+          {label}
+        </Link>
+      );
+    }
+    return <span className="font-medium text-fg">{label}</span>;
+  }
+
+  return (
+    <article className="mt-4 rounded-[16px] border border-border bg-surface">
+      <div className="border-b border-border px-5 py-3 text-[14px] font-semibold">Allocations</div>
+      <div className="border-b border-border px-5 py-4">
+        <p className="text-[12px] font-medium text-fg-muted">Current</p>
+        {current.length === 0 ? (
+          <p className="mt-2 text-[13px] text-fg-secondary">No active allocation.</p>
+        ) : (
+          <ul className="mt-2 divide-y divide-border rounded-[10px] border border-border">
+            {current.map((row) => (
+              <li key={row.id} className="flex flex-wrap items-center justify-between gap-2 px-4 py-3">
+                <div>
+                  {assignmentLink(row)}
+                  <p className="text-[12px] text-fg-muted">{formatRange(row)}</p>
+                </div>
+                <div className="text-right">
+                  <p className="text-[13px] font-medium text-fg">{row.percent}%</p>
+                  {canCompensation && row.billingRate != null ? (
+                    <p className="text-[12px] text-fg-muted">Bill {row.billingRate}</p>
+                  ) : null}
+                </div>
+              </li>
+            ))}
+          </ul>
+        )}
+      </div>
+      <div className="px-5 py-3 text-[12px] font-medium text-fg-muted">History</div>
+      <DataTable
+        columns={[
+          {
+            key: 'assignment',
+            header: 'Assignment',
+            render: (row) => assignmentLink(row),
+          },
+          {
+            key: 'percent',
+            header: '%',
+            render: (row) => row.percent,
+          },
+          {
+            key: 'dates',
+            header: 'Dates',
+            render: (row) => <span className="text-fg-secondary">{formatRange(row)}</span>,
+          },
+          {
+            key: 'status',
+            header: 'Status',
+            render: (row) => <span className="text-fg-muted">{row.status}</span>,
+          },
+        ]}
+        rows={filteredHistory}
+        loading={false}
+        pagination={pagination}
+        grid={grid}
+        noun="allocations"
+        empty="No previous allocations."
+        rowKey={(row) => row.id}
+        onGridChange={setGrid}
+      />
+    </article>
   );
 }

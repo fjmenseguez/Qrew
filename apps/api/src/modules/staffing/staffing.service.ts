@@ -231,7 +231,7 @@ export class StaffingService {
       this.prisma.allocation.count({ where }),
       this.prisma.allocation.findMany({
         where,
-        include: { talent: true, request: true },
+        include: { talent: true, request: true, project: { select: { name: true } } },
         orderBy,
         skip: list.skip,
         take: list.pageSize,
@@ -304,7 +304,7 @@ export class StaffingService {
         createdBy: actorUserId,
         updatedBy: actorUserId,
       },
-      include: { talent: true, request: true },
+      include: { talent: true, request: true, project: { select: { name: true } } },
     });
     await this.reconcileAvailability(organizationId, actorUserId, talentProfileId);
     await this.events.emit({
@@ -327,7 +327,7 @@ export class StaffingService {
   ) {
     const existing = await this.prisma.allocation.findFirst({
       where: { id, organizationId },
-      include: { talent: true, request: true },
+      include: { talent: true, request: true, project: { select: { name: true } } },
     });
     if (!existing) {
       throw notFound('Allocation not found.');
@@ -363,7 +363,7 @@ export class StaffingService {
           : {}),
         updatedBy: actorUserId,
       },
-      include: { talent: true, request: true },
+      include: { talent: true, request: true, project: { select: { name: true } } },
     });
     await this.reconcileAvailability(organizationId, actorUserId, existing.talentProfileId);
     await this.events.emit({
@@ -901,6 +901,7 @@ export class StaffingService {
       updatedAt: Date;
       talent: { firstName: string; lastName: string };
       request: { title: string } | null;
+      project?: { name: string } | null;
     },
     modules: string[],
   ): AllocationRecord {
@@ -915,6 +916,7 @@ export class StaffingService {
       requestId: row.requestId,
       requestTitle: row.request?.title ?? null,
       projectId: 'projectId' in row ? (row.projectId as string | null) : null,
+      projectName: row.project?.name ?? null,
       startDate: this.isoDate(row.startDate) ?? '',
       endDate: this.isoDate(row.endDate),
       percent: row.percent,

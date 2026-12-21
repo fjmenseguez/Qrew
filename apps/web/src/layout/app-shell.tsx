@@ -1,4 +1,5 @@
 import { MODULE_KEYS, PERMISSIONS, type GlobalSearchItem } from '@qrew/types';
+import { highestWeightRoleLabel } from '../lib/roles.js';
 import {
   Briefcase,
   Building2,
@@ -236,9 +237,7 @@ export function AppShell() {
 
         <div className="relative flex items-center gap-2">
           <span className="rounded-full bg-nav px-2.5 py-1 text-[11px] font-medium text-on-brand">
-            {session.membership.roles.length > 0
-              ? session.membership.roles.join(' · ')
-              : 'member'}
+            {highestWeightRoleLabel(session.membership.roles)}
           </span>
           <button
             type="button"

@@ -463,6 +463,17 @@ export async function expandRelatedPersonEmailFields(
     for (const name of relatedEmails) {
       extras.push(`${lookup.relationshipName}.${name}`);
     }
+    const lookupNames = `${lookup.name} ${lookup.relationshipName}`;
+    if (/job.?applicant|\bapplicant__/i.test(lookupNames) && !/deal.?sheet/i.test(lookupNames)) {
+      extras.push(
+        `${lookup.relationshipName}.AVTRRT__Candidate_Email__c`,
+        `${lookup.relationshipName}.AVTRRT__Home_Email__c`,
+        `${lookup.relationshipName}.AVTRRT__Contact_Candidate__r.Email`,
+        `${lookup.relationshipName}.AVTRRT__Contact_Candidate__r.AVTRRT__Email__c`,
+        `${lookup.relationshipName}.AVTRRT__Contact_Candidate__r.AVTRRT__Home_Email__c`,
+        `${lookup.relationshipName}.AVTRRT__Contact_Candidate__r.AVTRRT__Work_Email__c`,
+      );
+    }
   }
   return unique([...fields, ...extras]);
 }
@@ -495,7 +506,7 @@ export function isLikelyEmailAddressField(name: string): boolean {
     return false;
   }
   if (
-    /bounce|opted.?out|opt.?out|sent|reason|status|template|package|domain|alert|datetime|(^|_)date|_date_|counter|count|valid|outbound|groove|login/i.test(
+    /bounce|opted.?out|opt.?out|sent|reason|status|template|package|domain|alert|datetime|(^|_)date|_date_|counter|count|valid|outbound|groove|login|recruiter|hiring.?manager/i.test(
       name,
     )
   ) {
@@ -506,7 +517,7 @@ export function isLikelyEmailAddressField(name: string): boolean {
 
 function isPersonLookup(referenceTo: string[], fieldName: string, relationshipName: string): boolean {
   const names = `${fieldName} ${relationshipName}`;
-  if (/owner|createdby|lastmodified/i.test(names)) {
+  if (/owner|createdby|lastmodified|recruiter|hiring.?manager/i.test(names)) {
     return false;
   }
   if (referenceTo.some((item) => /^(Contact)$/i.test(item) || /candidate|applicant|employee|consultant|talent/i.test(item))) {
@@ -750,6 +761,7 @@ export function mapTargetRecruitAllocation(raw: unknown): TargetRecruitAllocatio
     'AVTRRT__Contact_Candidate__r',
     'AVTRRT__Contact__r',
     'AVTRRT__Candidate__r',
+    'AVTRRT__Job_Applicant__r',
     'AVTRRT__Applicant__r',
     'AVTRRT__Applicant_Deal_Sheet__r',
     'TR1__Candidate__r',
@@ -921,6 +933,9 @@ function relatedPerson(
   keys: string[],
 ): { email: string | null; firstName: string | null; lastName: string | null } {
   for (const key of keys) {
+    if (/recruiter|hiring.?manager/i.test(key)) {
+      continue;
+    }
     const fromKey = personFromValue(row[key], asString(row[`${key}.Email`]));
     if (fromKey.email) {
       return {
@@ -931,7 +946,7 @@ function relatedPerson(
     }
   }
   for (const [key, value] of Object.entries(row)) {
-    if (key === 'attributes' || keys.includes(key)) {
+    if (key === 'attributes' || keys.includes(key) || /recruiter|hiring.?manager/i.test(key)) {
       continue;
     }
     const nested = personFromValue(value, null);

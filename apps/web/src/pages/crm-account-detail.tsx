@@ -11,7 +11,7 @@ import type {
   OpportunityRecord,
   PipelineStageRecord,
 } from '@qrew/types';
-import { MODULE_KEYS } from '@qrew/types';
+import { MODULE_KEYS, memberCanOwnAccount } from '@qrew/types';
 import { ApiClientError } from '@qrew/api-client';
 import { Button } from '@qrew/ui';
 import { api } from '../lib/api.js';
@@ -400,12 +400,18 @@ export function CrmAccountDetailPage() {
                         className="mt-1 h-9 w-full rounded-[10px] border border-border bg-surface px-3 text-[13px] text-fg"
                       >
                         <option value="">Unassigned</option>
-                        {members.map((m) => (
-                          <option key={m.userId} value={m.userId}>
-                            {m.name}
-                          </option>
-                        ))}
+                        {members
+                          .filter(
+                            (m) =>
+                              memberCanOwnAccount(m.roles) || m.userId === account.ownerUserId,
+                          )
+                          .map((m) => (
+                            <option key={m.userId} value={m.userId}>
+                              {m.name}
+                            </option>
+                          ))}
                       </select>
+                      <span className="mt-1 block text-[11px] text-fg-muted">Sales own the account.</span>
                     </label>
                     <label className="text-[12px] text-fg-secondary">
                       Account Manager
@@ -423,6 +429,9 @@ export function CrmAccountDetailPage() {
                           </option>
                         ))}
                       </select>
+                      <span className="mt-1 block text-[11px] text-fg-muted">
+                        Can be any member; they do not need the Account Manager role.
+                      </span>
                     </label>
                     <label className="text-[12px] text-fg-secondary">
                       Website

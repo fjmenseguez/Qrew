@@ -11,6 +11,7 @@ import {
   type PerformanceCycleRecord,
   type PerformanceReviewRecord,
   type SkillAssessmentRecord,
+  type AllocationRecord,
   type TalentListItem,
   type TalentMatrixRecord,
   type TalentRecord,
@@ -55,6 +56,13 @@ const personInclude = {
       talent: { select: { firstName: true, lastName: true } },
     },
     orderBy: { updatedAt: 'desc' as const },
+  },
+  allocations: {
+    include: {
+      request: { select: { title: true } },
+      project: { select: { name: true } },
+    },
+    orderBy: { startDate: 'desc' as const },
   },
 };
 
@@ -1114,6 +1122,22 @@ export class TalentService implements OnModuleInit {
       cycle: { name: string };
       talent: { firstName: string; lastName: string };
     }>;
+    allocations: Array<{
+      id: string;
+      talentProfileId: string;
+      requestId: string | null;
+      projectId: string | null;
+      startDate: Date;
+      endDate: Date | null;
+      percent: number;
+      billingRate: number | null;
+      costRate: number | null;
+      status: string;
+      overrideOverlap: boolean;
+      updatedAt: Date;
+      request: { title: string } | null;
+      project: { name: string } | null;
+    }>;
   }): TalentRecord {
     return {
       ...this.toList(row),
@@ -1150,6 +1174,7 @@ export class TalentService implements OnModuleInit {
       careerGoals: row.careerGoals.map((item) => this.toGoal(item)),
       careerEvents: row.careerEvents.map((item) => this.toEvent(item)),
       reviews: row.reviews.map((item) => this.toReview(item)),
+      allocations: row.allocations.map((item) => this.toAllocation(row, item)),
     };
   }
 
@@ -1161,6 +1186,46 @@ export class TalentService implements OnModuleInit {
       ...record,
       salaryAmount: null,
       clientBillRate: null,
+      allocations: record.allocations.map((row) => ({ ...row, billingRate: null, costRate: null })),
+    };
+  }
+
+  private toAllocation(
+    person: { id: string; firstName: string; lastName: string },
+    row: {
+      id: string;
+      talentProfileId: string;
+      requestId: string | null;
+      projectId: string | null;
+      startDate: Date;
+      endDate: Date | null;
+      percent: number;
+      billingRate: number | null;
+      costRate: number | null;
+      status: string;
+      overrideOverlap: boolean;
+      updatedAt: Date;
+      request: { title: string } | null;
+      project: { name: string } | null;
+    },
+  ): AllocationRecord {
+    const talentName = `${person.firstName} ${person.lastName}`.trim() || 'Unknown';
+    return {
+      id: row.id,
+      talentProfileId: row.talentProfileId,
+      talentName,
+      requestId: row.requestId,
+      requestTitle: row.request?.title ?? null,
+      projectId: row.projectId,
+      projectName: row.project?.name ?? null,
+      startDate: this.isoDate(row.startDate) ?? '',
+      endDate: this.isoDate(row.endDate),
+      percent: row.percent,
+      billingRate: row.billingRate,
+      costRate: row.costRate,
+      status: row.status,
+      overrideOverlap: row.overrideOverlap,
+      updatedAt: row.updatedAt.toISOString(),
     };
   }
 

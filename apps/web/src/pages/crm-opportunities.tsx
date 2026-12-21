@@ -14,6 +14,7 @@ const PAGE_SIZE = 25;
 export function CrmOpportunitiesPage() {
   const { session } = useSession();
   const canSeeAmount = session?.permissions.includes(PERMISSIONS.FORECAST_SENSITIVE) ?? false;
+  const canWrite = session?.permissions.includes(PERMISSIONS.OPPORTUNITIES_WRITE) ?? false;
   const [rows, setRows] = useState<OpportunityRecord[] | null>(null);
   const [pagination, setPagination] = useState<Pagination | null>(null);
   const [accounts, setAccounts] = useState<AccountRecord[]>([]);
@@ -85,7 +86,7 @@ export function CrmOpportunitiesPage() {
           <h1 className="text-[22px] font-semibold text-fg">Opportunities</h1>
           <p className="mt-1 text-[13px] text-fg-secondary">Deals moving through the sales pipeline.</p>
         </div>
-        <Button onClick={() => setCreating(true)}>+ Add opportunity</Button>
+        {canWrite ? <Button onClick={() => setCreating(true)}>+ Add opportunity</Button> : null}
       </div>
       <div className="mt-4 flex flex-wrap items-end gap-2">
         <p className="w-full text-[11px] font-medium tracking-[0.12em] text-fg-muted">FILTERS</p>
@@ -176,9 +177,11 @@ export function CrmOpportunitiesPage() {
         ) : rows.length === 0 ? (
           <div className="px-5 py-10 text-center">
             <p className="text-[13px] text-fg-secondary">No opportunities yet.</p>
-            <Button className="mt-3" onClick={() => setCreating(true)}>
-              + Add opportunity
-            </Button>
+            {canWrite ? (
+              <Button className="mt-3" onClick={() => setCreating(true)}>
+                + Add opportunity
+              </Button>
+            ) : null}
           </div>
         ) : (
           <table className="w-full text-left text-[13px]">

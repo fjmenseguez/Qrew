@@ -170,11 +170,22 @@ export const PERMISSIONS = {
 
 export const ROLE_KEYS = {
   ADMIN: 'admin',
-  RECRUITER: 'recruiter',
   SALES: 'sales',
+  ACCOUNT_MANAGER: 'account_manager',
   MANAGER: 'manager',
+  RECRUITER: 'recruiter',
   EMPLOYEE: 'employee',
 } as const;
+
+/** Highest weight first. Header chip and membership sort use this order. */
+export const ROLE_WEIGHT_ORDER = [
+  ROLE_KEYS.ADMIN,
+  ROLE_KEYS.SALES,
+  ROLE_KEYS.ACCOUNT_MANAGER,
+  ROLE_KEYS.MANAGER,
+  ROLE_KEYS.RECRUITER,
+  ROLE_KEYS.EMPLOYEE,
+] as const;
 
 export const ADMIN_PERMISSIONS = Object.values(PERMISSIONS);
 
@@ -227,6 +238,21 @@ export const SALES_PERMISSIONS = [
   PERMISSIONS.ANALYTICS_READ,
 ];
 
+/** Same CRM write as Sales for accounts and opportunities. Not account ownership. */
+export const ACCOUNT_MANAGER_PERMISSIONS = [
+  PERMISSIONS.MEMBERSHIP_READ,
+  PERMISSIONS.SETTINGS_READ,
+  PERMISSIONS.ACCOUNTS_READ,
+  PERMISSIONS.ACCOUNTS_WRITE,
+  PERMISSIONS.CONTACTS_READ,
+  PERMISSIONS.CONTACTS_WRITE,
+  PERMISSIONS.OPPORTUNITIES_READ,
+  PERMISSIONS.OPPORTUNITIES_WRITE,
+  PERMISSIONS.DELIVERY_READ,
+  PERMISSIONS.TIMESHEETS_EMPLOYEE_LOADER,
+  PERMISSIONS.ANALYTICS_READ,
+];
+
 export const MANAGER_PERMISSIONS = [
   PERMISSIONS.MEMBERSHIP_READ,
   PERMISSIONS.SETTINGS_READ,
@@ -257,6 +283,12 @@ export const EMPLOYEE_PERMISSIONS = [
 export function canViewTalentCompensation(roles: string[] | undefined): boolean {
   const set = new Set((roles ?? []).map((role) => role.trim().toLowerCase()));
   return set.has(ROLE_KEYS.ADMIN) || set.has(ROLE_KEYS.MANAGER) || set.has(ROLE_KEYS.RECRUITER);
+}
+
+/** Account owners are Sales (Admin may assign themselves). Account Manager role is not required to be named AM on an account. */
+export function memberCanOwnAccount(roles: string[] | undefined): boolean {
+  const set = new Set((roles ?? []).map((role) => role.trim().toLowerCase()));
+  return set.has(ROLE_KEYS.ADMIN) || set.has(ROLE_KEYS.SALES);
 }
 
 export const SUBMISSION_RAILS = {
@@ -978,6 +1010,7 @@ export interface TalentRecord extends TalentListItem {
   careerGoals: CareerGoalRecord[];
   careerEvents: CareerEventRecord[];
   reviews: PerformanceReviewRecord[];
+  allocations: AllocationRecord[];
 }
 
 export interface TalentMatrixCell {
@@ -1061,6 +1094,7 @@ export interface AllocationRecord {
   requestId: string | null;
   requestTitle: string | null;
   projectId: string | null;
+  projectName: string | null;
   startDate: string;
   endDate: string | null;
   percent: number;
@@ -1433,19 +1467,24 @@ export const ROLE_TEMPLATES = [
     permissions: ADMIN_PERMISSIONS,
   },
   {
-    key: ROLE_KEYS.RECRUITER,
-    name: 'Recruiter',
-    permissions: RECRUITER_PERMISSIONS,
-  },
-  {
     key: ROLE_KEYS.SALES,
     name: 'Sales',
     permissions: SALES_PERMISSIONS,
   },
   {
+    key: ROLE_KEYS.ACCOUNT_MANAGER,
+    name: 'Account Manager',
+    permissions: ACCOUNT_MANAGER_PERMISSIONS,
+  },
+  {
     key: ROLE_KEYS.MANAGER,
     name: 'Manager',
     permissions: MANAGER_PERMISSIONS,
+  },
+  {
+    key: ROLE_KEYS.RECRUITER,
+    name: 'Recruiter',
+    permissions: RECRUITER_PERMISSIONS,
   },
   {
     key: ROLE_KEYS.EMPLOYEE,

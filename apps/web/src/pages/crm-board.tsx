@@ -21,6 +21,7 @@ export function CrmBoardPage() {
   const navigate = useNavigate();
   const { session } = useSession();
   const canSeeAmount = session?.permissions.includes(PERMISSIONS.FORECAST_SENSITIVE) ?? false;
+  const canWrite = session?.permissions.includes(PERMISSIONS.OPPORTUNITIES_WRITE) ?? false;
   const [stages, setStages] = useState<OpportunityStageRecord[] | null>(null);
   const [rows, setRows] = useState<OpportunityRecord[]>([]);
   const [accounts, setAccounts] = useState<AccountRecord[]>([]);
@@ -119,29 +120,31 @@ export function CrmBoardPage() {
           Drag deals between stages. Click a card to open the opportunity.
         </p>
       </div>
-      <form onSubmit={onSubmit} className="mt-4 flex flex-wrap gap-2">
-        <select
-          required
-          value={accountId}
-          onChange={(event) => setAccountId(event.target.value)}
-          className="h-9 rounded-[10px] border border-border px-3 text-[13px]"
-        >
-          <option value="">Account</option>
-          {accounts.map((row) => (
-            <option key={row.id} value={row.id}>
-              {row.name}
-            </option>
-          ))}
-        </select>
-        <input
-          required
-          placeholder="Opportunity name"
-          value={name}
-          onChange={(event) => setName(event.target.value)}
-          className="h-9 rounded-[10px] border border-border px-3 text-[13px]"
-        />
-        <Button type="submit">+ Add opportunity</Button>
-      </form>
+      {canWrite ? (
+        <form onSubmit={onSubmit} className="mt-4 flex flex-wrap gap-2">
+          <select
+            required
+            value={accountId}
+            onChange={(event) => setAccountId(event.target.value)}
+            className="h-9 rounded-[10px] border border-border px-3 text-[13px]"
+          >
+            <option value="">Account</option>
+            {accounts.map((row) => (
+              <option key={row.id} value={row.id}>
+                {row.name}
+              </option>
+            ))}
+          </select>
+          <input
+            required
+            placeholder="Opportunity name"
+            value={name}
+            onChange={(event) => setName(event.target.value)}
+            className="h-9 rounded-[10px] border border-border px-3 text-[13px]"
+          />
+          <Button type="submit">+ Add opportunity</Button>
+        </form>
+      ) : null}
       {error ? (
         <div className="mt-3 flex flex-wrap items-center gap-3">
           <p className="text-[13px] text-danger">{error}</p>

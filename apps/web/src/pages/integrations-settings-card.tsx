@@ -385,7 +385,8 @@ export function IntegrationsSettingsCard() {
           }
           const list = await api.listIntegrations().catch(() => null);
           const humand = list?.find((row) => row.provider === INTEGRATION_PROVIDERS.HUMAND);
-          if (humand?.settings.lastSyncMessage) {
+          const lastMessage = humand?.settings.lastSyncMessage?.trim() ?? '';
+          if (lastMessage) {
             setHumandSync((current) => ({
               ok: true,
               organizationId: current?.organizationId ?? '',
@@ -396,7 +397,7 @@ export function IntegrationsSettingsCard() {
               affectedTimesheets: current?.affectedTimesheets ?? 0,
               skipped: current?.skipped ?? [],
               timedOut: true,
-              message: humand.settings.lastSyncMessage,
+              message: lastMessage,
             }));
           }
           await new Promise((resolve) => setTimeout(resolve, 2000));

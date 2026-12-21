@@ -14,6 +14,9 @@ function databaseUrlForServerless(url: string): string {
     if (!parsed.searchParams.has('connection_limit')) {
       parsed.searchParams.set('connection_limit', '1');
     }
+    if (!parsed.searchParams.has('pool_size')) {
+      parsed.searchParams.set('pool_size', '1');
+    }
     return parsed.href;
   } catch {
     return url;

@@ -864,10 +864,13 @@ export class StaffingService {
     modules: string[],
   ): AllocationRecord {
     const finance = modules.includes(MODULE_KEYS.FINANCE);
+    const talentName = row.talent
+      ? `${row.talent.firstName} ${row.talent.lastName}`.trim()
+      : 'Unknown';
     return {
       id: row.id,
       talentProfileId: row.talentProfileId,
-      talentName: `${row.talent.firstName} ${row.talent.lastName}`,
+      talentName: talentName || 'Unknown',
       requestId: row.requestId,
       requestTitle: row.request?.title ?? null,
       projectId: 'projectId' in row ? (row.projectId as string | null) : null,
@@ -878,7 +881,7 @@ export class StaffingService {
       costRate: finance ? row.costRate : null,
       status: row.status,
       overrideOverlap: row.overrideOverlap,
-      updatedAt: row.updatedAt.toISOString(),
+      updatedAt: this.isoDateTime(row.updatedAt),
     };
   }
 
@@ -968,7 +971,23 @@ export class StaffingService {
   }
 
   private isoDate(value: Date | null) {
-    return value ? value.toISOString().slice(0, 10) : null;
+    const stamp = this.isoDateTime(value);
+    return stamp ? stamp.slice(0, 10) : null;
+  }
+
+  private isoDateTime(value: Date | string | null | undefined) {
+    if (!value) {
+      return '';
+    }
+    if (value instanceof Date && !Number.isNaN(value.getTime())) {
+      return value.toISOString();
+    }
+    const text = String(value);
+    const parsed = new Date(text);
+    if (!Number.isNaN(parsed.getTime())) {
+      return parsed.toISOString();
+    }
+    return text;
   }
 }
 

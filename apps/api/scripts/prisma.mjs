@@ -48,6 +48,23 @@ const args = mapArgs(process.argv.slice(2));
 const needsLiveDatabase = args[0] === 'db' && args[1] !== undefined && args[1] !== 'seed';
 const databaseUrl = process.env.DATABASE_URL?.trim() ?? '';
 
+function databaseUrlForCli(url) {
+  try {
+    const parsed = new URL(url);
+    parsed.searchParams.set('connection_limit', '1');
+    parsed.searchParams.set('pool_size', '1');
+    if (!parsed.searchParams.has('connect_timeout')) {
+      parsed.searchParams.set('connect_timeout', '10');
+    }
+    if (!parsed.searchParams.has('pool_timeout')) {
+      parsed.searchParams.set('pool_timeout', '10');
+    }
+    return parsed.href;
+  } catch {
+    return url;
+  }
+}
+
 if (needsLiveDatabase) {
   if (!databaseUrl) {
     if (process.env.VERCEL === '1') {
@@ -61,6 +78,7 @@ if (needsLiveDatabase) {
     console.warn('[prisma] Skipping migrate on Vercel because DATABASE_URL points at localhost.');
     process.exit(0);
   }
+  process.env.DATABASE_URL = databaseUrlForCli(databaseUrl);
 } else {
   process.env.DATABASE_URL ??= 'postgresql://qrew:qrew@localhost:5433/qrew?schema=public';
 }
@@ -75,6 +93,7 @@ function run(cliArgs) {
     let sawMissing = false;
     let sawVerifyFailed = false;
     let sawUnsigned = false;
+    let sawConnectionFailed = false;
     const scan = (text) => {
       const window = `${tail}${text}`;
       if (/mismatch:/i.test(window)) {
@@ -88,6 +107,9 @@ function run(cliArgs) {
       }
       if (/SIGN_SPACES_NOT_SIGNED/i.test(window)) {
         sawUnsigned = true;
+      }
+      if (/CONNECTION_FAILED|EMAXCONN|max clients reached/i.test(window)) {
+        sawConnectionFailed = true;
       }
       tail = window.slice(-80);
     };
@@ -110,7 +132,14 @@ function run(cliArgs) {
         reject(new Error(`prisma ${cliArgs.join(' ')} interrupted (${signal})`));
         return;
       }
-      resolvePromise({ code: code ?? 1, sawMismatch, sawMissing, sawVerifyFailed, sawUnsigned });
+      resolvePromise({
+        code: code ?? 1,
+        sawMismatch,
+        sawMissing,
+        sawVerifyFailed,
+        sawUnsigned,
+        sawConnectionFailed,
+      });
     });
   });
 }
@@ -125,28 +154,52 @@ function finishMigrate(code) {
   process.exit(code);
 }
 
+function sleep(ms) {
+  return new Promise((resolveSleep) => {
+    setTimeout(resolveSleep, ms);
+  });
+}
+
+async function runWithRetry(cliArgs, attempts = 3) {
+  let last = await run(cliArgs);
+  for (let attempt = 1; attempt < attempts && last.code !== 0 && last.sawConnectionFailed; attempt += 1) {
+    console.warn(`[prisma] connection failed for ${cliArgs.join(' ')}; retry ${attempt}/${attempts - 1} in 2s.`);
+    await sleep(2_000);
+    last = await run(cliArgs);
+  }
+  return last;
+}
+
 async function migrateDeploy() {
-  const signed = await run(['db', 'sign']);
+  const signed = await runWithRetry(['db', 'sign']);
   const onVercel = process.env.VERCEL === '1';
   console.info('[prisma] db sign', {
     code: signed.code,
     sawMismatch: signed.sawMismatch,
     sawMissing: signed.sawMissing,
     sawUnsigned: signed.sawUnsigned,
+    sawConnectionFailed: signed.sawConnectionFailed,
     onVercel,
   });
   if (signed.code === 0) {
-    const migrated = await run(['db', 'migrate']);
+    const migrated = await runWithRetry(['db', 'migrate']);
     finishMigrate(migrated.code);
   }
 
-  const existingSchema = onVercel || signed.sawMismatch || (signed.sawUnsigned && !signed.sawMissing);
+  if (signed.sawConnectionFailed) {
+    console.error(
+      '[prisma] db sign could not connect (Postgres session pool exhausted). Skipping migrate; live schema unchanged.',
+    );
+    finishMigrate(signed.code);
+  }
+
+  const existingSchema = signed.sawMismatch || (signed.sawUnsigned && !signed.sawMissing);
   if (existingSchema) {
     const dbName = databaseNameFromUrl(process.env.DATABASE_URL ?? '');
     console.warn(
       `[prisma] existing database differs from the contract; reconciling with db update (confirm ${dbName}).`,
     );
-    const updated = await run([
+    const updated = await runWithRetry([
       'db',
       'update',
       '--no-interactive',
@@ -161,12 +214,17 @@ async function migrateDeploy() {
       );
       finishMigrate(updated.code);
     }
-    const migrated = await run(['db', 'migrate']);
+    const migrated = await runWithRetry(['db', 'migrate']);
     finishMigrate(migrated.code);
   }
 
+  if (onVercel && signed.code !== 0 && !signed.sawMissing) {
+    console.error('[prisma] db sign failed on Vercel without an empty-database signal; skipping migrate.');
+    finishMigrate(signed.code);
+  }
+
   console.warn('[prisma] db sign skipped; applying Prisma 8 migrations (likely empty database).');
-  const migrated = await run(['db', 'migrate']);
+  const migrated = await runWithRetry(['db', 'migrate']);
   finishMigrate(migrated.code);
 }
 

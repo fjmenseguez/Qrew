@@ -189,7 +189,7 @@ export class DeliveryService {
     if (!row) {
       throw notFound('Project not found.');
     }
-    if (row.tasks.length === 0) {
+    if ((row.tasks ?? []).length === 0) {
       await this.seedDefaultTasks(row.id, row.billRate != null ? Number(row.billRate) : null);
       row = await this.prisma.deliveryProject.findFirstOrThrow({
         where: { id, organizationId, deletedAt: null },
@@ -518,7 +518,9 @@ export class DeliveryService {
       delivery: string;
     }>;
   }): DeliveryProjectListItem {
-    const latest = row.health[0];
+    const health = Array.isArray(row.health) ? row.health : [];
+    const members = Array.isArray(row.members) ? row.members : [];
+    const latest = health[0];
     return {
       id: row.id,
       name: row.name,
@@ -527,9 +529,9 @@ export class DeliveryService {
       accountName: row.account?.name ?? null,
       startDate: this.isoDate(row.startDate),
       endDate: this.isoDate(row.endDate),
-      memberCount: row.members.length,
+      memberCount: members.length,
       overallHealth: latest ? this.worstHealth(latest) : null,
-      updatedAt: row.updatedAt.toISOString(),
+      updatedAt: this.isoDateTime(row.updatedAt),
     };
   }
 
@@ -603,22 +605,28 @@ export class DeliveryService {
     },
     modules: string[],
   ): DeliveryProjectRecord {
-    const latest = row.health[0];
+    const memberRows = Array.isArray(row.members) ? row.members : [];
+    const milestoneRows = Array.isArray(row.milestones) ? row.milestones : [];
+    const healthRows = Array.isArray(row.health) ? row.health : [];
+    const allocationRows = Array.isArray(row.allocations) ? row.allocations : [];
+    const latest = healthRows[0];
     const derived = modules.includes(MODULE_KEYS.STAFFING)
-      ? row.allocations
+      ? allocationRows
           .filter((item) => item.status === 'ACTIVE')
           .map((item) => ({
             id: item.id,
             talentProfileId: item.talentProfileId,
-            talentName: `${item.talent.firstName} ${item.talent.lastName}`,
+            talentName: item.talent
+              ? `${item.talent.firstName} ${item.talent.lastName}`
+              : 'Unknown',
             role: 'MEMBER',
             allocationPercent: item.percent,
-            startDate: item.startDate.toISOString().slice(0, 10),
-            endDate: item.endDate ? item.endDate.toISOString().slice(0, 10) : null,
+            startDate: this.isoDate(item.startDate) ?? '',
+            endDate: this.isoDate(item.endDate),
             source: 'ALLOCATION' as const,
           }))
       : [];
-    const manual: DeliveryMemberRecord[] = row.members.map((item) => ({
+    const manual: DeliveryMemberRecord[] = memberRows.map((item) => ({
       id: item.id,
       talentProfileId: item.talentProfileId,
       talentName: item.talent ? `${item.talent.firstName} ${item.talent.lastName}` : item.name,
@@ -631,7 +639,7 @@ export class DeliveryService {
       ...derived.filter((item) => !item.talentProfileId || !seen.has(item.talentProfileId)),
     ];
     return {
-      ...this.toList({ ...row, members: row.members, health: latest ? [latest] : [] }),
+      ...this.toList({ ...row, members: memberRows, health: latest ? [latest] : [] }),
       description: row.description,
       accountId: row.accountId,
       managerName: row.managerName,
@@ -648,9 +656,11 @@ export class DeliveryService {
         sortOrder: t.sortOrder,
       })),
       members,
-      milestones: row.milestones.map((item) => this.toMilestone(item)),
-      health: row.health.map((item) => this.toHealth(item)),
-      allocations: modules.includes(MODULE_KEYS.STAFFING) ? row.allocations.map((item) => this.toAllocation(item)) : [],
+      milestones: milestoneRows.map((item) => this.toMilestone(item)),
+      health: healthRows.map((item) => this.toHealth(item)),
+      allocations: modules.includes(MODULE_KEYS.STAFFING)
+        ? allocationRows.map((item) => this.toAllocation(item))
+        : [],
     };
   }
 
@@ -791,6 +801,22 @@ export class DeliveryService {
   }
 
   private isoDate(value: Date | null) {
-    return value ? value.toISOString().slice(0, 10) : null;
+    const stamp = this.isoDateTime(value);
+    return stamp ? stamp.slice(0, 10) : null;
+  }
+
+  private isoDateTime(value: Date | string | null | undefined) {
+    if (!value) {
+      return '';
+    }
+    if (value instanceof Date && !Number.isNaN(value.getTime())) {
+      return value.toISOString();
+    }
+    const text = String(value);
+    const parsed = new Date(text);
+    if (!Number.isNaN(parsed.getTime())) {
+      return parsed.toISOString();
+    }
+    return text;
   }
 }

@@ -374,17 +374,6 @@ export async function fetchTimesheetHours(
   );
 }
 
-const DEFAULT_PROJECT_TASKS = [
-  { name: '1.Regular', billable: true, sortOrder: 1 },
-  { name: '2.Overtime', billable: true, sortOrder: 2 },
-  { name: '3.Internal Projects', billable: false, sortOrder: 3 },
-  { name: '4.PTO', billable: false, sortOrder: 4 },
-  { name: '5.Candidate Interview', billable: false, sortOrder: 5 },
-  { name: '6.Bench', billable: false, sortOrder: 6 },
-  { name: '7.Holiday', billable: false, sortOrder: 7 },
-  { name: 'Unpaid Time Off', billable: false, sortOrder: 8 },
-];
-
 export async function upsertTargetRecruitAccount(
   db: {
     account: {
@@ -479,7 +468,6 @@ export async function upsertTargetRecruitDeliveryProject(
           organizationId,
           createdBy: actorUserId,
           ...data,
-          tasks: { create: DEFAULT_PROJECT_TASKS.map((task) => ({ id: newId(), ...task })) },
         },
       } as never),
     (id) => db.deliveryProject.update({ where: { id }, data } as never),

@@ -1733,6 +1733,19 @@ export interface TargetRecruitInspectResult {
   message: string;
 }
 
+export type TargetRecruitSyncStepKey = 'jobs' | 'allocations' | 'hours' | 'accounts';
+
+export interface TargetRecruitSyncStepProgress {
+  key: TargetRecruitSyncStepKey;
+  label: string;
+  sobject: string | null;
+  total: number | null;
+  fetched: number;
+  upserted: number;
+  status: 'pending' | 'running' | 'done' | 'error';
+  error?: string;
+}
+
 export interface TargetRecruitSyncResult {
   ok: boolean;
   organizationId: string;
@@ -1748,6 +1761,9 @@ export interface TargetRecruitSyncResult {
   hoursUpserted: number;
   skipped: Array<{ email?: string; externalId: string; reason: string }>;
   timedOut: boolean;
+  cycleDone: boolean;
+  currentStep: TargetRecruitSyncStepKey;
+  steps: TargetRecruitSyncStepProgress[];
   message: string;
 }
 

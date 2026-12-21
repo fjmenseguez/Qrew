@@ -24,6 +24,7 @@ import {
   type TargetRecruitOasSummary,
 } from './target-recruit-map.js';
 import type { TargetRecruitClient } from './target-recruit-client.js';
+import type { TargetRecruitSyncStepProgress } from '@qrew/types';
 
 export type TargetRecruitDb = {
   job: {
@@ -153,6 +154,67 @@ export const TR_SYNC_PAGE_SIZE = 50;
 const STEPS = ['jobs', 'allocations', 'hours', 'accounts'] as const;
 export type TargetRecruitSyncStep = (typeof STEPS)[number];
 
+export const TR_SYNC_STEP_META: Record<
+  TargetRecruitSyncStep,
+  { label: string; totalKey: string; doneKey: string; sobjectKey: string }
+> = {
+  jobs: {
+    label: 'Jobs / delivery projects',
+    totalKey: 'trTotalJobs',
+    doneKey: 'trDoneJobs',
+    sobjectKey: 'trSobjectJobs',
+  },
+  allocations: {
+    label: 'Placements / allocations',
+    totalKey: 'trTotalAllocations',
+    doneKey: 'trDoneAllocations',
+    sobjectKey: 'trSobjectAllocations',
+  },
+  hours: {
+    label: 'Timesheet hours',
+    totalKey: 'trTotalHours',
+    doneKey: 'trDoneHours',
+    sobjectKey: 'trSobjectHours',
+  },
+  accounts: {
+    label: 'Accounts',
+    totalKey: 'trTotalAccounts',
+    doneKey: 'trDoneAccounts',
+    sobjectKey: 'trSobjectAccounts',
+  },
+};
+
+export function numberSetting(settings: Record<string, string>, key: string): number {
+  const value = Number(settings[key]);
+  return Number.isFinite(value) && value >= 0 ? Math.floor(value) : 0;
+}
+
+export function optionalNumberSetting(settings: Record<string, string>, key: string): number | null {
+  if (settings[key] == null || settings[key] === '') {
+    return null;
+  }
+  const value = Number(settings[key]);
+  return Number.isFinite(value) && value >= 0 ? Math.floor(value) : null;
+}
+
+export async function countSalesforceRecords(
+  client: TargetRecruitClient,
+  names: string[],
+): Promise<{ sobject: string | null; total: number | null }> {
+  for (const name of names) {
+    if (!name) {
+      continue;
+    }
+    try {
+      const page = await client.query(`SELECT COUNT() FROM ${name}`);
+      return { sobject: name, total: page.totalSize };
+    } catch {
+      // Try the next candidate sObject.
+    }
+  }
+  return { sobject: names[0] ?? null, total: null };
+}
+
 export function isSalesforceId(value: string | undefined): value is string {
   return Boolean(value && /^[a-zA-Z0-9]{15,18}$/.test(value));
 }
@@ -202,6 +264,41 @@ export function parseTargetRecruitCursor(settings: Record<string, string>): {
     : 'jobs';
   const afterId = isSalesforceId(settings.trCursorAfterId) ? settings.trCursorAfterId : '';
   return { step, afterId };
+}
+
+export function buildTargetRecruitStepProgress(input: {
+  settings: Record<string, string>;
+  currentStep: TargetRecruitSyncStep;
+  cycleDone: boolean;
+  skipped: Array<{ reason: string }>;
+}): TargetRecruitSyncStepProgress[] {
+  const currentIndex = STEPS.indexOf(input.currentStep);
+  return STEPS.map((key, index) => {
+    const meta = TR_SYNC_STEP_META[key];
+    let status: TargetRecruitSyncStepProgress['status'] = 'pending';
+    if (input.cycleDone || index < currentIndex) {
+      status = 'done';
+    } else if (index === currentIndex) {
+      status = 'running';
+    }
+    const stepError = input.skipped.find((item) => item.reason.toLowerCase().includes(key.slice(0, 4)));
+    if (status === 'running' && input.skipped.length > 0 && !input.cycleDone) {
+      const queryFail = input.skipped.some((item) => /query|sobject|count/i.test(item.reason));
+      if (queryFail) {
+        status = 'error';
+      }
+    }
+    return {
+      key,
+      label: meta.label,
+      sobject: input.settings[meta.sobjectKey]?.trim() || null,
+      total: optionalNumberSetting(input.settings, meta.totalKey),
+      fetched: numberSetting(input.settings, meta.doneKey),
+      upserted: numberSetting(input.settings, meta.doneKey),
+      status,
+      error: status === 'error' ? (stepError?.reason ?? input.skipped[0]?.reason) : undefined,
+    };
+  });
 }
 
 export async function queryWithOptionalFields(

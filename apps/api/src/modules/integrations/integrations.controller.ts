@@ -58,7 +58,7 @@ export class IntegrationsController {
   async sync(
     @CurrentContext() context: RequestContext,
     @Param('provider') provider: string,
-    @Body() body: { search?: string },
+    @Body() body: { search?: string; reset?: boolean },
   ) {
     if (provider === 'HUMAND') {
       return {
@@ -69,7 +69,9 @@ export class IntegrationsController {
     }
     if (provider === 'TARGET_RECRUIT') {
       return {
-        data: await this.integrations.syncTargetRecruit(context.organizationId, context.userId),
+        data: await this.integrations.syncTargetRecruit(context.organizationId, context.userId, {
+          reset: body?.reset === true,
+        }),
       };
     }
     throw validationError('Only Humand and TargetRecruit support sync.');

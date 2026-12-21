@@ -5,6 +5,7 @@ import {
   PERMISSIONS,
   type HumandSyncResult,
   type TargetRecruitSyncResult,
+  type TargetRecruitSyncStepProgress,
   type IntegrationProviderKey,
   type IntegrationRecord,
   type IntegrationTestResult,
@@ -28,7 +29,138 @@ function vercelSyncCutShort(cause: unknown) {
 }
 
 const SYNC_CUT_MESSAGE =
-  'Vercel cut the request short. Click Sync again — progress is saved and the next pass continues.';
+  'Vercel cut the request short. Progress is saved; Sync all continues on the next pass.';
+
+const TR_STEP_META: Array<{
+  key: TargetRecruitSyncStepProgress['key'];
+  label: string;
+  totalKey: string;
+  doneKey: string;
+  sobjectKey: string;
+}> = [
+  {
+    key: 'jobs',
+    label: 'Jobs / delivery projects',
+    totalKey: 'trTotalJobs',
+    doneKey: 'trDoneJobs',
+    sobjectKey: 'trSobjectJobs',
+  },
+  {
+    key: 'allocations',
+    label: 'Placements / allocations',
+    totalKey: 'trTotalAllocations',
+    doneKey: 'trDoneAllocations',
+    sobjectKey: 'trSobjectAllocations',
+  },
+  {
+    key: 'hours',
+    label: 'Timesheet hours',
+    totalKey: 'trTotalHours',
+    doneKey: 'trDoneHours',
+    sobjectKey: 'trSobjectHours',
+  },
+  {
+    key: 'accounts',
+    label: 'Accounts',
+    totalKey: 'trTotalAccounts',
+    doneKey: 'trDoneAccounts',
+    sobjectKey: 'trSobjectAccounts',
+  },
+];
+
+function parseCount(value: string | undefined): number | null {
+  if (value == null || value === '') {
+    return null;
+  }
+  const parsed = Number(value);
+  return Number.isFinite(parsed) && parsed >= 0 ? Math.floor(parsed) : null;
+}
+
+function formatCount(value: number | null): string {
+  if (value == null) {
+    return '…';
+  }
+  return value.toLocaleString();
+}
+
+function stepsFromSettings(settings: Record<string, string>): TargetRecruitSyncStepProgress[] {
+  const current = settings.trCursorStep ?? 'jobs';
+  const currentIndex = TR_STEP_META.findIndex((step) => step.key === current);
+  return TR_STEP_META.map((meta, index) => {
+    let status: TargetRecruitSyncStepProgress['status'] = 'pending';
+    if (currentIndex >= 0 && index < currentIndex) {
+      status = 'done';
+    } else if (meta.key === current) {
+      status = 'running';
+    }
+    return {
+      key: meta.key,
+      label: meta.label,
+      sobject: settings[meta.sobjectKey]?.trim() || null,
+      total: parseCount(settings[meta.totalKey]),
+      fetched: parseCount(settings[meta.doneKey]) ?? 0,
+      upserted: parseCount(settings[meta.doneKey]) ?? 0,
+      status,
+    };
+  });
+}
+
+function TargetRecruitProgress({
+  steps,
+  running,
+}: {
+  steps: TargetRecruitSyncStepProgress[];
+  running: boolean;
+}) {
+  return (
+    <div className="mt-3 space-y-2 rounded-[16px] border border-border bg-surface p-3">
+      {steps.map((step) => {
+        const percent =
+          step.total && step.total > 0 ? Math.min(100, Math.round((step.upserted / step.total) * 100)) : 0;
+        const statusClass =
+          step.status === 'done'
+            ? 'text-success'
+            : step.status === 'error'
+              ? 'text-danger'
+              : step.status === 'running'
+                ? 'text-brand'
+                : 'text-fg-muted';
+        return (
+          <div key={step.key}>
+            <div className="flex items-baseline justify-between gap-3 text-[13px]">
+              <span className="text-fg">
+                {step.label}
+                {step.sobject ? (
+                  <span className="ml-2 text-[12px] text-fg-muted">{step.sobject}</span>
+                ) : null}
+              </span>
+              <span className={`tabular-nums ${statusClass}`}>
+                {formatCount(step.upserted)} / {formatCount(step.total)}
+              </span>
+            </div>
+            <div className="mt-1 h-1.5 overflow-hidden rounded-full bg-muted">
+              <div
+                className={`h-full rounded-full ${step.status === 'error' ? 'bg-danger' : 'bg-brand'}`}
+                style={{ width: `${step.total == null && running && step.status === 'running' ? 8 : percent}%` }}
+              />
+            </div>
+            <p className={`mt-1 text-[12px] ${statusClass}`}>
+              {step.status === 'running' && running
+                ? `Migrating ${formatCount(step.upserted)} of ${formatCount(step.total)} records`
+                : step.status === 'done'
+                  ? `Migrated ${formatCount(step.upserted)} of ${formatCount(step.total)}`
+                  : step.status === 'error'
+                    ? (step.error ?? 'This endpoint failed.')
+                    : step.total == null
+                      ? 'Waiting to count records'
+                      : `${formatCount(step.total)} records to migrate`}
+            </p>
+          </div>
+        );
+      })}
+    </div>
+  );
+}
 
 const CATALOG: Array<{
   provider: IntegrationProviderKey;
@@ -53,7 +185,7 @@ const CATALOG: Array<{
   {
     provider: INTEGRATION_PROVIDERS.TARGET_RECRUIT,
     title: 'Salesforce recruiting (Avature / TargetRecruit)',
-    help: 'Syncs Accounts (CRM), Avature jobs (recruiting + delivery projects), placements (allocations; creates talent if the email is new), and TMS timesheets. Applicants are not imported yet. TR1 orgs still work as a fallback. Apex OAS is optional.',
+    help: 'Sync all walks every Salesforce endpoint (jobs, placements, timesheet hours, accounts) and shows live totals vs migrated. Applicants are not imported yet. TR1 orgs still work as a fallback. Apex OAS is optional.',
     settings: [
       {
         name: 'instanceUrl',
@@ -188,18 +320,54 @@ export function IntegrationsSettingsCard() {
     }
   }
 
-  async function onSyncTargetRecruit() {
+  async function onSyncTargetRecruitAll() {
     if (!canManage) {
       return;
     }
     setSyncing(INTEGRATION_PROVIDERS.TARGET_RECRUIT);
     setError(null);
+    setTargetRecruitSync({
+      ok: true,
+      organizationId: '',
+      jobsFetched: 0,
+      jobsUpserted: 0,
+      candidatesFetched: 0,
+      candidatesUpserted: 0,
+      accountsFetched: 0,
+      accountsUpserted: 0,
+      allocationsFetched: 0,
+      allocationsUpserted: 0,
+      hoursFetched: 0,
+      hoursUpserted: 0,
+      skipped: [],
+      timedOut: true,
+      cycleDone: false,
+      currentStep: 'jobs',
+      steps: TR_STEP_META.map((meta) => ({
+        key: meta.key,
+        label: meta.label,
+        sobject: null,
+        total: null,
+        fetched: 0,
+        upserted: 0,
+        status: meta.key === 'jobs' ? 'running' : 'pending',
+      })),
+      message: 'Counting Salesforce records and starting Sync all…',
+    });
     try {
-      for (let pass = 0; pass < 12; pass += 1) {
-        const last = await api.syncTargetRecruit();
-        setTargetRecruitSync(last);
-        if (!last.timedOut) {
-          break;
+      let last: TargetRecruitSyncResult | null = null;
+      for (let pass = 0; pass < 800; pass += 1) {
+        try {
+          last = await api.syncTargetRecruit(pass === 0 ? { reset: true } : {});
+          setTargetRecruitSync(last);
+          if (last.cycleDone) {
+            break;
+          }
+        } catch (cause) {
+          if (vercelSyncCutShort(cause) && pass < 799) {
+            continue;
+          }
+          throw cause;
         }
       }
     } catch (cause) {
@@ -381,16 +549,29 @@ export function IntegrationsSettingsCard() {
                     ) : null}
                   </p>
                 ) : null}
-                {item.provider === INTEGRATION_PROVIDERS.TARGET_RECRUIT &&
-                (row?.settings.lastSyncAt || row?.settings.oasFetchedAt || targetRecruitSync) ? (
-                  <p className="mt-3 text-[13px] text-fg-secondary">
-                    {targetRecruitSync?.message ??
-                      row?.settings.lastSyncMessage ??
-                      (row?.settings.oasFetchedAt ? 'OAS summary saved on last test.' : 'Last TargetRecruit sync')}{' '}
-                    {row?.settings.lastSyncAt ? (
-                      <span className="text-fg-muted">({row.settings.lastSyncAt})</span>
+                {item.provider === INTEGRATION_PROVIDERS.TARGET_RECRUIT ? (
+                  <>
+                    <TargetRecruitProgress
+                      running={syncing === INTEGRATION_PROVIDERS.TARGET_RECRUIT}
+                      steps={
+                        targetRecruitSync?.steps?.length
+                          ? targetRecruitSync.steps
+                          : stepsFromSettings(row?.settings ?? {})
+                      }
+                    />
+                    {row?.settings.lastSyncAt || row?.settings.oasFetchedAt || targetRecruitSync ? (
+                      <p className="mt-3 text-[13px] text-fg-secondary">
+                        {targetRecruitSync?.message ??
+                          row?.settings.lastSyncMessage ??
+                          (row?.settings.oasFetchedAt
+                            ? 'OAS summary saved on last test.'
+                            : 'Last TargetRecruit sync')}{' '}
+                        {row?.settings.lastSyncAt ? (
+                          <span className="text-fg-muted">({row.settings.lastSyncAt})</span>
+                        ) : null}
+                      </p>
                     ) : null}
-                  </p>
+                  </>
                 ) : null}
                 {tests[item.provider] ? (
                   <p
@@ -403,6 +584,9 @@ export function IntegrationsSettingsCard() {
                   <div className="mt-3 flex flex-wrap gap-2">
                     <Button
                       type="submit"
+                      variant={
+                        item.provider === INTEGRATION_PROVIDERS.TARGET_RECRUIT ? 'secondary' : 'primary'
+                      }
                       disabled={saving === item.provider || testing === item.provider || Boolean(syncing)}
                     >
                       {saving === item.provider ? 'Saving…' : 'Save'}
@@ -428,11 +612,10 @@ export function IntegrationsSettingsCard() {
                     {item.provider === INTEGRATION_PROVIDERS.TARGET_RECRUIT ? (
                       <Button
                         type="button"
-                        variant="secondary"
                         disabled={saving === item.provider || testing === item.provider || Boolean(syncing)}
-                        onClick={() => void onSyncTargetRecruit()}
+                        onClick={() => void onSyncTargetRecruitAll()}
                       >
-                        {syncing === INTEGRATION_PROVIDERS.TARGET_RECRUIT ? 'Syncing…' : 'Sync now'}
+                        {syncing === INTEGRATION_PROVIDERS.TARGET_RECRUIT ? 'Syncing all…' : 'Sync all'}
                       </Button>
                     ) : null}
                   </div>

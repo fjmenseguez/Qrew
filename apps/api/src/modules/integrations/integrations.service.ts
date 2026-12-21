@@ -36,12 +36,17 @@ import {
 } from './target-recruit-inventory.js';
 import { TargetRecruitClient } from './target-recruit-client.js';
 import {
+  closingReportSobjects,
   isNoiseSobject,
+  jobSobjects,
   normalizeSalesforceInstanceUrl,
   parseOasSummary,
   redactSecret,
+  timesheetHourSobjects,
 } from './target-recruit-map.js';
 import {
+  buildTargetRecruitStepProgress,
+  countSalesforceRecords,
   fetchAccounts,
   fetchClosingReports,
   fetchJobs,
@@ -53,7 +58,9 @@ import {
   mapHourRecords,
   mapJobRecords,
   nextTargetRecruitCursor,
+  numberSetting,
   parseTargetRecruitCursor,
+  TR_SYNC_STEP_META,
   upsertTargetRecruitAccount,
   upsertTargetRecruitAllocationRow,
   upsertTargetRecruitDeliveryProject,
@@ -438,12 +445,13 @@ export class IntegrationsService {
   async syncTargetRecruit(
     organizationId: string,
     actorUserId: string | null,
+    options: { reset?: boolean } = {},
   ): Promise<TargetRecruitSyncResult> {
     const inflight = this.targetRecruitSyncInflight.get(organizationId);
     if (inflight) {
       return inflight;
     }
-    const run = this.runTargetRecruitSync(organizationId, actorUserId).finally(() => {
+    const run = this.runTargetRecruitSync(organizationId, actorUserId, options).finally(() => {
       this.targetRecruitSyncInflight.delete(organizationId);
     });
     this.targetRecruitSyncInflight.set(organizationId, run);
@@ -453,6 +461,7 @@ export class IntegrationsService {
   private async runTargetRecruitSync(
     organizationId: string,
     actorUserId: string | null,
+    options: { reset?: boolean } = {},
   ): Promise<TargetRecruitSyncResult> {
     const empty: TargetRecruitSyncResult = {
       ok: false,
@@ -469,6 +478,14 @@ export class IntegrationsService {
       hoursUpserted: 0,
       skipped: [],
       timedOut: false,
+      cycleDone: false,
+      currentStep: 'jobs',
+      steps: buildTargetRecruitStepProgress({
+        settings: {},
+        currentStep: 'jobs',
+        cycleDone: false,
+        skipped: [],
+      }),
       message: '',
     };
     const row = await this.prisma.organizationIntegration.findUnique({
@@ -549,9 +566,26 @@ export class IntegrationsService {
       }
     }
     let cursor: { step: TargetRecruitSyncStep; afterId: string; cycleDone?: boolean } = {
-      ...parseTargetRecruitCursor(settings),
+      ...(options.reset ? { step: 'jobs' as const, afterId: '' } : parseTargetRecruitCursor(settings)),
       cycleDone: false,
     };
+    if (options.reset) {
+      settings.trCursorStep = 'jobs';
+      settings.trCursorAfterId = '';
+      for (const meta of Object.values(TR_SYNC_STEP_META)) {
+        settings[meta.doneKey] = '0';
+      }
+      await this.prisma.organizationIntegration.update({
+        where: { id: row.id },
+        data: {
+          settings: {
+            ...settings,
+            instanceUrl,
+            lastSyncMessage: 'Sync all started. Counting Salesforce records…',
+          },
+        },
+      });
+    }
     let talentByEmail: Map<string, string> | null = null;
 
     const loadTalentIndex = async () => {
@@ -575,6 +609,41 @@ export class IntegrationsService {
       if (!withinBudget()) {
         timedOut = true;
       } else {
+        const needCounts =
+          options.reset ||
+          !settings.trTotalJobs ||
+          !settings.trTotalAllocations ||
+          !settings.trTotalHours ||
+          !settings.trTotalAccounts;
+        if (needCounts) {
+          const jobsCount = await countSalesforceRecords(
+            client,
+            jobSobjects(summary, describedSobjects),
+          );
+          const allocationsCount = await countSalesforceRecords(
+            client,
+            closingReportSobjects(summary, describedSobjects),
+          );
+          const hoursCount = await countSalesforceRecords(
+            client,
+            timesheetHourSobjects(summary, describedSobjects),
+          );
+          const accountsCount = await countSalesforceRecords(client, ['Account']);
+          const applyCount = (
+            step: TargetRecruitSyncStep,
+            counted: { sobject: string | null; total: number | null },
+          ) => {
+            const meta = TR_SYNC_STEP_META[step];
+            if (counted.sobject) {
+              settings[meta.sobjectKey] = counted.sobject;
+            }
+            settings[meta.totalKey] = counted.total == null ? '' : String(counted.total);
+          };
+          applyCount('jobs', jobsCount);
+          applyCount('allocations', allocationsCount);
+          applyCount('hours', hoursCount);
+          applyCount('accounts', accountsCount);
+        }
         const onVercel = Boolean(process.env.VERCEL);
         let stepsThisRun = 0;
         while (withinBudget()) {
@@ -830,10 +899,16 @@ export class IntegrationsService {
       }
 
       await this.persistMigrationIssues(organizationId, actor, cursor.step, skipped);
+      settings.trDoneJobs = String(numberSetting(settings, 'trDoneJobs') + jobsUpserted);
+      settings.trDoneAllocations = String(numberSetting(settings, 'trDoneAllocations') + allocationsUpserted);
+      settings.trDoneHours = String(numberSetting(settings, 'trDoneHours') + hoursUpserted);
+      settings.trDoneAccounts = String(numberSetting(settings, 'trDoneAccounts') + accountsUpserted);
       const skipHint = skipped[0]?.reason ? ` First issue: ${skipped[0].reason}` : '';
-      const lastSyncMessage = timedOut
-        ? `Partial sync (continues on next Sync): ${jobsUpserted} jobs, ${allocationsUpserted} allocations, ${hoursUpserted} hours, ${accountsUpserted} accounts this pass (${cursor.step}).${skipHint}`
-        : `Synced ${accountsUpserted} account(s), ${jobsUpserted} job(s), ${allocationsUpserted} placement(s), ${hoursUpserted} timesheet row(s) this pass. Applicants are not imported yet.${skipHint}`;
+      const lastSyncMessage = cursor.cycleDone
+        ? `TargetRecruit cycle finished: ${settings.trDoneJobs} jobs, ${settings.trDoneAllocations} placements, ${settings.trDoneHours} hours, ${settings.trDoneAccounts} accounts.${skipHint}`
+        : timedOut
+          ? `Partial sync (continues on next pass): ${jobsUpserted} jobs, ${allocationsUpserted} allocations, ${hoursUpserted} hours, ${accountsUpserted} accounts this pass (${cursor.step}).${skipHint}`
+          : `Synced ${accountsUpserted} account(s), ${jobsUpserted} job(s), ${allocationsUpserted} placement(s), ${hoursUpserted} timesheet row(s) this pass. Applicants are not imported yet.${skipHint}`;
 
       await this.prisma.organizationIntegration.update({
         where: { id: row.id },
@@ -868,14 +943,24 @@ export class IntegrationsService {
         allocationsUpserted,
         hoursFetched,
         hoursUpserted,
+        currentStep: cursor.step,
+        cycleDone: Boolean(cursor.cycleDone),
+        steps: buildTargetRecruitStepProgress({
+          settings,
+          currentStep: cursor.step,
+          cycleDone: Boolean(cursor.cycleDone),
+          skipped,
+        }),
         message,
       };
     }
 
     const skipHint = skipped[0]?.reason ? ` First issue: ${skipped[0].reason}` : '';
-    const message = timedOut
-      ? `Partial TargetRecruit sync this pass (${jobsUpserted} jobs, ${allocationsUpserted} allocations, ${hoursUpserted} hours, ${accountsUpserted} accounts). Click Sync again to continue.${skipHint}`
-      : `TargetRecruit synced ${accountsUpserted} account(s), ${jobsUpserted} job(s), ${allocationsUpserted} allocation(s), ${hoursUpserted} hour row(s) this pass. Recruiting is paused.${skipHint}`;
+    const message = cursor.cycleDone
+      ? `TargetRecruit cycle finished: ${settings.trDoneJobs} jobs, ${settings.trDoneAllocations} placements, ${settings.trDoneHours} hours, ${settings.trDoneAccounts} accounts.${skipHint}`
+      : timedOut
+        ? `Partial TargetRecruit sync this pass (${jobsUpserted} jobs, ${allocationsUpserted} allocations, ${hoursUpserted} hours, ${accountsUpserted} accounts). Sync all continues automatically.${skipHint}`
+        : `TargetRecruit synced ${accountsUpserted} account(s), ${jobsUpserted} job(s), ${allocationsUpserted} allocation(s), ${hoursUpserted} hour row(s) this pass. Recruiting is paused.${skipHint}`;
 
     await this.audit.record({
       organizationId,
@@ -907,6 +992,14 @@ export class IntegrationsService {
       hoursUpserted,
       skipped: skipped.slice(0, 50),
       timedOut,
+      cycleDone: Boolean(cursor.cycleDone),
+      currentStep: cursor.step,
+      steps: buildTargetRecruitStepProgress({
+        settings,
+        currentStep: cursor.step,
+        cycleDone: Boolean(cursor.cycleDone),
+        skipped,
+      }),
       message,
     };
   }

@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+  buildTargetRecruitStepProgress,
   nextTargetRecruitCursor,
   soqlPagedFrom,
   upsertTargetRecruitCandidate,
@@ -216,6 +217,35 @@ describe('soqlPagedFrom', () => {
     expect(soqlPagedFrom('Account', '001xx000003DGbqAAG')).toBe(
       "FROM Account WHERE Id > '001xx000003DGbqAAG' ORDER BY Id ASC LIMIT 50",
     );
+  });
+});
+
+describe('buildTargetRecruitStepProgress', () => {
+  it('shows totals vs migrated and marks the current endpoint running', () => {
+    const steps = buildTargetRecruitStepProgress({
+      settings: {
+        trTotalJobs: '120',
+        trDoneJobs: '50',
+        trSobjectJobs: 'AVTRRT__Job__c',
+        trTotalAllocations: '300',
+        trDoneAllocations: '0',
+        trTotalHours: '10',
+        trDoneHours: '0',
+        trTotalAccounts: '80',
+        trDoneAccounts: '0',
+      },
+      currentStep: 'jobs',
+      cycleDone: false,
+      skipped: [],
+    });
+    expect(steps[0]).toMatchObject({
+      key: 'jobs',
+      sobject: 'AVTRRT__Job__c',
+      total: 120,
+      upserted: 50,
+      status: 'running',
+    });
+    expect(steps[1]?.status).toBe('pending');
   });
 });
 

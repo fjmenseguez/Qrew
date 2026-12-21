@@ -16,6 +16,7 @@ export type HumandTalentDraft = {
   jobTitle: string | null;
   seniority: string | null;
   isManager: boolean;
+  managerInternalId: string | null;
   humandUserId: number | null;
   employeeInternalId: string | null;
   salaryAmount: number | null;
@@ -271,6 +272,100 @@ function isoDate(value: unknown): string | null {
   return match?.[1] ?? null;
 }
 
+function identityFromValue(value: unknown): string | null {
+  if (Array.isArray(value)) {
+    for (const item of value) {
+      const inner = identityFromValue(item);
+      if (inner) {
+        return inner;
+      }
+    }
+    return null;
+  }
+  const nested = asRecord(value);
+  const email = asString(nested?.email)?.toLowerCase();
+  if (email?.includes('@')) {
+    return email;
+  }
+  const internal =
+    asString(nested?.employeeInternalId)?.toLowerCase() ??
+    asString(nested?.id)?.toLowerCase();
+  if (internal) {
+    return internal;
+  }
+  const text = asString(value)?.toLowerCase();
+  return text || null;
+}
+
+/** Direct boss from Humand `relationships` (BOSS) or Manager/Boss fields. */
+export function humandBossInternalId(raw: unknown): string | null {
+  const user = asRecord(raw);
+  if (!user) {
+    return null;
+  }
+  const relationships = Array.isArray(user.relationships) ? user.relationships : [];
+  for (const item of relationships) {
+    const row = asRecord(item);
+    if (!row) {
+      continue;
+    }
+    const kind = fold(asString(row.name) ?? '');
+    if (kind !== 'BOSS' && kind !== 'MANAGER' && kind !== 'SUPERVISOR' && kind !== 'DIRECTBOSS') {
+      continue;
+    }
+    const id = identityFromValue(row) ?? identityFromValue(row.user);
+    if (id) {
+      return id;
+    }
+  }
+  for (const name of [
+    'Boss',
+    'Direct Boss',
+    'Manager',
+    'Supervisor',
+    'Reports To',
+    'Jefe',
+    'Jefe directo',
+  ]) {
+    const fromField = identityFromValue(fieldValue(user.fields, name));
+    if (fromField) {
+      return fromField;
+    }
+    const fromSeg = segmentationItem(user.segmentations, name);
+    if (fromSeg) {
+      return fromSeg.toLowerCase();
+    }
+  }
+  return (
+    identityFromValue(user.manager) ??
+    identityFromValue(user.boss) ??
+    identityFromValue(user.supervisor) ??
+    asString(user.managerEmployeeInternalId)?.toLowerCase() ??
+    null
+  );
+}
+
+export function parseStringMap(raw: string | undefined): Record<string, string> {
+  if (!raw?.trim()) {
+    return {};
+  }
+  try {
+    const parsed = JSON.parse(raw) as unknown;
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+      return {};
+    }
+    const result: Record<string, string> = {};
+    for (const [key, value] of Object.entries(parsed)) {
+      if (typeof value === 'string' && value.trim()) {
+        result[key.toLowerCase()] = value.trim().toLowerCase();
+      }
+    }
+    return result;
+  } catch {
+    return {};
+  }
+}
+
 export function mapHumandUser(raw: unknown): HumandTalentDraft | null {
   const user = asRecord(raw);
   if (!user) {
@@ -322,6 +417,7 @@ export function mapHumandUser(raw: unknown): HumandTalentDraft | null {
         'People Manager',
       ]),
     ),
+    managerInternalId: humandBossInternalId(user),
     humandUserId: typeof user.id === 'number' ? user.id : null,
     employeeInternalId: asString(user.employeeInternalId)?.toLowerCase() ?? email,
     salaryAmount,

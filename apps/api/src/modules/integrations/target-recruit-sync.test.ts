@@ -216,9 +216,9 @@ describe('upsertTargetRecruitCandidate', () => {
 
 describe('soqlPagedFrom', () => {
   it('pages Salesforce objects by Id with a 200-row LIMIT', () => {
-    expect(soqlPagedFrom('TR1__Job__c')).toBe('FROM TR1__Job__c ORDER BY Id ASC LIMIT 200');
+    expect(soqlPagedFrom('TR1__Job__c')).toBe('FROM TR1__Job__c ORDER BY Id ASC LIMIT 400');
     expect(soqlPagedFrom('Account', '001xx000003DGbqAAG')).toBe(
-      "FROM Account WHERE Id > '001xx000003DGbqAAG' ORDER BY Id ASC LIMIT 200",
+      "FROM Account WHERE Id > '001xx000003DGbqAAG' ORDER BY Id ASC LIMIT 400",
     );
   });
 });
@@ -296,7 +296,7 @@ describe('parseTargetRecruitSteps', () => {
 
 describe('nextTargetRecruitCursor', () => {
   it('stays on the same step while a full page remains', () => {
-    expect(nextTargetRecruitCursor('jobs', 200, 'a0Bxx0000000001')).toEqual({
+    expect(nextTargetRecruitCursor('jobs', 400, 'a0Bxx0000000001')).toEqual({
       step: 'jobs',
       afterId: 'a0Bxx0000000001',
       cycleDone: false,
@@ -315,12 +315,12 @@ describe('nextTargetRecruitCursor', () => {
   });
 
   it('runs only the selected Salesforce objects', () => {
-    expect(nextTargetRecruitCursor('applicants', 3, 'x', 200, ['applicants', 'hours'])).toEqual({
+    expect(nextTargetRecruitCursor('applicants', 3, 'x', 400, ['applicants', 'hours'])).toEqual({
       step: 'hours',
       afterId: '',
       cycleDone: false,
     });
-    expect(nextTargetRecruitCursor('hours', 3, 'x', 200, ['applicants', 'hours'])).toEqual({
+    expect(nextTargetRecruitCursor('hours', 3, 'x', 400, ['applicants', 'hours'])).toEqual({
       step: 'applicants',
       afterId: '',
       cycleDone: true,

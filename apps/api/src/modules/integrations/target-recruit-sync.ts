@@ -64,7 +64,7 @@ export async function upsertTargetRecruitJob(
   actorUserId: string | null,
   draft: TargetRecruitJobDraft,
   accountId: string | null = null,
-): Promise<'created' | 'updated'> {
+): Promise<{ id: string; created: boolean }> {
   const data = {
     title: draft.title,
     description: draft.description,
@@ -96,7 +96,7 @@ export async function upsertTargetRecruitJob(
       }),
     (id) => db.job.update({ where: { id }, data }),
   );
-  return result.created ? 'created' : 'updated';
+  return result;
 }
 
 export async function upsertTargetRecruitCandidate(
@@ -154,7 +154,7 @@ export async function upsertTargetRecruitCandidate(
   return result.created ? 'created' : 'updated';
 }
 
-export const TR_SYNC_PAGE_SIZE = 200;
+export const TR_SYNC_PAGE_SIZE = 400;
 
 export const TARGET_RECRUIT_SYNC_STEPS = [
   'accounts',

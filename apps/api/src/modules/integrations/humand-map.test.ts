@@ -54,6 +54,7 @@ describe('mapHumandUser', () => {
       jobTitle: 'Engineering Manager',
       seniority: 'Senior',
       isManager: false,
+      managerInternalId: null,
       employmentType: 'CONTRACT',
       status: 'ACTIVE',
       hireDate: '2020-04-20',
@@ -67,6 +68,25 @@ describe('mapHumandUser', () => {
 
   it('marks deleted Humand users terminated', () => {
     expect(mapHumandUser({ ...sampleUser, deleted: true })?.status).toBe('TERMINATED');
+  });
+
+  it('reads the Humand BOSS relationship as the reporting manager', () => {
+    const mapped = mapHumandUser({
+      ...sampleUser,
+      relationships: [
+        { name: 'REVIEWER', employeeInternalId: 'reviewer@distillery.com' },
+        { name: 'BOSS', employeeInternalId: 'boss@distillery.com' },
+      ],
+    });
+    expect(mapped?.managerInternalId).toBe('boss@distillery.com');
+  });
+
+  it('reads Boss field when relationships are missing', () => {
+    const mapped = mapHumandUser({
+      ...sampleUser,
+      fields: [...sampleUser.fields, { name: 'Boss', value: [{ email: 'jefe@distillery.com' }] }],
+    });
+    expect(mapped?.managerInternalId).toBe('jefe@distillery.com');
   });
 
   it('flags managers from Management Position', () => {

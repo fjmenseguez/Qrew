@@ -26,6 +26,7 @@ import {
   matchHolidayCalendarId,
   membershipStatusFromHumand,
   mergeHumandMembershipRoles,
+  parseStringMap,
   timeOffIsStale,
   type HumandTalentDraft,
 } from './humand-map.js';
@@ -314,6 +315,7 @@ export class IntegrationsService {
     try {
       const syncedEmails: string[] = [];
       if (runEmployees && cursorStep === 'employees') {
+        await this.resolveHumandManagers(organizationId, actor, settings);
         while (withinBudget()) {
           const batch = await client.getUsers(employeesPage, pageSize, search || undefined);
           usersFetched += batch.users.length;
@@ -324,7 +326,7 @@ export class IntegrationsService {
             }
             const draft = mapHumandUser(raw);
             if (!draft) continue;
-            await this.upsertHumandTalent(organizationId, actor, draft, calendars);
+            await this.upsertHumandTalent(organizationId, actor, draft, calendars, settings);
             usersUpserted += 1;
             syncedEmails.push(draft.employeeInternalId ?? draft.email);
           }
@@ -332,6 +334,7 @@ export class IntegrationsService {
             batch.users.length === 0 || employeesPage * pageSize >= batch.count || batch.users.length < pageSize;
           if (employeesDone) {
             if (withinBudget()) {
+              await this.resolveHumandManagers(organizationId, actor, settings);
               const orphans = await this.prisma.talentProfile.findMany({
                 where: { organizationId, deletedAt: null, userId: null },
                 select: { email: true, firstName: true, lastName: true, userId: true, status: true },
@@ -352,6 +355,7 @@ export class IntegrationsService {
             break;
           }
         }
+        await this.resolveHumandManagers(organizationId, actor, settings);
         if (search && usersFetched === 0) {
           skipped.push({ email: search, reason: 'No Humand users matched this search.' });
           if (search.includes('@')) {
@@ -602,35 +606,61 @@ export class IntegrationsService {
     let candidatesUpserted = 0;
     const unchangedSteps: string[] = [];
     let timedOut = false;
-    const [existingAccounts, existingProjects, existingJobs] = await Promise.all([
-      this.prisma.account.findMany({
+    const accountIds = new Map<string, string>();
+    const projectIds = new Map<string, string>();
+    const jobIds = new Map<string, string>();
+    let accountsLoaded = false;
+    let projectsLoaded = false;
+    let jobsLoaded = false;
+    const loadExternalIndex = async (
+      kind: 'accounts' | 'projects' | 'jobs',
+    ) => {
+      if (kind === 'accounts') {
+        if (accountsLoaded) {
+          return;
+        }
+        accountsLoaded = true;
+        const rows = await this.prisma.account.findMany({
+          where: { organizationId, externalId: { not: null }, deletedAt: null },
+          select: { id: true, externalId: true },
+        });
+        for (const row of rows) {
+          if (row.externalId) {
+            accountIds.set(row.externalId, row.id);
+          }
+        }
+        return;
+      }
+      if (kind === 'projects') {
+        if (projectsLoaded) {
+          return;
+        }
+        projectsLoaded = true;
+        const rows = await this.prisma.deliveryProject.findMany({
+          where: { organizationId, externalId: { not: null }, deletedAt: null },
+          select: { id: true, externalId: true },
+        });
+        for (const row of rows) {
+          if (row.externalId) {
+            projectIds.set(row.externalId, row.id);
+          }
+        }
+        return;
+      }
+      if (jobsLoaded) {
+        return;
+      }
+      jobsLoaded = true;
+      const rows = await this.prisma.job.findMany({
         where: { organizationId, externalId: { not: null }, deletedAt: null },
         select: { id: true, externalId: true },
-      }),
-      this.prisma.deliveryProject.findMany({
-        where: { organizationId, externalId: { not: null }, deletedAt: null },
-        select: { id: true, externalId: true },
-      }),
-      this.prisma.job.findMany({
-        where: { organizationId, externalId: { not: null }, deletedAt: null },
-        select: { id: true, externalId: true },
-      }),
-    ]);
-    const accountIds = new Map(
-      existingAccounts
-        .filter((row): row is { id: string; externalId: string } => Boolean(row.externalId))
-        .map((row) => [row.externalId, row.id]),
-    );
-    const projectIds = new Map(
-      existingProjects
-        .filter((row): row is { id: string; externalId: string } => Boolean(row.externalId))
-        .map((row) => [row.externalId, row.id]),
-    );
-    const jobIds = new Map(
-      existingJobs
-        .filter((row): row is { id: string; externalId: string } => Boolean(row.externalId))
-        .map((row) => [row.externalId, row.id]),
-    );
+      });
+      for (const row of rows) {
+        if (row.externalId) {
+          jobIds.set(row.externalId, row.id);
+        }
+      }
+    };
 
     const failStep = (externalId: string, error: unknown, fallback: string) => {
       skipped.push({
@@ -640,18 +670,6 @@ export class IntegrationsService {
     };
 
     const withinBudget = () => hasWorkBudget(deadline);
-    let describedSobjects: string[] = [];
-    if (withinBudget()) {
-      try {
-        describedSobjects = await client.listQueryableSobjects();
-      } catch (error) {
-        failStep(
-          'sobjects',
-          error,
-          'Could not list Salesforce sObjects. Check API access for the connected user.',
-        );
-      }
-    }
     const stepsToRun = parseTargetRecruitSteps(options.reset ? (options.steps ?? settings.trSyncSteps) : settings.trSyncSteps);
     settings.trSyncSteps = stepsToRun.join(',');
     let cursor: { step: TargetRecruitSyncStep; afterId: string; cycleDone?: boolean } = {
@@ -681,6 +699,27 @@ export class IntegrationsService {
           },
         },
       });
+    }
+    let describedSobjects: string[] = (settings.trQueryableSobjects ?? '')
+      .split(',')
+      .map((name) => name.trim())
+      .filter(Boolean);
+    const needSobjectCatalog =
+      describedSobjects.length === 0 ||
+      stepsToRun.some((step) => !settings[TR_SYNC_STEP_META[step].sobjectKey]);
+    if (needSobjectCatalog && withinBudget()) {
+      try {
+        describedSobjects = await client.listQueryableSobjects();
+        if (describedSobjects.length > 0) {
+          settings.trQueryableSobjects = describedSobjects.join(',');
+        }
+      } catch (error) {
+        failStep(
+          'sobjects',
+          error,
+          'Could not list Salesforce sObjects. Check API access for the connected user.',
+        );
+      }
     }
     let talentByEmail: Map<string, string> | null = null;
 
@@ -769,6 +808,7 @@ export class IntegrationsService {
           let lastId = cursor.afterId;
           try {
             if (step === 'jobs') {
+              await loadExternalIndex('accounts');
               const jobs = await fetchJobs(client, summary, deadline, cursor.afterId, describedSobjects);
               fetched = jobs.fetched;
               timedOut = timedOut || jobs.timedOut;
@@ -781,73 +821,68 @@ export class IntegrationsService {
                   reason: `Salesforce returned ${jobs.records.length} job(s) but none mapped (missing Id or Name/title).`,
                 });
               }
+              const byExternal = new Map<
+                string,
+                { recruiting?: (typeof recruitingJobs)[number]; delivery?: (typeof deliveryJobs)[number] }
+              >();
               for (const draft of recruitingJobs) {
-                if (!withinBudget()) {
-                  timedOut = true;
-                  lastId = draft.externalId;
-                  break;
-                }
-                try {
-                  const accountId = draft.accountExternalId
-                    ? accountIds.get(draft.accountExternalId) ?? null
-                    : null;
-                  await upsertTargetRecruitJob(
-                    this.prisma as never,
-                    organizationId,
-                    actor,
-                    draft,
-                    accountId,
-                  );
-                  const savedJob = await this.prisma.job.findFirst({
-                    where: { organizationId, externalId: draft.externalId, deletedAt: null },
-                    select: { id: true },
-                  });
-                  if (savedJob) {
-                    jobIds.set(draft.externalId, savedJob.id);
-                  }
-                } catch (error) {
-                  skipped.push({
-                    externalId: draft.externalId,
-                    reason: redactSecret(
-                      error instanceof Error ? error.message : 'Recruiting job upsert failed.',
-                      apiKey,
-                    ),
-                  });
-                }
-                lastId = draft.externalId;
+                byExternal.set(draft.externalId, { ...(byExternal.get(draft.externalId) ?? {}), recruiting: draft });
               }
               for (const draft of deliveryJobs) {
+                byExternal.set(draft.externalId, { ...(byExternal.get(draft.externalId) ?? {}), delivery: draft });
+              }
+              for (const [externalId, pair] of byExternal) {
                 if (!withinBudget()) {
                   timedOut = true;
-                  lastId = draft.externalId;
+                  lastId = externalId;
                   break;
                 }
-                try {
-                  const accountId = draft.accountExternalId
-                    ? accountIds.get(draft.accountExternalId) ?? null
-                    : null;
-                  const id = await upsertTargetRecruitDeliveryProject(
-                    this.prisma as never,
-                    organizationId,
-                    actor,
-                    draft,
-                    accountId,
-                  );
-                  projectIds.set(draft.externalId, id);
-                  jobsUpserted += 1;
-                } catch (error) {
-                  skipped.push({
-                    externalId: draft.externalId,
-                    reason: redactSecret(
-                      error instanceof Error ? error.message : 'Delivery project upsert failed.',
-                      apiKey,
-                    ),
-                  });
+                const accountExternalId =
+                  pair.recruiting?.accountExternalId ?? pair.delivery?.accountExternalId ?? null;
+                const accountId = accountExternalId ? accountIds.get(accountExternalId) ?? null : null;
+                const outcomes = await Promise.allSettled([
+                  pair.recruiting
+                    ? upsertTargetRecruitJob(
+                        this.prisma as never,
+                        organizationId,
+                        actor,
+                        pair.recruiting,
+                        accountId,
+                      ).then((saved) => {
+                        jobIds.set(pair.recruiting!.externalId, saved.id);
+                      })
+                    : Promise.resolve(),
+                  pair.delivery
+                    ? upsertTargetRecruitDeliveryProject(
+                        this.prisma as never,
+                        organizationId,
+                        actor,
+                        pair.delivery,
+                        accountId,
+                      ).then((id) => {
+                        projectIds.set(pair.delivery!.externalId, id);
+                        jobsUpserted += 1;
+                      })
+                    : Promise.resolve(),
+                ]);
+                for (const outcome of outcomes) {
+                  if (outcome.status === 'rejected') {
+                    skipped.push({
+                      externalId,
+                      reason: redactSecret(
+                        outcome.reason instanceof Error ? outcome.reason.message : 'Job upsert failed.',
+                        apiKey,
+                      ),
+                    });
+                  }
                 }
-                jobsFetched += 1;
-                lastId = draft.externalId;
+                if (pair.delivery) {
+                  jobsFetched += 1;
+                }
+                lastId = externalId;
               }
             } else if (step === 'applicants') {
+              await loadExternalIndex('jobs');
               const page = await fetchApplicants(
                 client,
                 summary,
@@ -934,6 +969,7 @@ export class IntegrationsService {
                 candidatesUpserted += 1;
               }
             } else if (step === 'allocations') {
+              await loadExternalIndex('projects');
               const emails = await loadTalentIndex();
               const reports = await fetchClosingReports(
                 client,
@@ -1003,6 +1039,7 @@ export class IntegrationsService {
                 }
               }
             } else if (step === 'hours') {
+              await loadExternalIndex('projects');
               const emails = await loadTalentIndex();
               const hours = await fetchTimesheetHours(
                 client,
@@ -1444,6 +1481,7 @@ export class IntegrationsService {
     actorUserId: string | null,
     draft: HumandTalentDraft,
     calendars: Array<{ id: string; name: string; countries: string[] }>,
+    settings?: Record<string, string>,
   ) {
     const holidayCalendarId = matchHolidayCalendarId(draft.holidayCalendarHint, draft.country, calendars);
     const hireDate = draft.hireDate ? new Date(`${draft.hireDate}T00:00:00.000Z`) : null;
@@ -1478,17 +1516,91 @@ export class IntegrationsService {
         where: { id: existing.id },
         data: directory,
       });
+    } else {
+      await this.prisma.talentProfile.create({
+        data: {
+          id: newId(),
+          organizationId,
+          email: draft.email,
+          createdBy: actorUserId,
+          ...(userId ? { userId } : {}),
+          ...directory,
+        },
+      });
+    }
+    if (settings) {
+      this.rememberHumandReportsTo(settings, draft);
+      await this.linkHumandManager(organizationId, draft.email, draft.managerInternalId, settings);
+    }
+  }
+
+  private rememberHumandReportsTo(settings: Record<string, string>, draft: HumandTalentDraft) {
+    const idToEmail = parseStringMap(settings.humandIdToEmail);
+    idToEmail[draft.email] = draft.email;
+    if (draft.employeeInternalId) {
+      idToEmail[draft.employeeInternalId] = draft.email;
+    }
+    if (draft.humandUserId != null) {
+      idToEmail[String(draft.humandUserId)] = draft.email;
+    }
+    settings.humandIdToEmail = JSON.stringify(idToEmail);
+    if (!draft.managerInternalId) {
       return;
     }
-    await this.prisma.talentProfile.create({
-      data: {
-        id: newId(),
-        organizationId,
-        email: draft.email,
-        createdBy: actorUserId,
-        ...(userId ? { userId } : {}),
-        ...directory,
-      },
+    const reportsTo = parseStringMap(settings.humandReportsTo);
+    reportsTo[draft.email] = draft.managerInternalId;
+    settings.humandReportsTo = JSON.stringify(reportsTo);
+  }
+
+  private async resolveHumandManagers(
+    organizationId: string,
+    _actorUserId: string | null,
+    settings: Record<string, string>,
+  ) {
+    const reportsTo = parseStringMap(settings.humandReportsTo);
+    for (const [email, bossId] of Object.entries(reportsTo)) {
+      await this.linkHumandManager(organizationId, email, bossId, settings);
+    }
+  }
+
+  private async linkHumandManager(
+    organizationId: string,
+    employeeEmail: string,
+    managerInternalId: string | null,
+    settings: Record<string, string>,
+  ) {
+    if (!managerInternalId) {
+      return;
+    }
+    const employee = employeeEmail.toLowerCase();
+    const bossKey = managerInternalId.toLowerCase();
+    if (employee === bossKey) {
+      return;
+    }
+    const idToEmail = parseStringMap(settings.humandIdToEmail);
+    const bossEmail = idToEmail[bossKey] ?? (bossKey.includes('@') ? bossKey : null);
+    if (!bossEmail || bossEmail === employee) {
+      return;
+    }
+    const managerUser = await this.prisma.user.findUnique({
+      where: { email: bossEmail },
+      select: { id: true },
+    });
+    const managerUserId =
+      managerUser?.id ??
+      (
+        await this.prisma.talentProfile.findFirst({
+          where: { organizationId, email: bossEmail, deletedAt: null, userId: { not: null } },
+          select: { userId: true },
+        })
+      )?.userId ??
+      null;
+    if (!managerUserId) {
+      return;
+    }
+    await this.prisma.talentProfile.updateMany({
+      where: { organizationId, email: employee, deletedAt: null },
+      data: { managerUserId },
     });
   }
 

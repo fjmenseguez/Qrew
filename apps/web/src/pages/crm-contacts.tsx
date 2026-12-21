@@ -13,6 +13,7 @@ export function CrmContactsPage() {
   const [rows, setRows] = useState<ContactRecord[] | null>(null);
   const [pagination, setPagination] = useState<Pagination | null>(null);
   const [accounts, setAccounts] = useState<AccountRecord[]>([]);
+  const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [creating, setCreating] = useState(false);
   const [q, setQ] = useState('');
@@ -21,6 +22,7 @@ export function CrmContactsPage() {
   const [form, setForm] = useState({ accountId: '', firstName: '', lastName: '', email: '', title: '' });
 
   async function load(nextPage = page, nextQ = q, nextAccount = accountId) {
+    setLoading(true);
     try {
       const [result, accountPage] = await Promise.all([
         api.listContacts({
@@ -39,6 +41,8 @@ export function CrmContactsPage() {
       setError(cause instanceof ApiClientError ? cause.message : 'Unable to load contacts.');
       setRows([]);
       setPagination(null);
+    } finally {
+      setLoading(false);
     }
   }
 
@@ -160,7 +164,7 @@ export function CrmContactsPage() {
         <div className="border-b border-border px-5 py-3 text-[14px] font-semibold">
           Contacts
         </div>
-        {!rows ? (
+        {loading || !rows ? (
           <TableSkeleton />
         ) : rows.length === 0 ? (
           <div className="px-5 py-10 text-center">

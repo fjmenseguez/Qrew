@@ -378,6 +378,14 @@ export interface Pagination {
   totalPages: number;
 }
 
+export type ListQueryParams = {
+  q?: string;
+  page?: string;
+  pageSize?: string;
+  sort?: string;
+  order?: string;
+} & Record<string, string | undefined>;
+
 export interface CandidateListItem {
   id: string;
   firstName: string;

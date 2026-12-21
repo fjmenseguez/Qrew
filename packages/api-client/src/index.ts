@@ -49,6 +49,7 @@ import type {
   OpportunityRecord,
   OpportunityStageRecord,
   OrganizationProfile,
+  ListQueryParams,
   Pagination,
   PerformanceCycleRecord,
   PerformanceReviewRecord,
@@ -202,7 +203,7 @@ export function createApiClient(baseUrl: string) {
         method: 'PATCH',
         body: JSON.stringify(patch),
       }),
-    members: (params: { q?: string; status?: string; page?: string; pageSize?: string } = {}) =>
+    members: (params: ListQueryParams = {}) =>
       requestEnvelope<MemberRecord[]>(`/organization/members${query(params)}`),
     invite: (email: string, roleKey: string) =>
       request<{ id: string; email: string; token?: string; expiresAt: string }>(
@@ -222,7 +223,7 @@ export function createApiClient(baseUrl: string) {
         body: JSON.stringify({ enabled }),
       }),
     audit: () => request<AuditRecord[]>('/organization/audit'),
-    listErrorLogs: (params: { q?: string; section?: string; page?: string; pageSize?: string } = {}) =>
+    listErrorLogs: (params: ListQueryParams = {}) =>
       requestEnvelope<ErrorLogRecord[]>(`/error-logs${query(params)}`),
     listApiKeys: () => request<ApiKeyRecord[]>('/organization/api-keys'),
     createApiKey: (body: { name: string; roleKey?: string; expiresAt?: string }) =>
@@ -233,7 +234,7 @@ export function createApiClient(baseUrl: string) {
     revokeApiKey: (id: string) =>
       request<ApiKeyRecord>(`/organization/api-keys/${id}`, { method: 'DELETE' }),
     recruitingPing: () => request<{ ok: boolean; module: string }>('/recruiting/ping'),
-    listCandidates: (params: { q?: string; status?: string; page?: string; pageSize?: string } = {}) =>
+    listCandidates: (params: ListQueryParams = {}) =>
       requestEnvelope<CandidateListItem[]>(`/recruiting/candidates${query(params)}`),
     createCandidate: (body: Record<string, unknown>) =>
       request<CandidateRecord>('/recruiting/candidates', {
@@ -329,7 +330,7 @@ export function createApiClient(baseUrl: string) {
         method: 'POST',
         body: JSON.stringify(body),
       }),
-    listJobs: (params: { q?: string; status?: string; accountId?: string; page?: string; pageSize?: string } = {}) =>
+    listJobs: (params: ListQueryParams = {}) =>
       requestEnvelope<JobListItem[]>(`/recruiting/jobs${query(params)}`),
     createJob: (body: Record<string, unknown>) =>
       request<JobRecord>('/recruiting/jobs', { method: 'POST', body: JSON.stringify(body) }),
@@ -417,7 +418,7 @@ export function createApiClient(baseUrl: string) {
         body: JSON.stringify({ stages }),
       }),
     forecast: () => request<ForecastRecord>('/crm/forecast'),
-    listAccounts: (params: { q?: string; status?: string; page?: string; pageSize?: string } = {}) =>
+    listAccounts: (params: ListQueryParams = {}) =>
       requestEnvelope<AccountRecord[]>(`/crm/accounts${query(params)}`),
     createAccount: (body: Record<string, unknown>) =>
       request<AccountRecord>('/crm/accounts', { method: 'POST', body: JSON.stringify(body) }),
@@ -426,7 +427,7 @@ export function createApiClient(baseUrl: string) {
     updateAccount: (id: string, body: Record<string, unknown>) =>
       request<AccountRecord>(`/crm/accounts/${id}`, { method: 'PATCH', body: JSON.stringify(body) }),
     archiveAccount: (id: string) => request<{ ok: boolean }>(`/crm/accounts/${id}`, { method: 'DELETE' }),
-    listContacts: (params: { q?: string; accountId?: string; page?: string; pageSize?: string } = {}) =>
+    listContacts: (params: ListQueryParams = {}) =>
       requestEnvelope<ContactRecord[]>(`/crm/contacts${query(params)}`),
     createContact: (body: Record<string, unknown>) =>
       request<ContactRecord>('/crm/contacts', { method: 'POST', body: JSON.stringify(body) }),
@@ -434,7 +435,7 @@ export function createApiClient(baseUrl: string) {
     updateContact: (id: string, body: Record<string, unknown>) =>
       request<ContactRecord>(`/crm/contacts/${id}`, { method: 'PATCH', body: JSON.stringify(body) }),
     archiveContact: (id: string) => request<{ ok: boolean }>(`/crm/contacts/${id}`, { method: 'DELETE' }),
-    listLeads: (params: { q?: string; status?: string; page?: string; pageSize?: string } = {}) =>
+    listLeads: (params: ListQueryParams = {}) =>
       requestEnvelope<LeadRecord[]>(`/crm/leads${query(params)}`),
     createLead: (body: Record<string, unknown>) =>
       request<LeadRecord>('/crm/leads', { method: 'POST', body: JSON.stringify(body) }),
@@ -448,13 +449,8 @@ export function createApiClient(baseUrl: string) {
         method: 'POST',
         body: JSON.stringify(body),
       }),
-    listOpportunities: (params: {
-      q?: string;
-      accountId?: string;
-      stageKey?: string;
-      page?: string;
-      pageSize?: string;
-    } = {}) => requestEnvelope<OpportunityRecord[]>(`/crm/opportunities${query(params)}`),
+    listOpportunities: (params: ListQueryParams = {}) =>
+      requestEnvelope<OpportunityRecord[]>(`/crm/opportunities${query(params)}`),
     createOpportunity: (body: Record<string, unknown>) =>
       request<OpportunityRecord>('/crm/opportunities', { method: 'POST', body: JSON.stringify(body) }),
     getOpportunity: (id: string) => request<OpportunityRecord>(`/crm/opportunities/${id}`),
@@ -475,17 +471,8 @@ export function createApiClient(baseUrl: string) {
     completeCrmActivity: (id: string) =>
       request<CrmActivityRecord>(`/crm/activities/${id}/complete`, { method: 'POST' }),
     talentSnapshot: () => request<TalentSnapshot>('/talent/snapshot'),
-    listTalent: (
-      params: {
-        q?: string;
-        status?: string;
-        department?: string;
-        employmentType?: string;
-        location?: string;
-        page?: string;
-        pageSize?: string;
-      } = {},
-    ) => requestEnvelope<TalentListItem[]>(`/talent/people${query(params)}`),
+    listTalent: (params: ListQueryParams = {}) =>
+      requestEnvelope<TalentListItem[]>(`/talent/people${query(params)}`),
     createTalent: (body: Record<string, unknown>) =>
       request<TalentRecord>('/talent/people', { method: 'POST', body: JSON.stringify(body) }),
     getTalent: (id: string) => request<TalentRecord>(`/talent/people/${id}`),
@@ -545,7 +532,7 @@ export function createApiClient(baseUrl: string) {
         body: JSON.stringify(body),
       }),
     staffingSnapshot: () => request<StaffingSnapshot>('/staffing/snapshot'),
-    listStaffingRequests: (params: { q?: string; status?: string; page?: string; pageSize?: string } = {}) =>
+    listStaffingRequests: (params: ListQueryParams = {}) =>
       requestEnvelope<StaffingRequestListItem[]>(`/staffing/requests${query(params)}`),
     createStaffingRequest: (body: Record<string, unknown>) =>
       request<StaffingRequestRecord>('/staffing/requests', { method: 'POST', body: JSON.stringify(body) }),
@@ -565,14 +552,7 @@ export function createApiClient(baseUrl: string) {
         method: 'DELETE',
       }),
     staffingMatches: (id: string) => request<StaffingMatchRecord[]>(`/staffing/requests/${id}/matches`),
-    listAllocations: (params: {
-      talentProfileId?: string;
-      requestId?: string;
-      q?: string;
-      status?: string;
-      page?: string;
-      pageSize?: string;
-    } = {}) =>
+    listAllocations: (params: ListQueryParams = {}) =>
       requestEnvelope<AllocationRecord[]>(`/staffing/allocations${query(params)}`),
     createAllocation: (body: Record<string, unknown>) =>
       request<AllocationRecord>('/staffing/allocations', { method: 'POST', body: JSON.stringify(body) }),
@@ -590,7 +570,7 @@ export function createApiClient(baseUrl: string) {
     staffingBench: () => request<BenchRecord[]>('/staffing/bench'),
     staffingForecast: () => request<StaffingForecastBucket[]>('/staffing/forecast'),
     deliverySnapshot: () => request<DeliverySnapshot>('/delivery/snapshot'),
-    listDeliveryProjects: (params: { q?: string; status?: string; page?: string; pageSize?: string } = {}) =>
+    listDeliveryProjects: (params: ListQueryParams = {}) =>
       requestEnvelope<DeliveryProjectListItem[]>(`/delivery/projects${query(params)}`),
     createDeliveryProject: (body: Record<string, unknown>) =>
       request<DeliveryProjectRecord>('/delivery/projects', { method: 'POST', body: JSON.stringify(body) }),
@@ -641,9 +621,8 @@ export function createApiClient(baseUrl: string) {
     timesheetSnapshot: () => request<TimesheetSnapshot>('/timesheets/snapshot'),
     timesheetHoursReport: (month?: string) =>
       request<TimesheetHoursReport>(`/timesheets/hours-report${query({ month })}`),
-    listTimesheets: (
-      params: { status?: string; talentProfileId?: string; q?: string; page?: string; pageSize?: string } = {},
-    ) => requestEnvelope<TimesheetListItem[]>(`/timesheets${query(params)}`),
+    listTimesheets: (params: ListQueryParams = {}) =>
+      requestEnvelope<TimesheetListItem[]>(`/timesheets${query(params)}`),
     createTimesheet: (body: Record<string, unknown>) =>
       request<TimesheetRecord>('/timesheets', { method: 'POST', body: JSON.stringify(body) }),
     getTimesheet: (id: string) => request<TimesheetRecord>(`/timesheets/${id}`),

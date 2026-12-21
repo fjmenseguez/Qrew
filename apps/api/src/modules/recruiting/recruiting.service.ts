@@ -11,7 +11,13 @@ import {
 } from '@qrew/types';
 import { conflict, notFound, validationError } from '../../common/app.exception.js';
 import { newId } from '../../common/ids.js';
-import { paginationMeta, parsePage } from '../../common/pagination.js';
+import {
+  columnClauses,
+  insensitiveContains,
+  orderByField,
+  paginationMeta,
+  parseListQuery,
+} from '../../common/pagination.js';
 import { PrismaService } from '../../infrastructure/prisma.service.js';
 import { AuditService } from '../audit/audit.service.js';
 import { sanitizeRichText } from './rich-text.js';
@@ -35,14 +41,22 @@ export class RecruitingService {
 
   async listCandidates(
     organizationId: string,
-    query: { q?: string; status?: string; page?: string; pageSize?: string },
+    query: Record<string, string | undefined>,
   ) {
-    const { page, pageSize, skip } = parsePage(query.page, query.pageSize);
+    const list = parseListQuery(query);
     const status = this.optionalEnum(
       query.status,
       ['ACTIVE', 'ARCHIVED'] as const,
       'status',
     ) as CandidateStatus | undefined;
+    const extras = columnClauses(list.columns, {
+      name: (value) => ({
+        OR: [{ firstName: insensitiveContains(value) }, { lastName: insensitiveContains(value) }],
+      }),
+      title: (value) => ({ currentTitle: insensitiveContains(value) }),
+      status: (value) =>
+        value === 'ACTIVE' || value === 'ARCHIVED' ? { status: value as CandidateStatus } : null,
+    });
     const where = {
       organizationId,
       deletedAt: null,
@@ -57,19 +71,26 @@ export class RecruitingService {
             ],
           }
         : {}),
+      ...(extras.length > 0 ? { AND: extras } : {}),
     };
+    const orderBy =
+      list.sort === 'name' && list.order
+        ? { lastName: list.order }
+        : list.sort === 'title' && list.order
+          ? { currentTitle: list.order }
+          : orderByField(list.sort, list.order, ['status', 'updatedAt'], { updatedAt: 'desc' });
     const [total, rows] = await this.prisma.$transaction([
       this.prisma.candidate.count({ where }),
       this.prisma.candidate.findMany({
         where,
-        orderBy: { updatedAt: 'desc' },
-        skip,
-        take: pageSize,
+        orderBy,
+        skip: list.skip,
+        take: list.pageSize,
       }),
     ]);
     return {
       data: rows.map((row) => this.toCandidateList(row)),
-      pagination: paginationMeta(page, pageSize, total),
+      pagination: paginationMeta(list.page, list.pageSize, total),
     };
   }
 
@@ -350,14 +371,30 @@ export class RecruitingService {
 
   async listJobs(
     organizationId: string,
-    query: { q?: string; status?: string; accountId?: string; page?: string; pageSize?: string },
+    query: Record<string, string | undefined>,
   ) {
-    const { page, pageSize, skip } = parsePage(query.page, query.pageSize);
+    const list = parseListQuery(query);
     const status = this.optionalEnum(
       query.status,
       ['DRAFT', 'OPEN', 'ON_HOLD', 'CLOSED'] as const,
       'status',
     ) as JobStatus | undefined;
+    const extras = columnClauses(list.columns, {
+      title: (value) => ({ title: insensitiveContains(value) }),
+      status: (value) =>
+        (['DRAFT', 'OPEN', 'ON_HOLD', 'CLOSED'] as string[]).includes(value)
+          ? { status: value as JobStatus }
+          : null,
+      visibility: (value) => {
+        const published = /pub/i.test(value);
+        const internal = /int|priv/i.test(value);
+        if (published === internal) {
+          return null;
+        }
+        return { isPublished: published };
+      },
+      location: (value) => ({ location: insensitiveContains(value) }),
+    });
     const where = {
       organizationId,
       deletedAt: null,
@@ -366,14 +403,25 @@ export class RecruitingService {
         ? { title: { contains: query.q.trim(), mode: 'insensitive' as const } }
         : {}),
       ...(query.accountId ? { accountId: query.accountId } : {}),
+      ...(extras.length > 0 ? { AND: extras } : {}),
     };
     const [total, rows] = await this.prisma.$transaction([
       this.prisma.job.count({ where }),
-      this.prisma.job.findMany({ where, orderBy: { updatedAt: 'desc' }, skip, take: pageSize }),
+      this.prisma.job.findMany({
+        where,
+        orderBy: orderByField(
+          list.sort === 'visibility' ? 'isPublished' : list.sort,
+          list.order,
+          ['title', 'status', 'isPublished', 'location', 'updatedAt'],
+          { updatedAt: 'desc' },
+        ),
+        skip: list.skip,
+        take: list.pageSize,
+      }),
     ]);
     return {
       data: rows.map((row) => this.toJobList(row)),
-      pagination: paginationMeta(page, pageSize, total),
+      pagination: paginationMeta(list.page, list.pageSize, total),
     };
   }
 

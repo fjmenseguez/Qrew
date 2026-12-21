@@ -19,7 +19,13 @@ import {
 } from '@qrew/types';
 import { conflict, featureNotEnabled, notFound, validationError } from '../../common/app.exception.js';
 import { newId } from '../../common/ids.js';
-import { paginationMeta, parsePage } from '../../common/pagination.js';
+import {
+  columnClauses,
+  insensitiveContains,
+  orderByField,
+  paginationMeta,
+  parseListQuery,
+} from '../../common/pagination.js';
 import { PrismaService } from '../../infrastructure/prisma.service.js';
 import { DomainEventService } from '../events/domain-event.service.js';
 import { normalizeCountryCode } from '../timesheets/holiday-country.js';
@@ -101,22 +107,22 @@ export class TalentService implements OnModuleInit {
   async listPeople(
     organizationId: string,
     actorUserId: string,
-    query: {
-      q?: string;
-      status?: string;
-      department?: string;
-      employmentType?: string;
-      location?: string;
-      page?: string;
-      pageSize?: string;
-    },
+    query: Record<string, string | undefined>,
   ) {
     await this.backfillMissingUsers(organizationId, actorUserId);
-    const { page, pageSize, skip } = parsePage(query.page, query.pageSize);
+    const list = parseListQuery(query);
     const status = this.optionalEnum(query.status, STATUSES, 'status');
     const employmentType = this.optionalEnum(query.employmentType, EMPLOYMENT, 'employmentType');
     const department = query.department?.trim();
     const location = query.location?.trim();
+    const extras = columnClauses(list.columns, {
+      name: (value) => ({
+        OR: [{ firstName: insensitiveContains(value) }, { lastName: insensitiveContains(value) }],
+      }),
+      title: (value) => ({ jobTitle: insensitiveContains(value) }),
+      department: (value) => ({ department: insensitiveContains(value) }),
+      status: (value) => ({ status: insensitiveContains(value) }),
+    });
     const where = {
       organizationId,
       deletedAt: null,
@@ -135,7 +141,14 @@ export class TalentService implements OnModuleInit {
             ],
           }
         : {}),
+      ...(extras.length > 0 ? { AND: extras } : {}),
     };
+    const orderBy =
+      list.sort === 'name' && list.order
+        ? { lastName: list.order }
+        : list.sort === 'title' && list.order
+          ? { jobTitle: list.order }
+          : orderByField(list.sort, list.order, ['department', 'status', 'updatedAt'], { lastName: 'asc' });
     const [total, rows] = await this.prisma.$transaction([
       this.prisma.talentProfile.count({ where }),
       this.prisma.talentProfile.findMany({
@@ -152,12 +165,15 @@ export class TalentService implements OnModuleInit {
           hireDate: true,
           updatedAt: true,
         },
-        orderBy: [{ lastName: 'asc' }, { firstName: 'asc' }],
-        skip,
-        take: pageSize,
+        orderBy,
+        skip: list.skip,
+        take: list.pageSize,
       }),
     ]);
-    return { data: rows.map((row) => this.toList(row)), pagination: paginationMeta(page, pageSize, total) };
+    return {
+      data: rows.map((row) => this.toList(row)),
+      pagination: paginationMeta(list.page, list.pageSize, total),
+    };
   }
 
   async getPerson(organizationId: string, id: string, viewerRoles?: string[]): Promise<TalentRecord> {

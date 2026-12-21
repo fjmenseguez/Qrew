@@ -28,14 +28,8 @@ export class StaffingController {
   @Get('requests')
   @RequirePermission(PERMISSIONS.STAFFING_READ)
   @ApiOperation({ summary: 'List staffing requests' })
-  listRequests(
-    @CurrentContext() context: RequestContext,
-    @Query('q') q?: string,
-    @Query('status') status?: string,
-    @Query('page') page?: string,
-    @Query('pageSize') pageSize?: string,
-  ) {
-    return this.staffing.listRequests(context.organizationId, { q, status, page, pageSize });
+  listRequests(@CurrentContext() context: RequestContext, @Query() query: Record<string, string>) {
+    return this.staffing.listRequests(context.organizationId, query);
   }
 
   @Post('requests')
@@ -120,25 +114,8 @@ export class StaffingController {
   @Get('allocations')
   @RequirePermission(PERMISSIONS.STAFFING_READ)
   @ApiOperation({ summary: 'List allocations' })
-  async listAllocations(
-    @CurrentContext() context: RequestContext,
-    @Query('talentProfileId') talentProfileId?: string,
-    @Query('requestId') requestId?: string,
-    @Query('projectId') projectId?: string,
-    @Query('q') q?: string,
-    @Query('status') status?: string,
-    @Query('page') page?: string,
-    @Query('pageSize') pageSize?: string,
-  ) {
-    return this.staffing.listAllocations(context.organizationId, context.modules, {
-      talentProfileId,
-      requestId,
-      projectId,
-      q,
-      status,
-      page,
-      pageSize,
-    });
+  async listAllocations(@CurrentContext() context: RequestContext, @Query() query: Record<string, string>) {
+    return this.staffing.listAllocations(context.organizationId, context.modules, query);
   }
 
   @Post('allocations')

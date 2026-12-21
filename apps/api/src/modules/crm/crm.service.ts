@@ -17,7 +17,13 @@ import {
 } from '@qrew/types';
 import { forbidden, notFound, validationError } from '../../common/app.exception.js';
 import { newId } from '../../common/ids.js';
-import { paginationMeta, parsePage } from '../../common/pagination.js';
+import {
+  columnClauses,
+  insensitiveContains,
+  orderByField,
+  paginationMeta,
+  parseListQuery,
+} from '../../common/pagination.js';
 import { PrismaService } from '../../infrastructure/prisma.service.js';
 import { DomainEventService } from '../events/domain-event.service.js';
 
@@ -130,10 +136,15 @@ export class CrmService {
 
   async listAccounts(
     organizationId: string,
-    query: { q?: string; status?: string; page?: string; pageSize?: string },
+    query: Record<string, string | undefined>,
   ) {
-    const { page, pageSize, skip } = parsePage(query.page, query.pageSize);
+    const list = parseListQuery(query);
     const status = this.optionalEnum(query.status, ACCOUNT_STATUSES, 'status');
+    const extras = columnClauses(list.columns, {
+      name: (value) => ({ name: insensitiveContains(value) }),
+      industry: (value) => ({ industry: insensitiveContains(value) }),
+      status: (value) => (ACCOUNT_STATUSES.includes(value as (typeof ACCOUNT_STATUSES)[number]) ? { status: value } : null),
+    });
     const where = {
       organizationId,
       deletedAt: null,
@@ -146,12 +157,23 @@ export class CrmService {
             ],
           }
         : {}),
+      ...(extras.length > 0 ? { AND: extras } : {}),
     };
     const [total, rows] = await this.prisma.$transaction([
       this.prisma.account.count({ where }),
-      this.prisma.account.findMany({ where, orderBy: { updatedAt: 'desc' }, skip, take: pageSize }),
+      this.prisma.account.findMany({
+        where,
+        orderBy: orderByField(list.sort, list.order, ['name', 'industry', 'status', 'updatedAt'], {
+          updatedAt: 'desc',
+        }),
+        skip: list.skip,
+        take: list.pageSize,
+      }),
     ]);
-    return { data: rows.map((row) => this.toAccount(row)), pagination: paginationMeta(page, pageSize, total) };
+    return {
+      data: rows.map((row) => this.toAccount(row)),
+      pagination: paginationMeta(list.page, list.pageSize, total),
+    };
   }
 
   async getAccount(organizationId: string, id: string): Promise<AccountRecord> {
@@ -461,9 +483,16 @@ export class CrmService {
 
   async listContacts(
     organizationId: string,
-    query: { q?: string; accountId?: string; page?: string; pageSize?: string },
+    query: Record<string, string | undefined>,
   ) {
-    const { page, pageSize, skip } = parsePage(query.page, query.pageSize);
+    const list = parseListQuery(query);
+    const extras = columnClauses(list.columns, {
+      name: (value) => ({
+        OR: [{ firstName: insensitiveContains(value) }, { lastName: insensitiveContains(value) }],
+      }),
+      account: (value) => ({ account: { name: insensitiveContains(value) } }),
+      title: (value) => ({ title: insensitiveContains(value) }),
+    });
     const where = {
       organizationId,
       deletedAt: null,
@@ -477,18 +506,28 @@ export class CrmService {
             ],
           }
         : {}),
+      ...(extras.length > 0 ? { AND: extras } : {}),
     };
+    const orderBy =
+      list.sort === 'account' && list.order
+        ? { account: { name: list.order } }
+        : list.sort === 'name' && list.order
+          ? { lastName: list.order }
+          : orderByField(list.sort, list.order, ['title', 'email', 'updatedAt'], { updatedAt: 'desc' });
     const [total, rows] = await this.prisma.$transaction([
       this.prisma.contact.count({ where }),
       this.prisma.contact.findMany({
         where,
         include: { account: true },
-        orderBy: { updatedAt: 'desc' },
-        skip,
-        take: pageSize,
+        orderBy,
+        skip: list.skip,
+        take: list.pageSize,
       }),
     ]);
-    return { data: rows.map((row) => this.toContact(row)), pagination: paginationMeta(page, pageSize, total) };
+    return {
+      data: rows.map((row) => this.toContact(row)),
+      pagination: paginationMeta(list.page, list.pageSize, total),
+    };
   }
 
   async getContact(organizationId: string, id: string): Promise<ContactRecord> {
@@ -554,10 +593,18 @@ export class CrmService {
 
   async listLeads(
     organizationId: string,
-    query: { q?: string; status?: string; page?: string; pageSize?: string },
+    query: Record<string, string | undefined>,
   ) {
-    const { page, pageSize, skip } = parsePage(query.page, query.pageSize);
+    const list = parseListQuery(query);
     const status = this.optionalEnum(query.status, LEAD_STATUS_LIST, 'status');
+    const extras = columnClauses(list.columns, {
+      name: (value) => ({
+        OR: [{ firstName: insensitiveContains(value) }, { lastName: insensitiveContains(value) }],
+      }),
+      company: (value) => ({ companyName: insensitiveContains(value) }),
+      status: (value) =>
+        LEAD_STATUS_LIST.includes(value as (typeof LEAD_STATUS_LIST)[number]) ? { status: value } : null,
+    });
     const where = {
       organizationId,
       deletedAt: null,
@@ -572,12 +619,27 @@ export class CrmService {
             ],
           }
         : {}),
+      ...(extras.length > 0 ? { AND: extras } : {}),
     };
+    const orderBy =
+      list.sort === 'name' && list.order
+        ? { lastName: list.order }
+        : list.sort === 'company' && list.order
+          ? { companyName: list.order }
+          : orderByField(list.sort, list.order, ['status', 'updatedAt'], { updatedAt: 'desc' });
     const [total, rows] = await this.prisma.$transaction([
       this.prisma.lead.count({ where }),
-      this.prisma.lead.findMany({ where, orderBy: { updatedAt: 'desc' }, skip, take: pageSize }),
+      this.prisma.lead.findMany({
+        where,
+        orderBy,
+        skip: list.skip,
+        take: list.pageSize,
+      }),
     ]);
-    return { data: rows.map((row) => this.toLead(row)), pagination: paginationMeta(page, pageSize, total) };
+    return {
+      data: rows.map((row) => this.toLead(row)),
+      pagination: paginationMeta(list.page, list.pageSize, total),
+    };
   }
 
   async getLead(organizationId: string, id: string): Promise<LeadRecord> {
@@ -753,10 +815,19 @@ export class CrmService {
   async listOpportunities(
     organizationId: string,
     permissions: string[],
-    query: { q?: string; accountId?: string; stageKey?: string; page?: string; pageSize?: string },
+    query: Record<string, string | undefined>,
   ) {
     await this.ensurePipeline(organizationId);
-    const { page, pageSize, skip } = parsePage(query.page, query.pageSize);
+    const list = parseListQuery(query);
+    const extras = columnClauses(list.columns, {
+      name: (value) => ({ name: insensitiveContains(value) }),
+      account: (value) => ({ account: { name: insensitiveContains(value) } }),
+      amount: (value) => {
+        const parsed = Number(value);
+        return Number.isFinite(parsed) ? { amount: { equals: parsed } } : null;
+      },
+      stage: (value) => ({ stageKey: insensitiveContains(value) }),
+    });
     const where = {
       organizationId,
       deletedAt: null,
@@ -770,20 +841,27 @@ export class CrmService {
             ],
           }
         : {}),
+      ...(extras.length > 0 ? { AND: extras } : {}),
     };
+    const orderBy =
+      list.sort === 'account' && list.order
+        ? { account: { name: list.order } }
+        : list.sort === 'stage' && list.order
+          ? { stageKey: list.order }
+          : orderByField(list.sort, list.order, ['name', 'amount', 'updatedAt'], { updatedAt: 'desc' });
     const [total, rows] = await this.prisma.$transaction([
       this.prisma.opportunity.count({ where }),
       this.prisma.opportunity.findMany({
         where,
         include: opportunityInclude,
-        orderBy: { updatedAt: 'desc' },
-        skip,
-        take: pageSize,
+        orderBy,
+        skip: list.skip,
+        take: list.pageSize,
       }),
     ]);
     return {
       data: rows.map((row) => this.toOpportunity(row, permissions)),
-      pagination: paginationMeta(page, pageSize, total),
+      pagination: paginationMeta(list.page, list.pageSize, total),
     };
   }
 

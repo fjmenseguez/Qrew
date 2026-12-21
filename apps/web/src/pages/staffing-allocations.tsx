@@ -12,12 +12,14 @@ const PAGE_SIZE = 25;
 export function StaffingAllocationsPage() {
   const [rows, setRows] = useState<AllocationRecord[] | null>(null);
   const [pagination, setPagination] = useState<Pagination | null>(null);
+  const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [q, setQ] = useState('');
   const [status, setStatus] = useState('');
   const [page, setPage] = useState(1);
 
   async function load(nextPage = page, nextQ = q, nextStatus = status) {
+    setLoading(true);
     try {
       const result = await api.listAllocations({
         q: nextQ || undefined,
@@ -32,6 +34,8 @@ export function StaffingAllocationsPage() {
       setError(cause instanceof ApiClientError ? cause.message : 'Unable to load allocations.');
       setRows([]);
       setPagination(null);
+    } finally {
+      setLoading(false);
     }
   }
 
@@ -81,7 +85,7 @@ export function StaffingAllocationsPage() {
       {error ? <p className="mt-3 text-[13px] text-danger">{error}</p> : null}
       <article className="mt-4 rounded-[16px] border border-border bg-surface">
         <div className="border-b border-border px-5 py-3 text-[14px] font-semibold">Allocations</div>
-        {!rows ? (
+        {loading || !rows ? (
           <TableSkeleton />
         ) : rows.length === 0 ? (
           <p className="px-5 py-10 text-center text-[13px] text-fg-secondary">

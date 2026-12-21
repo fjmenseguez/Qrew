@@ -93,25 +93,8 @@ export class TalentController {
 
   @Get('people')
   @RequirePermission(PERMISSIONS.TALENT_READ)
-  listPeople(
-    @CurrentContext() context: RequestContext,
-    @Query('q') q?: string,
-    @Query('status') status?: string,
-    @Query('department') department?: string,
-    @Query('employmentType') employmentType?: string,
-    @Query('location') location?: string,
-    @Query('page') page?: string,
-    @Query('pageSize') pageSize?: string,
-  ) {
-    return this.talent.listPeople(context.organizationId, context.userId, {
-      q,
-      status,
-      department,
-      employmentType,
-      location,
-      page,
-      pageSize,
-    });
+  listPeople(@CurrentContext() context: RequestContext, @Query() query: Record<string, string>) {
+    return this.talent.listPeople(context.organizationId, context.userId, query);
   }
 
   @Post('people')

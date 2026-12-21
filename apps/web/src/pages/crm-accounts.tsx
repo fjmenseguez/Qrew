@@ -1,32 +1,29 @@
-import { FormEvent, useEffect, useState } from 'react';
-import { TableSkeleton } from '../components/page-skeleton.js';
+import { FormEvent, useCallback, useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import type { AccountRecord, Pagination } from '@qrew/types';
 import { ApiClientError } from '@qrew/api-client';
 import { Button } from '@qrew/ui';
 import { api } from '../lib/api.js';
-import { ListPager } from '../components/list-pager.js';
-
-const PAGE_SIZE = 25;
+import { DataTable } from '../components/data-table.js';
+import { emptyGrid, toListParams, type GridState } from '../lib/grid-query.js';
 
 export function CrmAccountsPage() {
   const [rows, setRows] = useState<AccountRecord[] | null>(null);
   const [pagination, setPagination] = useState<Pagination | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [loading, setLoading] = useState(true);
   const [creating, setCreating] = useState(false);
   const [q, setQ] = useState('');
   const [status, setStatus] = useState('');
-  const [page, setPage] = useState(1);
+  const [grid, setGrid] = useState<GridState>(emptyGrid);
   const [form, setForm] = useState({ name: '', industry: '', country: '' });
 
-  async function load(nextPage = page, nextQ = q, nextStatus = status) {
+  const load = useCallback(async (nextGrid: GridState, nextQ: string, nextStatus: string) => {
+    setLoading(true);
     try {
-      const result = await api.listAccounts({
-        q: nextQ || undefined,
-        status: nextStatus || undefined,
-        page: String(nextPage),
-        pageSize: String(PAGE_SIZE),
-      });
+      const result = await api.listAccounts(
+        toListParams(nextGrid, { q: nextQ || undefined, status: nextStatus || undefined }),
+      );
       setRows(result.data);
       setPagination(result.pagination ?? null);
       setError(null);
@@ -34,13 +31,16 @@ export function CrmAccountsPage() {
       setError(cause instanceof ApiClientError ? cause.message : 'Unable to load accounts.');
       setRows([]);
       setPagination(null);
+    } finally {
+      setLoading(false);
     }
-  }
+  }, []);
 
   useEffect(() => {
-    void load();
+    void load(grid, q, status);
+    // q/status apply from the FILTERS row; grid covers sort, column filters, and page.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  }, [grid, load]);
 
   async function onCreate(event: FormEvent) {
     event.preventDefault();
@@ -48,7 +48,7 @@ export function CrmAccountsPage() {
       await api.createAccount(form);
       setForm({ name: '', industry: '', country: '' });
       setCreating(false);
-      await load();
+      await load(grid, q, status);
     } catch (cause) {
       setError(cause instanceof ApiClientError ? cause.message : 'Unable to create account.');
     }
@@ -70,8 +70,7 @@ export function CrmAccountsPage() {
           onChange={(event) => setQ(event.target.value)}
           onKeyDown={(event) => {
             if (event.key === 'Enter') {
-              setPage(1);
-              void load(1, q, status);
+              setGrid((current) => ({ ...current, page: 1 }));
             }
           }}
           placeholder="Search name, industry…"
@@ -90,8 +89,8 @@ export function CrmAccountsPage() {
         <Button
           variant="secondary"
           onClick={() => {
-            setPage(1);
-            void load(1, q, status);
+            setGrid((current) => ({ ...current, page: 1 }));
+            void load({ ...grid, page: 1 }, q, status);
           }}
         >
           Apply
@@ -129,49 +128,40 @@ export function CrmAccountsPage() {
       ) : null}
       <article className="mt-4 rounded-[16px] border border-border bg-surface">
         <div className="border-b border-border px-5 py-3 text-[14px] font-semibold">Accounts</div>
-        {!rows ? (
-          <TableSkeleton />
-        ) : rows.length === 0 ? (
-          <div className="px-5 py-10 text-center">
-            <p className="text-[13px] text-fg-secondary">No accounts yet.</p>
-            <Button className="mt-3" onClick={() => setCreating(true)}>
-              + Add account
-            </Button>
-          </div>
-        ) : (
-          <table className="w-full text-left text-[13px]">
-            <thead>
-              <tr className="text-[12px] font-medium text-fg-secondary">
-                <th className="px-5 py-2">Name</th>
-                <th className="px-5 py-2">Industry</th>
-                <th className="px-5 py-2">Status</th>
-              </tr>
-            </thead>
-            <tbody>
-              {rows.map((row) => (
-                <tr key={row.id} className="border-t border-border">
-                  <td className="px-5 py-3">
-                    <Link to={`/crm/accounts/${row.id}`} className="font-medium">
-                      {row.name}
-                    </Link>
-                  </td>
-                  <td className="px-5 py-3 text-fg-secondary">{row.industry ?? '—'}</td>
-                  <td className="px-5 py-3 text-fg-muted">{row.status}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        )}
-        {rows && rows.length > 0 ? (
-          <ListPager
-            pagination={pagination}
-            noun="accounts"
-            onPage={(next) => {
-              setPage(next);
-              void load(next, q, status);
-            }}
-          />
-        ) : null}
+        <DataTable
+          columns={[
+            {
+              key: 'name',
+              header: 'Name',
+              render: (row) => (
+                <Link to={`/crm/accounts/${row.id}`} className="font-medium">
+                  {row.name}
+                </Link>
+              ),
+            },
+            {
+              key: 'industry',
+              header: 'Industry',
+              render: (row) => <span className="text-fg-secondary">{row.industry ?? '—'}</span>,
+            },
+            {
+              key: 'status',
+              header: 'Status',
+              render: (row) => <span className="text-fg-muted">{row.status}</span>,
+            },
+          ]}
+          rows={rows}
+          loading={loading}
+          pagination={pagination}
+          grid={grid}
+          noun="accounts"
+          empty="No accounts yet."
+          emptyAction={
+            <Button onClick={() => setCreating(true)}>+ Add account</Button>
+          }
+          rowKey={(row) => row.id}
+          onGridChange={setGrid}
+        />
       </article>
     </div>
   );

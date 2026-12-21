@@ -40,14 +40,8 @@ export class CrmController {
 
   @Get('accounts')
   @RequirePermission(PERMISSIONS.ACCOUNTS_READ)
-  listAccounts(
-    @CurrentContext() context: RequestContext,
-    @Query('q') q?: string,
-    @Query('status') status?: string,
-    @Query('page') page?: string,
-    @Query('pageSize') pageSize?: string,
-  ) {
-    return this.crm.listAccounts(context.organizationId, { q, status, page, pageSize });
+  listAccounts(@CurrentContext() context: RequestContext, @Query() query: Record<string, string>) {
+    return this.crm.listAccounts(context.organizationId, query);
   }
 
   @Post('accounts')
@@ -93,14 +87,8 @@ export class CrmController {
 
   @Get('contacts')
   @RequirePermission(PERMISSIONS.CONTACTS_READ)
-  listContacts(
-    @CurrentContext() context: RequestContext,
-    @Query('q') q?: string,
-    @Query('accountId') accountId?: string,
-    @Query('page') page?: string,
-    @Query('pageSize') pageSize?: string,
-  ) {
-    return this.crm.listContacts(context.organizationId, { q, accountId, page, pageSize });
+  listContacts(@CurrentContext() context: RequestContext, @Query() query: Record<string, string>) {
+    return this.crm.listContacts(context.organizationId, query);
   }
 
   @Post('contacts')
@@ -133,14 +121,8 @@ export class CrmController {
 
   @Get('leads')
   @RequirePermission(PERMISSIONS.LEADS_READ)
-  listLeads(
-    @CurrentContext() context: RequestContext,
-    @Query('q') q?: string,
-    @Query('status') status?: string,
-    @Query('page') page?: string,
-    @Query('pageSize') pageSize?: string,
-  ) {
-    return this.crm.listLeads(context.organizationId, { q, status, page, pageSize });
+  listLeads(@CurrentContext() context: RequestContext, @Query() query: Record<string, string>) {
+    return this.crm.listLeads(context.organizationId, query);
   }
 
   @Post('leads')
@@ -195,21 +177,8 @@ export class CrmController {
 
   @Get('opportunities')
   @RequirePermission(PERMISSIONS.OPPORTUNITIES_READ)
-  async listOpportunities(
-    @CurrentContext() context: RequestContext,
-    @Query('q') q?: string,
-    @Query('accountId') accountId?: string,
-    @Query('stageKey') stageKey?: string,
-    @Query('page') page?: string,
-    @Query('pageSize') pageSize?: string,
-  ) {
-    return this.crm.listOpportunities(context.organizationId, context.permissions, {
-      q,
-      accountId,
-      stageKey,
-      page,
-      pageSize,
-    });
+  async listOpportunities(@CurrentContext() context: RequestContext, @Query() query: Record<string, string>) {
+    return this.crm.listOpportunities(context.organizationId, context.permissions, query);
   }
 
   @Post('opportunities')

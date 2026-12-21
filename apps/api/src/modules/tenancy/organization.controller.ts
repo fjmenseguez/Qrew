@@ -46,14 +46,8 @@ export class OrganizationController {
 
   @Get('members')
   @RequirePermission(PERMISSIONS.MEMBERSHIP_READ)
-  async members(
-    @CurrentContext() context: RequestContext,
-    @Query('q') q?: string,
-    @Query('status') status?: string,
-    @Query('page') page?: string,
-    @Query('pageSize') pageSize?: string,
-  ) {
-    return this.memberships.list(context.organizationId, { q, status, page, pageSize });
+  async members(@CurrentContext() context: RequestContext, @Query() query: Record<string, string>) {
+    return this.memberships.list(context.organizationId, query);
   }
 
   @Get('members/:id')

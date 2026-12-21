@@ -20,7 +20,13 @@ import {
 import type { Prisma } from '@qrew/database';
 import { conflict, featureNotEnabled, forbidden, notFound, validationError } from '../../common/app.exception.js';
 import { newId } from '../../common/ids.js';
-import { paginationMeta, parsePage } from '../../common/pagination.js';
+import {
+  columnClauses,
+  insensitiveContains,
+  orderByField,
+  paginationMeta,
+  parseListQuery,
+} from '../../common/pagination.js';
 import type { RequestContext } from '../../common/request-context.js';
 import { PrismaService } from '../../infrastructure/prisma.service.js';
 import { DomainEventService } from '../events/domain-event.service.js';
@@ -1125,18 +1131,28 @@ export class TimesheetService {
 
   async list(
     context: RequestContext,
-    query: { status?: string; talentProfileId?: string; q?: string; page?: string; pageSize?: string },
+    query: Record<string, string | undefined>,
   ) {
-    const { page, pageSize, skip } = parsePage(query.page, query.pageSize);
+    const list = parseListQuery(query);
     let scopedTalentId = query.talentProfileId;
     if (this.isEmployeeOnlyRead(context)) {
       const ownId = await this.resolveOwnTalentProfileId(context.organizationId, context.userId, false);
       if (!ownId) {
-        return { data: [], pagination: paginationMeta(page, pageSize, 0) };
+        return { data: [], pagination: paginationMeta(list.page, list.pageSize, 0) };
       }
       scopedTalentId = ownId;
     }
     const q = query.q?.trim();
+    const extras = columnClauses(list.columns, {
+      person: (value) => ({
+        OR: [
+          { talent: { firstName: insensitiveContains(value) } },
+          { talent: { lastName: insensitiveContains(value) } },
+        ],
+      }),
+      status: (value) =>
+        STATUSES.includes(value as (typeof STATUSES)[number]) ? { status: value } : null,
+    });
     const where = {
       organizationId: context.organizationId,
       ...(query.status ? { status: this.requireEnum(query.status, STATUSES, 'status') } : {}),
@@ -1150,7 +1166,14 @@ export class TimesheetService {
             ],
           }
         : {}),
+      ...(extras.length > 0 ? { AND: extras } : {}),
     };
+    const orderBy =
+      list.sort === 'person' && list.order
+        ? { talent: { lastName: list.order } }
+        : list.sort === 'period' && list.order
+          ? { periodStart: list.order }
+          : orderByField(list.sort, list.order, ['status', 'periodStart', 'updatedAt'], { periodStart: 'desc' });
     const [total, rows] = await this.prisma.$transaction([
       this.prisma.timesheet.count({ where }),
       this.prisma.timesheet.findMany({
@@ -1164,9 +1187,9 @@ export class TimesheetService {
           updatedAt: true,
           talent: { select: { firstName: true, lastName: true } },
         },
-        orderBy: { periodStart: 'desc' },
-        skip,
-        take: pageSize,
+        orderBy,
+        skip: list.skip,
+        take: list.pageSize,
       }),
     ]);
     const sums =
@@ -1180,7 +1203,7 @@ export class TimesheetService {
     const minutesBySheet = new Map(sums.map((row) => [row.timesheetId, row._sum?.minutes ?? 0]));
     return {
       data: rows.map((row) => this.toList(row, minutesBySheet.get(row.id) ?? 0)),
-      pagination: paginationMeta(page, pageSize, total),
+      pagination: paginationMeta(list.page, list.pageSize, total),
     };
   }
 

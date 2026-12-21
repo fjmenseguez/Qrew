@@ -4,7 +4,12 @@ import type { MembershipStatus, Prisma } from '@qrew/database';
 import { PrismaService } from '../../infrastructure/prisma.service.js';
 import { AuditService } from '../audit/audit.service.js';
 import { validationError } from '../../common/app.exception.js';
-import { paginationMeta, parsePage } from '../../common/pagination.js';
+import {
+  columnClauses,
+  insensitiveContains,
+  paginationMeta,
+  parseListQuery,
+} from '../../common/pagination.js';
 import { sortRoleKeys } from './membership-roles.js';
 
 const ASSIGNABLE_ROLE_KEYS = new Set<string>(Object.values(ROLE_KEYS));
@@ -18,12 +23,19 @@ export class MembershipService {
 
   async list(
     organizationId: string,
-    query: { q?: string; status?: string; page?: string; pageSize?: string } = {},
+    query: Record<string, string | undefined> = {},
   ) {
-    const { page, pageSize, skip } = parsePage(query.page, query.pageSize);
+    const list = parseListQuery(query);
     const q = query.q?.trim();
     const status: MembershipStatus | undefined =
       query.status === 'ACTIVE' || query.status === 'DISABLED' ? query.status : undefined;
+    const extras = columnClauses(list.columns, {
+      name: (value) => ({ user: { name: insensitiveContains(value) } }),
+      email: (value) => ({ user: { email: insensitiveContains(value) } }),
+      status: (value) =>
+        value === 'ACTIVE' || value === 'DISABLED' ? { status: value as MembershipStatus } : null,
+      joinedAt: (value) => ({ createdAt: { gte: new Date(value) } }),
+    });
     const where: Prisma.MembershipWhereInput = {
       organizationId,
       ...(status ? { status } : {}),
@@ -35,7 +47,18 @@ export class MembershipService {
             ],
           }
         : {}),
+      ...(extras.length > 0 ? { AND: extras } : {}),
     };
+    const orderBy =
+      list.sort === 'name' && list.order
+        ? { user: { name: list.order } }
+        : list.sort === 'email' && list.order
+          ? { user: { email: list.order } }
+          : list.sort === 'status' && list.order
+            ? { status: list.order }
+            : list.sort === 'joinedAt' && list.order
+              ? { createdAt: list.order }
+              : { createdAt: 'asc' as const };
     const [total, rows] = await this.prisma.$transaction([
       this.prisma.membership.count({ where }),
       this.prisma.membership.findMany({
@@ -44,9 +67,9 @@ export class MembershipService {
           user: true,
           roles: { include: { role: true } },
         },
-        orderBy: { createdAt: 'asc' },
-        skip,
-        take: pageSize,
+        orderBy,
+        skip: list.skip,
+        take: list.pageSize,
       }),
     ]);
 
@@ -60,7 +83,7 @@ export class MembershipService {
         roles: sortRoleKeys(row.roles.map((item) => item.role.key)),
         joinedAt: row.createdAt.toISOString(),
       })),
-      pagination: paginationMeta(page, pageSize, total),
+      pagination: paginationMeta(list.page, list.pageSize, total),
     };
   }
 

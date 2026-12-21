@@ -15,7 +15,13 @@ import {
 } from '@qrew/types';
 import { conflict, featureNotEnabled, forbidden, moduleNotEnabled, notFound, validationError } from '../../common/app.exception.js';
 import { newId } from '../../common/ids.js';
-import { paginationMeta, parsePage } from '../../common/pagination.js';
+import {
+  columnClauses,
+  insensitiveContains,
+  orderByField,
+  paginationMeta,
+  parseListQuery,
+} from '../../common/pagination.js';
 import { PrismaService } from '../../infrastructure/prisma.service.js';
 import { DomainEventService } from '../events/domain-event.service.js';
 
@@ -51,21 +57,40 @@ export class StaffingService {
 
   async listRequests(
     organizationId: string,
-    query: { q?: string; status?: string; page?: string; pageSize?: string },
+    query: Record<string, string | undefined>,
   ) {
-    const { page, pageSize, skip } = parsePage(query.page, query.pageSize);
+    const list = parseListQuery(query);
     const status = this.optionalEnum(query.status, REQUEST_STATUSES, 'status');
+    const extras = columnClauses(list.columns, {
+      title: (value) => ({ title: insensitiveContains(value) }),
+      status: (value) =>
+        REQUEST_STATUSES.includes(value as (typeof REQUEST_STATUSES)[number]) ? { status: value } : null,
+      start: (value) => ({ startDate: { gte: new Date(value) } }),
+    });
     const where = {
       organizationId,
       deletedAt: null,
       ...(status ? { status } : {}),
       ...(query.q?.trim() ? { title: { contains: query.q.trim(), mode: 'insensitive' as const } } : {}),
+      ...(extras.length > 0 ? { AND: extras } : {}),
     };
+    const orderBy =
+      list.sort === 'start' && list.order
+        ? { startDate: list.order }
+        : orderByField(list.sort, list.order, ['title', 'status', 'updatedAt'], { updatedAt: 'desc' });
     const [total, rows] = await this.prisma.$transaction([
       this.prisma.staffingRequest.count({ where }),
-      this.prisma.staffingRequest.findMany({ where, orderBy: { updatedAt: 'desc' }, skip, take: pageSize }),
+      this.prisma.staffingRequest.findMany({
+        where,
+        orderBy,
+        skip: list.skip,
+        take: list.pageSize,
+      }),
     ]);
-    return { data: rows.map((row) => this.toRequestList(row)), pagination: paginationMeta(page, pageSize, total) };
+    return {
+      data: rows.map((row) => this.toRequestList(row)),
+      pagination: paginationMeta(list.page, list.pageSize, total),
+    };
   }
 
   async getRequest(organizationId: string, id: string, modules: string[]): Promise<StaffingRequestRecord> {
@@ -156,19 +181,26 @@ export class StaffingService {
   async listAllocations(
     organizationId: string,
     modules: string[],
-    query: {
-      talentProfileId?: string;
-      requestId?: string;
-      projectId?: string;
-      q?: string;
-      status?: string;
-      page?: string;
-      pageSize?: string;
-    },
+    query: Record<string, string | undefined>,
   ) {
-    const { page, pageSize, skip } = parsePage(query.page, query.pageSize);
+    const list = parseListQuery(query);
     const status = this.optionalEnum(query.status, ALLOC_STATUSES, 'status');
     const q = query.q?.trim();
+    const extras = columnClauses(list.columns, {
+      person: (value) => ({
+        OR: [
+          { talent: { firstName: insensitiveContains(value) } },
+          { talent: { lastName: insensitiveContains(value) } },
+        ],
+      }),
+      request: (value) => ({ request: { title: insensitiveContains(value) } }),
+      percent: (value) => {
+        const parsed = Number(value);
+        return Number.isFinite(parsed) ? { percent: parsed } : null;
+      },
+      status: (value) =>
+        ALLOC_STATUSES.includes(value as (typeof ALLOC_STATUSES)[number]) ? { status: value } : null,
+    });
     const where = {
       organizationId,
       ...(query.talentProfileId ? { talentProfileId: query.talentProfileId } : {}),
@@ -185,20 +217,29 @@ export class StaffingService {
             ],
           }
         : {}),
+      ...(extras.length > 0 ? { AND: extras } : {}),
     };
+    const orderBy =
+      list.sort === 'person' && list.order
+        ? { talent: { lastName: list.order } }
+        : list.sort === 'request' && list.order
+          ? { request: { title: list.order } }
+          : list.sort === 'percent' && list.order
+            ? { percent: list.order }
+            : orderByField(list.sort, list.order, ['status', 'startDate'], { startDate: 'desc' });
     const [total, rows] = await this.prisma.$transaction([
       this.prisma.allocation.count({ where }),
       this.prisma.allocation.findMany({
         where,
         include: { talent: true, request: true },
-        orderBy: { startDate: 'desc' },
-        skip,
-        take: pageSize,
+        orderBy,
+        skip: list.skip,
+        take: list.pageSize,
       }),
     ]);
     return {
       data: rows.map((row) => this.toAllocation(row, modules)),
-      pagination: paginationMeta(page, pageSize, total),
+      pagination: paginationMeta(list.page, list.pageSize, total),
     };
   }
 

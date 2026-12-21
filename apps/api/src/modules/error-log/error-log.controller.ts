@@ -18,13 +18,7 @@ export class ErrorLogController {
   @Get()
   @RequirePermission(PERMISSIONS.ERROR_LOGS_READ)
   @ApiOperation({ summary: 'List persisted application and migration errors. Admin only.' })
-  async list(
-    @CurrentContext() context: RequestContext,
-    @Query('q') q?: string,
-    @Query('section') section?: string,
-    @Query('page') page?: string,
-    @Query('pageSize') pageSize?: string,
-  ) {
-    return this.errorLogs.list(context.organizationId, { q, section, page, pageSize });
+  async list(@CurrentContext() context: RequestContext, @Query() query: Record<string, string>) {
+    return this.errorLogs.list(context.organizationId, query);
   }
 }

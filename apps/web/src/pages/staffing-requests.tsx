@@ -12,6 +12,7 @@ const PAGE_SIZE = 25;
 export function StaffingRequestsPage() {
   const [rows, setRows] = useState<StaffingRequestListItem[] | null>(null);
   const [pagination, setPagination] = useState<Pagination | null>(null);
+  const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [creating, setCreating] = useState(false);
   const [q, setQ] = useState('');
@@ -20,6 +21,7 @@ export function StaffingRequestsPage() {
   const [form, setForm] = useState({ title: '', seniority: '', startDate: '' });
 
   async function load(nextPage = page, nextQ = q, nextStatus = status) {
+    setLoading(true);
     try {
       const result = await api.listStaffingRequests({
         q: nextQ || undefined,
@@ -34,6 +36,8 @@ export function StaffingRequestsPage() {
       setError(cause instanceof ApiClientError ? cause.message : 'Unable to load requests.');
       setRows([]);
       setPagination(null);
+    } finally {
+      setLoading(false);
     }
   }
 
@@ -136,7 +140,7 @@ export function StaffingRequestsPage() {
         <div className="border-b border-border px-5 py-3 text-[14px] font-semibold">
           Requests
         </div>
-        {!rows ? (
+        {loading || !rows ? (
           <TableSkeleton />
         ) : rows.length === 0 ? (
           <div className="px-5 py-10 text-center">

@@ -15,5 +15,6 @@ Follow `workforce-platform-starter-pack/07-ui-ux.md`. Light = Distillery Pulse. 
 - Metric numbers carry color; card chrome stays neutral.
 - Kanban: semantic left rail (info / purple / success / danger / muted).
 - States required: loading skeleton, empty + CTA, inline error.
+- Data grids: sort + filter every column, pager shows total and page ±2, skeleton on every grid refetch. See `data-grids.mdc`.
 - Do not add gradients, glass, neon dark, extra layout shells per module, or fonts other than Inter.
 - Hiding UI is not authorization.

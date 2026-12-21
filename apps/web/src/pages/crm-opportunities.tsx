@@ -17,6 +17,7 @@ export function CrmOpportunitiesPage() {
   const [rows, setRows] = useState<OpportunityRecord[] | null>(null);
   const [pagination, setPagination] = useState<Pagination | null>(null);
   const [accounts, setAccounts] = useState<AccountRecord[]>([]);
+  const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [creating, setCreating] = useState(false);
   const [q, setQ] = useState('');
@@ -30,6 +31,7 @@ export function CrmOpportunitiesPage() {
   });
 
   async function load(nextPage = page, nextQ = q) {
+    setLoading(true);
     try {
       const [items, accountPage] = await Promise.all([
         api.listOpportunities({
@@ -47,6 +49,8 @@ export function CrmOpportunitiesPage() {
       setError(cause instanceof ApiClientError ? cause.message : 'Unable to load opportunities.');
       setRows([]);
       setPagination(null);
+    } finally {
+      setLoading(false);
     }
   }
 
@@ -167,7 +171,7 @@ export function CrmOpportunitiesPage() {
         <div className="border-b border-border px-5 py-3 text-[14px] font-semibold">
           Opportunities
         </div>
-        {!rows ? (
+        {loading || !rows ? (
           <TableSkeleton />
         ) : rows.length === 0 ? (
           <div className="px-5 py-10 text-center">

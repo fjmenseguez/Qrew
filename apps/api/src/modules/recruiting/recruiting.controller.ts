@@ -72,14 +72,8 @@ export class RecruitingController {
 
   @Get('candidates')
   @RequirePermission(PERMISSIONS.CANDIDATES_READ)
-  listCandidates(
-    @CurrentContext() context: RequestContext,
-    @Query('q') q?: string,
-    @Query('status') status?: string,
-    @Query('page') page?: string,
-    @Query('pageSize') pageSize?: string,
-  ) {
-    return this.recruiting.listCandidates(context.organizationId, { q, status, page, pageSize });
+  listCandidates(@CurrentContext() context: RequestContext, @Query() query: Record<string, string>) {
+    return this.recruiting.listCandidates(context.organizationId, query);
   }
 
   @Post('candidates')
@@ -297,15 +291,8 @@ export class RecruitingController {
 
   @Get('jobs')
   @RequirePermission(PERMISSIONS.JOBS_READ)
-  listJobs(
-    @CurrentContext() context: RequestContext,
-    @Query('q') q?: string,
-    @Query('status') status?: string,
-    @Query('accountId') accountId?: string,
-    @Query('page') page?: string,
-    @Query('pageSize') pageSize?: string,
-  ) {
-    return this.recruiting.listJobs(context.organizationId, { q, status, accountId, page, pageSize });
+  listJobs(@CurrentContext() context: RequestContext, @Query() query: Record<string, string>) {
+    return this.recruiting.listJobs(context.organizationId, query);
   }
 
   @Post('jobs')

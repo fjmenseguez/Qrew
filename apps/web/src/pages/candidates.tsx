@@ -12,6 +12,7 @@ const PAGE_SIZE = 25;
 export function CandidatesPage() {
   const [rows, setRows] = useState<CandidateListItem[] | null>(null);
   const [pagination, setPagination] = useState<Pagination | null>(null);
+  const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [q, setQ] = useState('');
   const [status, setStatus] = useState('');
@@ -27,6 +28,7 @@ export function CandidatesPage() {
   });
 
   async function load(nextPage = page, nextQ = q, nextStatus = status) {
+    setLoading(true);
     try {
       const result = await api.listCandidates({
         q: nextQ || undefined,
@@ -42,6 +44,8 @@ export function CandidatesPage() {
       setError(cause instanceof ApiClientError ? cause.message : 'Unable to load candidates.');
       setRows([]);
       setPagination(null);
+    } finally {
+      setLoading(false);
     }
   }
 
@@ -192,7 +196,7 @@ export function CandidatesPage() {
         <div className="border-b border-border px-5 py-3 text-[14px] font-semibold">
           Candidates
         </div>
-        {!rows ? (
+        {loading || !rows ? (
           <TableSkeleton />
         ) : rows.length === 0 ? (
           <div className="px-5 py-10 text-center">

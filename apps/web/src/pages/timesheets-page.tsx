@@ -17,6 +17,7 @@ export function TimesheetsPage() {
   const canManageAll = session?.permissions.includes(PERMISSIONS.TIMESHEETS_WRITE) ?? false;
   const [rows, setRows] = useState<TimesheetListItem[] | null>(null);
   const [pagination, setPagination] = useState<Pagination | null>(null);
+  const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [q, setQ] = useState('');
   const [status, setStatus] = useState('');
@@ -27,6 +28,7 @@ export function TimesheetsPage() {
   const [form, setForm] = useState({ talentProfileId: '', periodStart: '' });
 
   async function load(nextPage = page, nextQ = q, nextStatus = status) {
+    setLoading(true);
     try {
       const result = await api.listTimesheets({
         q: nextQ || undefined,
@@ -41,6 +43,8 @@ export function TimesheetsPage() {
       setError(cause instanceof ApiClientError ? cause.message : 'Unable to load timesheets.');
       setRows([]);
       setPagination(null);
+    } finally {
+      setLoading(false);
     }
   }
 
@@ -169,7 +173,7 @@ export function TimesheetsPage() {
         <div className="border-b border-border px-5 py-3 text-[14px] font-semibold">
           {canManageAll ? 'Timesheets' : 'My timesheets'}
         </div>
-        {!rows ? (
+        {loading || !rows ? (
           <TableSkeleton />
         ) : rows.length === 0 ? (
           <div className="px-5 py-10 text-center">

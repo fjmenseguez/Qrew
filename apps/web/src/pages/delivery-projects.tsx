@@ -13,6 +13,7 @@ export function DeliveryProjectsPage() {
   const [rows, setRows] = useState<DeliveryProjectListItem[] | null>(null);
   const [pagination, setPagination] = useState<Pagination | null>(null);
   const [accounts, setAccounts] = useState<AccountRecord[]>([]);
+  const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [creating, setCreating] = useState(false);
   const [q, setQ] = useState('');
@@ -21,6 +22,7 @@ export function DeliveryProjectsPage() {
   const [form, setForm] = useState({ name: '', accountId: '', billingModel: 'TIME_AND_MATERIAL', startDate: '' });
 
   async function load(nextPage = page, nextQ = q, nextStatus = status) {
+    setLoading(true);
     try {
       const [projRes, accRes] = await Promise.all([
         api.listDeliveryProjects({
@@ -39,6 +41,8 @@ export function DeliveryProjectsPage() {
       setError(cause instanceof ApiClientError ? cause.message : 'Unable to load projects.');
       setRows([]);
       setPagination(null);
+    } finally {
+      setLoading(false);
     }
   }
 
@@ -161,7 +165,7 @@ export function DeliveryProjectsPage() {
         <div className="border-b border-border px-5 py-3 text-[14px] font-semibold">
           Projects
         </div>
-        {!rows ? (
+        {loading || !rows ? (
           <TableSkeleton />
         ) : rows.length === 0 ? (
           <div className="px-5 py-10 text-center">

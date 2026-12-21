@@ -29,6 +29,7 @@ export function UsersPage() {
   const canUpdate = session?.permissions.includes(PERMISSIONS.MEMBERSHIP_UPDATE) ?? false;
   const [members, setMembers] = useState<MemberRecord[] | null>(null);
   const [pagination, setPagination] = useState<Pagination | null>(null);
+  const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [q, setQ] = useState('');
   const [status, setStatus] = useState('');
@@ -40,6 +41,7 @@ export function UsersPage() {
   const [inviteSentEmail, setInviteSentEmail] = useState<string | null>(null);
 
   async function load(nextPage = page, nextQ = q, nextStatus = status) {
+    setLoading(true);
     try {
       const result = await api.members({
         q: nextQ || undefined,
@@ -53,6 +55,8 @@ export function UsersPage() {
     } catch (cause) {
       setError(cause instanceof ApiClientError ? cause.message : 'Unable to load users.');
       setPagination(null);
+    } finally {
+      setLoading(false);
     }
   }
 
@@ -243,7 +247,7 @@ export function UsersPage() {
         <div className="border-b border-border px-5 py-3 text-[14px] font-semibold">
           Users
         </div>
-        {!members ? (
+        {loading || !members ? (
           <TableSkeleton />
         ) : (
           <table className="w-full text-left text-[13px]">

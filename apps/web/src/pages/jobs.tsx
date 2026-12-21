@@ -1,5 +1,4 @@
-import { FormEvent, useEffect, useState } from 'react';
-import { TableSkeleton } from '../components/page-skeleton.js';
+import { FormEvent, useCallback, useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import type { JobListItem, Pagination } from '@qrew/types';
 import { ApiClientError } from '@qrew/api-client';
@@ -7,9 +6,8 @@ import { Button } from '@qrew/ui';
 import { ExternalLink, Globe, Lock } from 'lucide-react';
 import { api } from '../lib/api.js';
 import { useSession } from '../lib/session.js';
-import { ListPager } from '../components/list-pager.js';
-
-const PAGE_SIZE = 25;
+import { DataTable } from '../components/data-table.js';
+import { emptyGrid, toListParams, type GridState } from '../lib/grid-query.js';
 
 export function JobsPage() {
   const { session } = useSession();
@@ -17,19 +15,18 @@ export function JobsPage() {
   const [pagination, setPagination] = useState<Pagination | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [creating, setCreating] = useState(false);
+  const [loading, setLoading] = useState(true);
   const [title, setTitle] = useState('');
   const [q, setQ] = useState('');
   const [status, setStatus] = useState('');
-  const [page, setPage] = useState(1);
+  const [grid, setGrid] = useState<GridState>(emptyGrid);
 
-  async function load(nextPage = page, nextQ = q, nextStatus = status) {
+  const load = useCallback(async (nextGrid: GridState, nextQ: string, nextStatus: string) => {
+    setLoading(true);
     try {
-      const result = await api.listJobs({
-        q: nextQ || undefined,
-        status: nextStatus || undefined,
-        page: String(nextPage),
-        pageSize: String(PAGE_SIZE),
-      });
+      const result = await api.listJobs(
+        toListParams(nextGrid, { q: nextQ || undefined, status: nextStatus || undefined }),
+      );
       setRows(result.data);
       setPagination(result.pagination ?? null);
       setError(null);
@@ -37,13 +34,15 @@ export function JobsPage() {
       setError(cause instanceof ApiClientError ? cause.message : 'Unable to load jobs.');
       setRows([]);
       setPagination(null);
+    } finally {
+      setLoading(false);
     }
-  }
+  }, []);
 
   useEffect(() => {
-    void load();
+    void load(grid, q, status);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  }, [grid, load]);
 
   async function onCreate(event: FormEvent) {
     event.preventDefault();
@@ -51,7 +50,7 @@ export function JobsPage() {
       await api.createJob({ title, status: 'OPEN' });
       setTitle('');
       setCreating(false);
-      await load();
+      await load(grid, q, status);
     } catch (cause) {
       setError(cause instanceof ApiClientError ? cause.message : 'Unable to create job.');
     }
@@ -85,8 +84,8 @@ export function JobsPage() {
           onChange={(event) => setQ(event.target.value)}
           onKeyDown={(event) => {
             if (event.key === 'Enter') {
-              setPage(1);
-              void load(1, q, status);
+              setGrid((current) => ({ ...current, page: 1 }));
+              void load({ ...grid, page: 1 }, q, status);
             }
           }}
           placeholder="Search jobs…"
@@ -107,8 +106,8 @@ export function JobsPage() {
         <Button
           variant="secondary"
           onClick={() => {
-            setPage(1);
-            void load(1, q, status);
+            setGrid((current) => ({ ...current, page: 1 }));
+            void load({ ...grid, page: 1 }, q, status);
           }}
         >
           Apply
@@ -134,69 +133,63 @@ export function JobsPage() {
         <div className="border-b border-border px-5 py-3 text-[14px] font-semibold">
           Jobs
         </div>
-        {!rows ? (
-          <TableSkeleton />
-        ) : rows.length === 0 ? (
-          <div className="px-5 py-10 text-center">
-            <p className="text-[13px] text-fg-secondary">No jobs yet.</p>
-            <Button className="mt-3" onClick={() => setCreating(true)}>
-              + Add job
-            </Button>
-          </div>
-        ) : (
-          <table className="w-full text-left text-[13px]">
-            <thead>
-              <tr className="text-[12px] font-medium text-fg-secondary">
-                <th className="px-5 py-2">Title</th>
-                <th className="px-5 py-2">Status</th>
-                <th className="px-5 py-2">Visibility</th>
-                <th className="px-5 py-2">Location</th>
-              </tr>
-            </thead>
-            <tbody>
-              {rows.map((row) => (
-                <tr key={row.id} className="border-t border-border">
-                  <td className="px-5 py-3">
-                    <Link to={`/recruiting/jobs/${row.id}`} className="font-medium hover:text-brand">
-                      {row.title}
-                    </Link>
-                  </td>
-                  <td className="px-5 py-3 text-fg-secondary">{row.status}</td>
-                  <td className="px-5 py-3">
-                    <span
-                      className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-medium ${
-                        row.isPublished && row.status === 'OPEN'
-                          ? 'bg-brand/15 text-brand'
-                          : 'border border-border bg-muted text-fg-muted'
-                      }`}
-                    >
-                      {row.isPublished && row.status === 'OPEN' ? (
-                        <>
-                          <Globe className="h-3 w-3" /> Published
-                        </>
-                      ) : (
-                        <>
-                          <Lock className="h-3 w-3" /> Internal
-                        </>
-                      )}
-                    </span>
-                  </td>
-                  <td className="px-5 py-3 text-fg-muted">{row.location ?? '—'}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        )}
-        {rows && rows.length > 0 ? (
-          <ListPager
-            pagination={pagination}
-            noun="jobs"
-            onPage={(next) => {
-              setPage(next);
-              void load(next, q, status);
-            }}
-          />
-        ) : null}
+        <DataTable
+          columns={[
+            {
+              key: 'title',
+              header: 'Title',
+              render: (row) => (
+                <Link to={`/recruiting/jobs/${row.id}`} className="font-medium hover:text-brand">
+                  {row.title}
+                </Link>
+              ),
+            },
+            {
+              key: 'status',
+              header: 'Status',
+              render: (row) => <span className="text-fg-secondary">{row.status}</span>,
+            },
+            {
+              key: 'visibility',
+              header: 'Visibility',
+              render: (row) => (
+                <span
+                  className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-medium ${
+                    row.isPublished && row.status === 'OPEN'
+                      ? 'bg-brand/15 text-brand'
+                      : 'border border-border bg-muted text-fg-muted'
+                  }`}
+                >
+                  {row.isPublished && row.status === 'OPEN' ? (
+                    <>
+                      <Globe className="h-3 w-3" /> Published
+                    </>
+                  ) : (
+                    <>
+                      <Lock className="h-3 w-3" /> Internal
+                    </>
+                  )}
+                </span>
+              ),
+            },
+            {
+              key: 'location',
+              header: 'Location',
+              render: (row) => <span className="text-fg-muted">{row.location ?? '—'}</span>,
+            },
+          ]}
+          rows={rows}
+          loading={loading}
+          pagination={pagination}
+          grid={grid}
+          noun="jobs"
+          empty="No jobs yet."
+          emptyAction={
+            <Button onClick={() => setCreating(true)}>+ Add job</Button>
+          }
+          rowKey={(row) => row.id}
+          onGridChange={setGrid}
+        />
       </article>
     </div>
   );

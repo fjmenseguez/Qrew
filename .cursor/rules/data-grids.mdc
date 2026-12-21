@@ -1,0 +1,16 @@
+---
+description: Every catalog/table is sortable, filterable, paginated, and shows a skeleton on refetch
+globs: apps/web/src/pages/**/*.tsx,apps/web/src/components/**/*.tsx
+alwaysApply: true
+---
+
+# Data grids
+
+Every results table (catalog lists, people, logs, timesheets, allocations) uses `DataTable` + `ListPager`. Do not invent a one-off table chrome.
+
+- **Sort:** click a column header to cycle ascending → descending → unsorted. Sort is server-side on paged APIs (`sort` + `order`).
+- **Filter:** every data column has a filter under the header. Values go as `col.<key>` query params. Do not filter only the current page.
+- **Pager:** show **range and total** (`26–50 of 8,015 accounts`). Page buttons for the current page **±2**, plus first/last when they sit outside that window. No infinite scroll on admin catalogs.
+- **Loading:** any action that changes the grid (sort, filter, page, Apply) sets skeleton **inside the same card**, including refetches. Do not leave stale rows without a skeleton.
+- **Empty / error:** empty sentence + page CTA; inline error above the card.
+- Sticky header, hairline rows, hover `--bg-muted`, delete as danger text. No zebra, no extra primary buttons in the pager.

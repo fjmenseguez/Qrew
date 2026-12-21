@@ -146,6 +146,15 @@ White card. Title “All {entities} (n)”. Columns: Name | In use | Added | row
 In-use empty = em dash `—`. In-use present = soft brand/info pill (“3 tickets”).  
 Row actions: Edit (navy/muted) · Delete (danger, icon + word). Hairline rows, no zebra, no row shadows.
 
+### 5.1b Data grids (every catalog table)
+
+White card, sticky header, hairline rows. This is the default for paged results (Accounts, Jobs, Users, Timesheets, Talent, logs, etc.).
+
+- Column headers are **sortable** (click cycles ascending → descending → off). Indicator is a small chevron, not a new color.
+- A **filter row** sits under the headers: one control per data column (`col.<key>` to the API). Filtering is not limited to the current page.
+- Footer pager: **“Showing X–Y of T {noun}”**, then page buttons for **current ± 2**, plus first and last when they are outside that window. Previous/Next stay available. Do not infinite-scroll catalogs.
+- Any user action that changes the grid (sort, filter, page) shows the **table skeleton inside the card** until the new page arrives.
+
 ### 5.2 People list (Users)
 
 Identity cell = avatar + **name** + email under. Inline role `<select>`. Status as solid navy pill (`Active`) or muted gray pill (`Disabled`). Row actions: Edit · Deactivate/Reactivate (never both primary). Local search on the card, top-right.

@@ -221,16 +221,9 @@ export class TimesheetController {
 
   @Get()
   @ApiOperation({ summary: 'List timesheets' })
-  list(
-    @CurrentContext() context: RequestContext,
-    @Query('status') status?: string,
-    @Query('talentProfileId') talentProfileId?: string,
-    @Query('q') q?: string,
-    @Query('page') page?: string,
-    @Query('pageSize') pageSize?: string,
-  ) {
+  list(@CurrentContext() context: RequestContext, @Query() query: Record<string, string>) {
     assertAnyPermission(context, [PERMISSIONS.TIMESHEETS_READ, PERMISSIONS.TIMESHEETS_EMPLOYEE_LOADER]);
-    return this.timesheets.list(context, { status, talentProfileId, q, page, pageSize });
+    return this.timesheets.list(context, query);
   }
 
   @Post()

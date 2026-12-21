@@ -1,6 +1,12 @@
 import { Inject, Injectable, Logger } from '@nestjs/common';
 import { newId } from '../../common/ids.js';
-import { paginationMeta, parsePage } from '../../common/pagination.js';
+import {
+  columnClauses,
+  insensitiveContains,
+  orderByField,
+  paginationMeta,
+  parseListQuery,
+} from '../../common/pagination.js';
 import { PrismaService } from '../../infrastructure/prisma.service.js';
 import type { ErrorLogRecord } from '@qrew/types';
 
@@ -48,11 +54,15 @@ export class ErrorLogService {
 
   async list(
     organizationId: string,
-    query: { q?: string; section?: string; page?: string; pageSize?: string },
+    query: Record<string, string | undefined>,
   ) {
-    const { page, pageSize, skip } = parsePage(query.page, query.pageSize);
+    const list = parseListQuery(query);
     const q = query.q?.trim();
     const section = query.section?.trim();
+    const extras = columnClauses(list.columns, {
+      section: (value) => ({ section: insensitiveContains(value) }),
+      message: (value) => ({ message: insensitiveContains(value) }),
+    });
     const where = {
       organizationId,
       ...(section ? { section: { contains: section, mode: 'insensitive' as const } } : {}),
@@ -64,26 +74,30 @@ export class ErrorLogService {
             ],
           }
         : {}),
+      ...(extras.length > 0 ? { AND: extras } : {}),
     };
     try {
       const [total, rows] = await this.prisma.$transaction([
         this.prisma.errorLog.count({ where }),
         this.prisma.errorLog.findMany({
           where,
-          orderBy: { createdAt: 'desc' },
-          skip,
-          take: pageSize,
+          orderBy:
+            list.sort === 'when' && list.order
+              ? { createdAt: list.order }
+              : orderByField(list.sort, list.order, ['section', 'message', 'createdAt'], { createdAt: 'desc' }),
+          skip: list.skip,
+          take: list.pageSize,
         }),
       ]);
       return {
         data: rows.map((row) => this.toRecord(row)),
-        pagination: paginationMeta(page, pageSize, total),
+        pagination: paginationMeta(list.page, list.pageSize, total),
       };
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
       if (/error_logs/i.test(message) && /does not exist/i.test(message)) {
         this.logger.warn('error_logs table is missing; returning an empty list until migrate creates it.');
-        return { data: [], pagination: paginationMeta(page, pageSize, 0) };
+        return { data: [], pagination: paginationMeta(list.page, list.pageSize, 0) };
       }
       throw error;
     }

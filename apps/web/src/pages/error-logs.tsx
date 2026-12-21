@@ -23,6 +23,7 @@ export function ErrorLogsPage() {
   const allowed = session?.permissions.includes(PERMISSIONS.ERROR_LOGS_READ) ?? false;
   const [rows, setRows] = useState<ErrorLogRecord[] | null>(null);
   const [pagination, setPagination] = useState<Pagination | null>(null);
+  const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [q, setQ] = useState('');
   const [section, setSection] = useState('');
@@ -30,6 +31,7 @@ export function ErrorLogsPage() {
   const [openId, setOpenId] = useState<string | null>(null);
 
   async function load(nextPage = page, nextQ = q, nextSection = section) {
+    setLoading(true);
     try {
       const result = await api.listErrorLogs({
         q: nextQ || undefined,
@@ -44,6 +46,8 @@ export function ErrorLogsPage() {
       setError(cause instanceof ApiClientError ? cause.message : 'Unable to load error logs.');
       setRows([]);
       setPagination(null);
+    } finally {
+      setLoading(false);
     }
   }
 
@@ -117,7 +121,7 @@ export function ErrorLogsPage() {
 
       <article className="mt-4 overflow-x-auto rounded-[16px] border border-border bg-surface">
         <div className="border-b border-border px-5 py-3 text-[14px] font-semibold">Errors</div>
-        {!rows ? (
+        {loading || !rows ? (
           <TableSkeleton />
         ) : rows.length === 0 ? (
           <p className="px-5 py-8 text-[13px] text-fg-secondary">No errors recorded yet.</p>

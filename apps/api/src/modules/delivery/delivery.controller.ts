@@ -28,14 +28,8 @@ export class DeliveryController {
   @Get('projects')
   @RequirePermission(PERMISSIONS.DELIVERY_READ)
   @ApiOperation({ summary: 'List delivery projects' })
-  list(
-    @CurrentContext() context: RequestContext,
-    @Query('q') q?: string,
-    @Query('status') status?: string,
-    @Query('page') page?: string,
-    @Query('pageSize') pageSize?: string,
-  ) {
-    return this.delivery.listProjects(context.organizationId, { q, status, page, pageSize });
+  list(@CurrentContext() context: RequestContext, @Query() query: Record<string, string>) {
+    return this.delivery.listProjects(context.organizationId, query);
   }
 
   @Post('projects')

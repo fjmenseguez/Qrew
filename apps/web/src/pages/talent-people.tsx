@@ -5,6 +5,7 @@ import type { Pagination, TalentListItem } from '@qrew/types';
 import { ApiClientError } from '@qrew/api-client';
 import { Button } from '@qrew/ui';
 import { api } from '../lib/api.js';
+import { ListPager } from '../components/list-pager.js';
 
 const statusTone: Record<string, string> = {
   ACTIVE: 'text-success',
@@ -26,6 +27,7 @@ const emptyFilters = {
 export function TalentPeoplePage() {
   const [rows, setRows] = useState<TalentListItem[] | null>(null);
   const [pagination, setPagination] = useState<Pagination | null>(null);
+  const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [creating, setCreating] = useState(false);
   const [page, setPage] = useState(1);
@@ -34,6 +36,7 @@ export function TalentPeoplePage() {
   const [form, setForm] = useState({ firstName: '', lastName: '', email: '', jobTitle: '', department: '' });
 
   async function load(nextPage = page, filters = applied) {
+    setLoading(true);
     try {
       const result = await api.listTalent({
         q: filters.q || undefined,
@@ -51,6 +54,8 @@ export function TalentPeoplePage() {
       setError(cause instanceof ApiClientError ? cause.message : 'Unable to load people.');
       setRows([]);
       setPagination(null);
+    } finally {
+      setLoading(false);
     }
   }
 
@@ -208,7 +213,7 @@ export function TalentPeoplePage() {
         <div className="border-b border-border px-5 py-3 text-[14px] font-semibold">
           {heading} {pagination ? `(${pagination.total})` : ''}
         </div>
-        {!rows ? (
+        {loading || !rows ? (
           <TableSkeleton />
         ) : rows.length === 0 ? (
           <div className="px-5 py-10 text-center">
@@ -244,33 +249,7 @@ export function TalentPeoplePage() {
                 ))}
               </tbody>
             </table>
-            {pagination && pagination.totalPages > 1 ? (
-              <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border px-5 py-3 text-[13px] text-fg-secondary">
-                <p>
-                  Page {pagination.page} of {pagination.totalPages} · {pagination.total} people
-                </p>
-                <div className="flex gap-2">
-                  <Button
-                    variant="secondary"
-                    disabled={pagination.page <= 1}
-                    onClick={() => goToPage(pagination.page - 1)}
-                  >
-                    Previous
-                  </Button>
-                  <Button
-                    variant="secondary"
-                    disabled={pagination.page >= pagination.totalPages}
-                    onClick={() => goToPage(pagination.page + 1)}
-                  >
-                    Next
-                  </Button>
-                </div>
-              </div>
-            ) : pagination ? (
-              <p className="border-t border-border px-5 py-3 text-[13px] text-fg-secondary">
-                {pagination.total} people
-              </p>
-            ) : null}
+            <ListPager pagination={pagination} noun="people" onPage={(next) => goToPage(next)} />
           </>
         )}
       </article>

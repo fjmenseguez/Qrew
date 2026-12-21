@@ -20,6 +20,7 @@ const leadTone: Record<string, string> = {
 export function CrmLeadsPage() {
   const [rows, setRows] = useState<LeadRecord[] | null>(null);
   const [pagination, setPagination] = useState<Pagination | null>(null);
+  const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [creating, setCreating] = useState(false);
   const [q, setQ] = useState('');
@@ -28,6 +29,7 @@ export function CrmLeadsPage() {
   const [form, setForm] = useState({ firstName: '', lastName: '', email: '', companyName: '' });
 
   async function load(nextPage = page, nextQ = q, nextStatus = status) {
+    setLoading(true);
     try {
       const result = await api.listLeads({
         q: nextQ || undefined,
@@ -42,6 +44,8 @@ export function CrmLeadsPage() {
       setError(cause instanceof ApiClientError ? cause.message : 'Unable to load leads.');
       setRows([]);
       setPagination(null);
+    } finally {
+      setLoading(false);
     }
   }
 
@@ -152,7 +156,7 @@ export function CrmLeadsPage() {
         <div className="border-b border-border px-5 py-3 text-[14px] font-semibold">
           Leads
         </div>
-        {!rows ? (
+        {loading || !rows ? (
           <TableSkeleton />
         ) : rows.length === 0 ? (
           <div className="px-5 py-10 text-center">

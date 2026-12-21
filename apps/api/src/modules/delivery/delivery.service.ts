@@ -12,7 +12,13 @@ import {
 } from '@qrew/types';
 import { featureNotEnabled, notFound, validationError } from '../../common/app.exception.js';
 import { newId } from '../../common/ids.js';
-import { paginationMeta, parsePage } from '../../common/pagination.js';
+import {
+  columnClauses,
+  insensitiveContains,
+  orderByField,
+  paginationMeta,
+  parseListQuery,
+} from '../../common/pagination.js';
 import { PrismaService } from '../../infrastructure/prisma.service.js';
 import { DomainEventService } from '../events/domain-event.service.js';
 
@@ -80,8 +86,13 @@ export class DeliveryService {
     return { activeProjects, atRiskProjects, overdueMilestones, teamMembers };
   }
 
-  async listProjects(organizationId: string, query: { q?: string; status?: string; page?: string; pageSize?: string }) {
-    const { page, pageSize, skip } = parsePage(query.page, query.pageSize);
+  async listProjects(organizationId: string, query: Record<string, string | undefined>) {
+    const list = parseListQuery(query);
+    const extras = columnClauses(list.columns, {
+      name: (value) => ({ name: insensitiveContains(value) }),
+      status: (value) =>
+        STATUSES.includes(value as (typeof STATUSES)[number]) ? { status: value } : null,
+    });
     const where = {
       organizationId,
       deletedAt: null,
@@ -89,20 +100,21 @@ export class DeliveryService {
       ...(query.q?.trim()
         ? { name: { contains: query.q.trim(), mode: 'insensitive' as const } }
         : {}),
+      ...(extras.length > 0 ? { AND: extras } : {}),
     };
     const [total, rows] = await this.prisma.$transaction([
       this.prisma.deliveryProject.count({ where }),
       this.prisma.deliveryProject.findMany({
         where,
         include: { account: true, members: true, health: { orderBy: { capturedAt: 'desc' }, take: 1 } },
-        orderBy: { updatedAt: 'desc' },
-        skip,
-        take: pageSize,
+        orderBy: orderByField(list.sort, list.order, ['name', 'status', 'updatedAt'], { updatedAt: 'desc' }),
+        skip: list.skip,
+        take: list.pageSize,
       }),
     ]);
     return {
       data: rows.map((row) => this.toList(row)),
-      pagination: paginationMeta(page, pageSize, total),
+      pagination: paginationMeta(list.page, list.pageSize, total),
     };
   }
 

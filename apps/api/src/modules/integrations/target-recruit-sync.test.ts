@@ -4,6 +4,7 @@ import {
   addDoneCount,
   isSameArtDay,
   nextTargetRecruitCursor,
+  parseTargetRecruitSteps,
   soqlPagedFrom,
   upsertTargetRecruitCandidate,
   upsertTargetRecruitJob,
@@ -214,10 +215,10 @@ describe('upsertTargetRecruitCandidate', () => {
 });
 
 describe('soqlPagedFrom', () => {
-  it('pages Salesforce objects by Id with a small LIMIT', () => {
-    expect(soqlPagedFrom('TR1__Job__c')).toBe('FROM TR1__Job__c ORDER BY Id ASC LIMIT 50');
+  it('pages Salesforce objects by Id with a 200-row LIMIT', () => {
+    expect(soqlPagedFrom('TR1__Job__c')).toBe('FROM TR1__Job__c ORDER BY Id ASC LIMIT 200');
     expect(soqlPagedFrom('Account', '001xx000003DGbqAAG')).toBe(
-      "FROM Account WHERE Id > '001xx000003DGbqAAG' ORDER BY Id ASC LIMIT 50",
+      "FROM Account WHERE Id > '001xx000003DGbqAAG' ORDER BY Id ASC LIMIT 200",
     );
   });
 });
@@ -250,6 +251,21 @@ describe('buildTargetRecruitStepProgress', () => {
     });
     expect(steps[2]?.status).toBe('pending');
   });
+
+  it('does not mark skipped objects as done when a subset is running', () => {
+    const steps = buildTargetRecruitStepProgress({
+      settings: { trSyncSteps: 'hours', trTotalHours: '10', trDoneHours: '2' },
+      currentStep: 'hours',
+      cycleDone: false,
+      skipped: [],
+    });
+    expect(steps.find((step) => step.key === 'accounts')?.status).toBe('pending');
+    expect(steps.find((step) => step.key === 'hours')).toMatchObject({
+      included: true,
+      status: 'running',
+      upserted: 2,
+    });
+  });
 });
 
 describe('addDoneCount', () => {
@@ -267,9 +283,20 @@ describe('isSameArtDay', () => {
   });
 });
 
+describe('parseTargetRecruitSteps', () => {
+  it('keeps Salesforce object order and falls back to the full cycle', () => {
+    expect(parseTargetRecruitSteps(['hours', 'applicants', 'allocations'])).toEqual([
+      'applicants',
+      'allocations',
+      'hours',
+    ]);
+    expect(parseTargetRecruitSteps('')).toEqual(['accounts', 'jobs', 'applicants', 'allocations', 'hours']);
+  });
+});
+
 describe('nextTargetRecruitCursor', () => {
   it('stays on the same step while a full page remains', () => {
-    expect(nextTargetRecruitCursor('jobs', 50, 'a0Bxx0000000001')).toEqual({
+    expect(nextTargetRecruitCursor('jobs', 200, 'a0Bxx0000000001')).toEqual({
       step: 'jobs',
       afterId: 'a0Bxx0000000001',
       cycleDone: false,
@@ -282,6 +309,19 @@ describe('nextTargetRecruitCursor', () => {
     expect(nextTargetRecruitCursor('applicants', 3, 'x')).toMatchObject({ step: 'allocations', afterId: '' });
     expect(nextTargetRecruitCursor('hours', 2, 'x')).toEqual({
       step: 'accounts',
+      afterId: '',
+      cycleDone: true,
+    });
+  });
+
+  it('runs only the selected Salesforce objects', () => {
+    expect(nextTargetRecruitCursor('applicants', 3, 'x', 200, ['applicants', 'hours'])).toEqual({
+      step: 'hours',
+      afterId: '',
+      cycleDone: false,
+    });
+    expect(nextTargetRecruitCursor('hours', 3, 'x', 200, ['applicants', 'hours'])).toEqual({
+      step: 'applicants',
       afterId: '',
       cycleDone: true,
     });

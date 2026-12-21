@@ -448,10 +448,7 @@ export async function expandRelatedPersonEmailFields(
     if (target && !emailFieldsByObject.has(target)) {
       try {
         const related = await client.describeSobject(target);
-        emailFieldsByObject.set(
-          target,
-          related.fields.filter((name) => /email/i.test(name)).slice(0, 8),
-        );
+        emailFieldsByObject.set(target, related.fields.filter(isLikelyEmailAddressField).slice(0, 8));
       } catch {
         emailFieldsByObject.set(target, ['Email', 'AVTRRT__Email__c']);
       }
@@ -468,6 +465,20 @@ export async function expandRelatedPersonEmailFields(
     }
   }
   return unique([...fields, ...extras]);
+}
+
+export function isLikelyEmailAddressField(name: string): boolean {
+  if (!/email/i.test(name)) {
+    return false;
+  }
+  if (/bounce|opted.?out|opt.?out|sent|date|reason|count|status|flag|check|log|template|package/i.test(name)) {
+    return false;
+  }
+  return (
+    name === 'Email' ||
+    /email__(c|r)$/i.test(name) ||
+    /e_?mail/i.test(name)
+  );
 }
 
 function isPersonLookup(referenceTo: string[], fieldName: string, relationshipName: string): boolean {
@@ -621,9 +632,11 @@ export function mapTargetRecruitApplicant(raw: unknown): TargetRecruitApplicantD
   }
   const fromContact = mapTargetRecruitCandidate(raw);
   const related = relatedPerson(row, [
+    'AVTRRT__Contact_Candidate__r',
     'AVTRRT__Contact__r',
     'AVTRRT__Candidate__r',
     'AVTRRT__Applicant__r',
+    'AVTRRT__Applicant_Deal_Sheet__r',
     'TR1__Applicant__r',
     'TR1__Candidate__r',
     'Contact__r',
@@ -704,9 +717,11 @@ export function mapTargetRecruitAllocation(raw: unknown): TargetRecruitAllocatio
     statusFold.includes('INACTIVE') ||
     statusFold.includes('TERMINAT');
   const related = relatedPerson(row, [
+    'AVTRRT__Contact_Candidate__r',
     'AVTRRT__Contact__r',
     'AVTRRT__Candidate__r',
     'AVTRRT__Applicant__r',
+    'AVTRRT__Applicant_Deal_Sheet__r',
     'TR1__Candidate__r',
     'TR1__Person_Placed__r',
     'Contact__r',
@@ -961,7 +976,7 @@ function emailFromRecord(row: Record<string, unknown> | null): string | null {
     return direct;
   }
   for (const [key, value] of Object.entries(row)) {
-    if (!/email/i.test(key)) {
+    if (!isLikelyEmailAddressField(key)) {
       continue;
     }
     const email = asString(value);

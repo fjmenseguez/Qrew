@@ -13,6 +13,7 @@ import {
   mapTargetRecruitHour,
   mapTargetRecruitJob,
   describeMissingTalentEmail,
+  isLikelyEmailAddressField,
   mergeDiscoveredPaths,
   normalizeSalesforceInstanceUrl,
   parseOasSummary,
@@ -265,7 +266,33 @@ describe('mapTargetRecruitJob', () => {
   });
 });
 
+describe('isLikelyEmailAddressField', () => {
+  it('keeps address fields and drops bounce/opt-out metadata', () => {
+    expect(isLikelyEmailAddressField('Email')).toBe(true);
+    expect(isLikelyEmailAddressField('AVTRRT__Email__c')).toBe(true);
+    expect(isLikelyEmailAddressField('HasOptedOutOfEmail')).toBe(false);
+    expect(isLikelyEmailAddressField('EmailBouncedReason')).toBe(false);
+    expect(isLikelyEmailAddressField('AVTRRT__Automated_PayPackage_Email_Sent__c')).toBe(false);
+  });
+});
+
 describe('mapTargetRecruitApplicant', () => {
+  it('reads Avature Contact_Candidate email when Contact.Email is empty', () => {
+    expect(
+      mapTargetRecruitApplicant({
+        Id: 'a32Qm000000AV63IAG',
+        Name: 'Maya Chen',
+        AVTRRT__Job__c: 'a0J000000000001',
+        AVTRRT__Contact_Candidate__r: {
+          Name: 'Maya Chen',
+          Email: null,
+          HasOptedOutOfEmail: false,
+          AVTRRT__Email__c: 'maya@example.test',
+        },
+      })?.candidate.email,
+    ).toBe('maya@example.test');
+  });
+
   it('maps an Avature job applicant onto a candidate and submission stage', () => {
     expect(
       mapTargetRecruitApplicant({

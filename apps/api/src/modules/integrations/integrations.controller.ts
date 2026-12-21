@@ -58,7 +58,7 @@ export class IntegrationsController {
   async sync(
     @CurrentContext() context: RequestContext,
     @Param('provider') provider: string,
-    @Body() body: { search?: string; reset?: boolean; enqueue?: boolean },
+    @Body() body: { search?: string; reset?: boolean; enqueue?: boolean; steps?: unknown },
   ) {
     if (provider === 'HUMAND') {
       return {
@@ -72,6 +72,7 @@ export class IntegrationsController {
         data: await this.integrations.syncTargetRecruit(context.organizationId, context.userId, {
           reset: body?.reset === true,
           enqueue: body?.enqueue === true,
+          steps: Array.isArray(body?.steps) ? body.steps.map((item) => String(item)) : undefined,
         }),
       };
     }

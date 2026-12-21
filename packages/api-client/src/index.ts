@@ -298,7 +298,11 @@ export function createApiClient(baseUrl: string) {
         method: 'POST',
         body: JSON.stringify(body),
       }),
-    syncTargetRecruit: (body: { reset?: boolean; enqueue?: boolean } = {}) =>
+    syncTargetRecruit: (body: {
+      reset?: boolean;
+      enqueue?: boolean;
+      steps?: Array<'accounts' | 'jobs' | 'applicants' | 'allocations' | 'hours'>;
+    } = {}) =>
       request<TargetRecruitSyncResult>('/integrations/TARGET_RECRUIT/sync', {
         method: 'POST',
         body: JSON.stringify(body),

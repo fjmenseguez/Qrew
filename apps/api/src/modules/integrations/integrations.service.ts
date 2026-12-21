@@ -69,6 +69,7 @@ import {
   markStepCountedComplete,
   numberSetting,
   parseTargetRecruitCursor,
+  parseTargetRecruitSteps,
   TR_SYNC_STEP_META,
   upsertTargetRecruitAccount,
   upsertTargetRecruitCandidate,
@@ -91,9 +92,18 @@ function formatSyncSkipHint(
   if (skipped.length === 0) {
     return '';
   }
-  const missingEmail = skipped.filter((item) => /no talent email/i.test(item.reason)).length;
-  if (missingEmail > 0) {
-    return ` ${missingEmail} placement(s) skipped without email; sync continued. Example: ${skipped.find((item) => /no talent email/i.test(item.reason))?.reason}`;
+  const missingEmail = skipped.filter((item) => /no talent email/i.test(item.reason));
+  if (missingEmail.length > 0) {
+    const applicants = missingEmail.filter((item) => /^Applicant /i.test(item.reason)).length;
+    const placements = missingEmail.filter((item) => /^Placement /i.test(item.reason)).length;
+    const timesheets = missingEmail.filter((item) => /^Timesheet /i.test(item.reason)).length;
+    const parts = [
+      applicants ? `${applicants} applicant(s)` : null,
+      placements ? `${placements} placement(s)` : null,
+      timesheets ? `${timesheets} timesheet row(s)` : null,
+    ].filter(Boolean);
+    const label = parts.length > 0 ? parts.join(', ') : `${missingEmail.length} record(s)`;
+    return ` ${label} skipped without email; sync continued. Example: ${missingEmail[0]?.reason}`;
   }
   return ` First issue: ${skipped[0]?.reason}`;
 }
@@ -475,7 +485,9 @@ export class IntegrationsService {
     const settings = this.asStringMap(row?.settings);
     const cursor = parseTargetRecruitCursor(settings);
     const running = settings.trSyncRunning === 'true';
-    const cycleDone = !running && Boolean(settings.trCompletedAtHours);
+    const stepsToRun = parseTargetRecruitSteps(settings.trSyncSteps);
+    const lastStep = stepsToRun[stepsToRun.length - 1] ?? 'hours';
+    const cycleDone = !running && Boolean(settings[TR_SYNC_STEP_META[lastStep].completedKey]);
     return {
       ok: Boolean(row?.enabled),
       organizationId,
@@ -507,7 +519,7 @@ export class IntegrationsService {
   async syncTargetRecruit(
     organizationId: string,
     actorUserId: string | null,
-    options: { reset?: boolean; enqueue?: boolean } = {},
+    options: { reset?: boolean; enqueue?: boolean; steps?: string[] } = {},
   ): Promise<TargetRecruitSyncResult> {
     const inflight = this.targetRecruitSyncInflight.get(organizationId);
     if (inflight) {
@@ -523,7 +535,7 @@ export class IntegrationsService {
   private async runTargetRecruitSync(
     organizationId: string,
     actorUserId: string | null,
-    options: { reset?: boolean; enqueue?: boolean } = {},
+    options: { reset?: boolean; enqueue?: boolean; steps?: string[] } = {},
   ): Promise<TargetRecruitSyncResult> {
     const empty: TargetRecruitSyncResult = {
       ok: false,
@@ -573,7 +585,7 @@ export class IntegrationsService {
     } catch (error) {
       return { ...empty, message: error instanceof Error ? error.message : 'Invalid instance URL.' };
     }
-    const client = new TargetRecruitClient(instanceUrl, apiKey, fetch, 8_000, apiSecret);
+    const client = new TargetRecruitClient(instanceUrl, apiKey, fetch, 12_000, apiSecret);
     const summary = parseOasSummary(settings.oasSummary);
     const deadline = invocationDeadlineMs();
     const actor = actorUserId ?? row.updatedBy ?? row.createdBy ?? null;
@@ -640,18 +652,24 @@ export class IntegrationsService {
         );
       }
     }
+    const stepsToRun = parseTargetRecruitSteps(options.reset ? (options.steps ?? settings.trSyncSteps) : settings.trSyncSteps);
+    settings.trSyncSteps = stepsToRun.join(',');
     let cursor: { step: TargetRecruitSyncStep; afterId: string; cycleDone?: boolean } = {
-      ...(options.reset ? { step: 'accounts' as const, afterId: '' } : parseTargetRecruitCursor(settings)),
+      ...(options.reset
+        ? { step: stepsToRun[0] ?? 'accounts', afterId: '' }
+        : parseTargetRecruitCursor(settings)),
       cycleDone: false,
     };
     if (options.reset || options.enqueue) {
       settings.trSyncRunning = 'true';
     }
     if (options.reset) {
-      settings.trCursorStep = 'accounts';
+      settings.trCursorStep = cursor.step;
       settings.trCursorAfterId = '';
-      for (const meta of Object.values(TR_SYNC_STEP_META)) {
+      for (const step of stepsToRun) {
+        const meta = TR_SYNC_STEP_META[step];
         settings[meta.doneKey] = '0';
+        settings[meta.completedKey] = '';
       }
       await this.prisma.organizationIntegration.update({
         where: { id: row.id },
@@ -659,7 +677,7 @@ export class IntegrationsService {
           settings: {
             ...settings,
             instanceUrl,
-            lastSyncMessage: 'Sync all queued. Counting Salesforce records…',
+            lastSyncMessage: `Sync queued (${stepsToRun.join(', ')}). Counting Salesforce records…`,
           },
         },
       });
@@ -688,30 +706,8 @@ export class IntegrationsService {
         timedOut = true;
       } else {
         const needCounts =
-          options.reset ||
-          !settings.trTotalJobs ||
-          !settings.trTotalApplicants ||
-          !settings.trTotalAllocations ||
-          !settings.trTotalHours ||
-          !settings.trTotalAccounts;
+          options.reset || stepsToRun.some((step) => !settings[TR_SYNC_STEP_META[step].totalKey]);
         if (needCounts) {
-          const jobsCount = await countSalesforceRecords(
-            client,
-            jobSobjects(summary, describedSobjects),
-          );
-          const allocationsCount = await countSalesforceRecords(
-            client,
-            closingReportSobjects(summary, describedSobjects),
-          );
-          const hoursCount = await countSalesforceRecords(
-            client,
-            timesheetHourSobjects(summary, describedSobjects),
-          );
-          const applicantsCount = await countSalesforceRecords(
-            client,
-            applicantSobjects(summary, describedSobjects),
-          );
-          const accountsCount = await countSalesforceRecords(client, ['Account']);
           const applyCount = (
             step: TargetRecruitSyncStep,
             counted: { sobject: string | null; total: number | null },
@@ -722,11 +718,31 @@ export class IntegrationsService {
             }
             settings[meta.totalKey] = counted.total == null ? '' : String(counted.total);
           };
-          applyCount('jobs', jobsCount);
-          applyCount('applicants', applicantsCount);
-          applyCount('allocations', allocationsCount);
-          applyCount('hours', hoursCount);
-          applyCount('accounts', accountsCount);
+          for (const step of stepsToRun) {
+            if (!options.reset && settings[TR_SYNC_STEP_META[step].totalKey]) {
+              continue;
+            }
+            if (step === 'jobs') {
+              applyCount(step, await countSalesforceRecords(client, jobSobjects(summary, describedSobjects)));
+            } else if (step === 'applicants') {
+              applyCount(
+                step,
+                await countSalesforceRecords(client, applicantSobjects(summary, describedSobjects)),
+              );
+            } else if (step === 'allocations') {
+              applyCount(
+                step,
+                await countSalesforceRecords(client, closingReportSobjects(summary, describedSobjects)),
+              );
+            } else if (step === 'hours') {
+              applyCount(
+                step,
+                await countSalesforceRecords(client, timesheetHourSobjects(summary, describedSobjects)),
+              );
+            } else {
+              applyCount(step, await countSalesforceRecords(client, ['Account']));
+            }
+          }
         }
         const onVercel = Boolean(process.env.VERCEL);
         let stepsThisRun = 0;
@@ -741,7 +757,7 @@ export class IntegrationsService {
               if (changed === 0) {
                 unchangedSteps.push(meta.label);
                 markStepCountedComplete(settings, meta);
-                cursor = nextTargetRecruitCursor(step, 0, '');
+                cursor = nextTargetRecruitCursor(step, 0, '', undefined, stepsToRun);
                 if (cursor.cycleDone) {
                   break;
                 }
@@ -1081,7 +1097,7 @@ export class IntegrationsService {
               accounts: ['Account', 'Account query failed.'],
             };
             failStep(labels[step][0], error, labels[step][1]);
-            cursor = nextTargetRecruitCursor(step, 0, '');
+            cursor = nextTargetRecruitCursor(step, 0, '', undefined, stepsToRun);
             if (cursor.cycleDone) {
               break;
             }
@@ -1091,7 +1107,7 @@ export class IntegrationsService {
           if (timedOut) {
             cursor = { step, afterId: lastId || cursor.afterId, cycleDone: false };
           } else {
-            cursor = nextTargetRecruitCursor(step, fetched, lastId);
+            cursor = nextTargetRecruitCursor(step, fetched, lastId, undefined, stepsToRun);
             if (cursor.step !== step || cursor.cycleDone) {
               settings[TR_SYNC_STEP_META[step].completedKey] = new Date().toISOString();
             }

@@ -1742,6 +1742,7 @@ export interface TargetRecruitSyncStepProgress {
   total: number | null;
   fetched: number;
   upserted: number;
+  included?: boolean;
   status: 'pending' | 'running' | 'done' | 'error';
   error?: string;
 }

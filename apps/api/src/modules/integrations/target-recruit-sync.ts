@@ -154,10 +154,16 @@ export async function upsertTargetRecruitCandidate(
   return result.created ? 'created' : 'updated';
 }
 
-export const TR_SYNC_PAGE_SIZE = 50;
+export const TR_SYNC_PAGE_SIZE = 200;
 
-const STEPS = ['accounts', 'jobs', 'applicants', 'allocations', 'hours'] as const;
-export type TargetRecruitSyncStep = (typeof STEPS)[number];
+export const TARGET_RECRUIT_SYNC_STEPS = [
+  'accounts',
+  'jobs',
+  'applicants',
+  'allocations',
+  'hours',
+] as const;
+export type TargetRecruitSyncStep = (typeof TARGET_RECRUIT_SYNC_STEPS)[number];
 
 export const TR_SYNC_STEP_META: Record<
   TargetRecruitSyncStep,
@@ -321,30 +327,42 @@ export function soqlPagedFrom(sobject: string, afterId?: string, limit = TR_SYNC
   return `FROM ${sobject}${where} ORDER BY Id ASC LIMIT ${limit}`;
 }
 
+export function parseTargetRecruitSteps(input: unknown): TargetRecruitSyncStep[] {
+  const tokens = Array.isArray(input)
+    ? input.map((item) => String(item).trim())
+    : typeof input === 'string'
+      ? input.split(/[,\s]+/).map((item) => item.trim())
+      : [];
+  const selected = TARGET_RECRUIT_SYNC_STEPS.filter((step) => tokens.includes(step));
+  return selected.length > 0 ? [...selected] : [...TARGET_RECRUIT_SYNC_STEPS];
+}
+
 export function nextTargetRecruitCursor(
   step: TargetRecruitSyncStep,
   fetched: number,
   lastId: string,
   pageSize = TR_SYNC_PAGE_SIZE,
+  steps: readonly TargetRecruitSyncStep[] = TARGET_RECRUIT_SYNC_STEPS,
 ): { step: TargetRecruitSyncStep; afterId: string; cycleDone: boolean } {
+  const sequence = steps.length > 0 ? steps : TARGET_RECRUIT_SYNC_STEPS;
   if (fetched >= pageSize && lastId) {
     return { step, afterId: lastId, cycleDone: false };
   }
-  const index = STEPS.indexOf(step);
-  if (index < STEPS.length - 1) {
-    return { step: STEPS[index + 1]!, afterId: '', cycleDone: false };
+  const index = sequence.indexOf(step);
+  if (index >= 0 && index < sequence.length - 1) {
+    return { step: sequence[index + 1]!, afterId: '', cycleDone: false };
   }
-  return { step: 'accounts', afterId: '', cycleDone: true };
+  return { step: sequence[0] ?? 'accounts', afterId: '', cycleDone: true };
 }
 
 export function parseTargetRecruitCursor(settings: Record<string, string>): {
   step: TargetRecruitSyncStep;
   afterId: string;
 } {
-  const step = STEPS.includes(settings.trCursorStep as TargetRecruitSyncStep)
-    ? (settings.trCursorStep as TargetRecruitSyncStep)
-    : 'accounts';
-  const afterId = isSalesforceId(settings.trCursorAfterId) ? settings.trCursorAfterId : '';
+  const steps = parseTargetRecruitSteps(settings.trSyncSteps);
+  const requested = settings.trCursorStep as TargetRecruitSyncStep;
+  const step = steps.includes(requested) ? requested : (steps[0] ?? 'accounts');
+  const afterId = isSalesforceId(settings.trCursorAfterId) && step === requested ? settings.trCursorAfterId : '';
   return { step, afterId };
 }
 
@@ -354,13 +372,17 @@ export function buildTargetRecruitStepProgress(input: {
   cycleDone: boolean;
   skipped: Array<{ reason: string }>;
 }): TargetRecruitSyncStepProgress[] {
-  const currentIndex = STEPS.indexOf(input.currentStep);
-  return STEPS.map((key, index) => {
+  const included = parseTargetRecruitSteps(input.settings.trSyncSteps);
+  const currentIndex = included.indexOf(input.currentStep);
+  return TARGET_RECRUIT_SYNC_STEPS.map((key) => {
     const meta = TR_SYNC_STEP_META[key];
+    const includedIndex = included.indexOf(key);
     let status: TargetRecruitSyncStepProgress['status'] = 'pending';
-    if (input.cycleDone || index < currentIndex) {
+    if (includedIndex < 0) {
+      status = 'pending';
+    } else if (input.cycleDone || (currentIndex >= 0 && includedIndex < currentIndex)) {
       status = 'done';
-    } else if (index === currentIndex) {
+    } else if (key === input.currentStep) {
       status = 'running';
     }
     const stepError = input.skipped.find((item) => item.reason.toLowerCase().includes(key.slice(0, 4)));
@@ -377,6 +399,7 @@ export function buildTargetRecruitStepProgress(input: {
       total: optionalNumberSetting(input.settings, meta.totalKey),
       fetched: numberSetting(input.settings, meta.doneKey),
       upserted: numberSetting(input.settings, meta.doneKey),
+      included: includedIndex >= 0,
       status,
       error: status === 'error' ? (stepError?.reason ?? input.skipped[0]?.reason) : undefined,
     };

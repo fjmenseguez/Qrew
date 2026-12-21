@@ -75,6 +75,14 @@ const TR_STEP_META: Array<{
   },
 ];
 
+const ALL_TR_STEPS = TR_STEP_META.map((step) => step.key);
+
+function parseSelectedTrSteps(value: string | undefined): TargetRecruitSyncStepProgress['key'][] {
+  const tokens = (value ?? '').split(/[,\s]+/).filter(Boolean);
+  const selected = ALL_TR_STEPS.filter((key) => tokens.includes(key));
+  return selected.length > 0 ? selected : [...ALL_TR_STEPS];
+}
+
 function parseCount(value: string | undefined): number | null {
   if (value == null || value === '') {
     return null;
@@ -115,9 +123,15 @@ function stepsFromSettings(settings: Record<string, string>): TargetRecruitSyncS
 function TargetRecruitProgress({
   steps,
   running,
+  selected,
+  onToggle,
+  canSelect,
 }: {
   steps: TargetRecruitSyncStepProgress[];
   running: boolean;
+  selected: TargetRecruitSyncStepProgress['key'][];
+  onToggle: (key: TargetRecruitSyncStepProgress['key']) => void;
+  canSelect: boolean;
 }) {
   return (
     <div className="mt-3 space-y-2 rounded-[16px] border border-border bg-surface p-3">
@@ -125,6 +139,7 @@ function TargetRecruitProgress({
         const total = step.total == null ? null : Math.max(step.total, step.upserted);
         const percent =
           total && total > 0 ? Math.min(100, Math.round((step.upserted / total) * 100)) : 0;
+        const checked = selected.includes(step.key);
         const statusClass =
           step.status === 'done'
             ? 'text-success'
@@ -136,12 +151,21 @@ function TargetRecruitProgress({
         return (
           <div key={step.key}>
             <div className="flex items-baseline justify-between gap-3 text-[13px]">
-              <span className="text-fg">
-                {step.label}
-                {step.sobject ? (
-                  <span className="ml-2 text-[12px] text-fg-muted">{step.sobject}</span>
-                ) : null}
-              </span>
+              <label className="flex min-w-0 items-center gap-2 text-fg">
+                <input
+                  type="checkbox"
+                  className="size-3.5 shrink-0 accent-[var(--brand)]"
+                  checked={checked}
+                  disabled={!canSelect || running}
+                  onChange={() => onToggle(step.key)}
+                />
+                <span>
+                  {step.label}
+                  {step.sobject ? (
+                    <span className="ml-2 text-[12px] text-fg-muted">{step.sobject}</span>
+                  ) : null}
+                </span>
+              </label>
               <span className={`tabular-nums ${statusClass}`}>
                 {formatCount(step.upserted)} / {formatCount(total)}
               </span>
@@ -159,6 +183,8 @@ function TargetRecruitProgress({
                   ? `Migrated ${formatCount(step.upserted)} of ${formatCount(total)}`
                   : step.status === 'error'
                     ? (step.error ?? 'This endpoint failed.')
+                    : !checked
+                    ? 'Not included in this run'
                     : total == null
                       ? 'Waiting to count records'
                       : `${formatCount(total)} records to migrate`}
@@ -193,7 +219,7 @@ const CATALOG: Array<{
   {
     provider: INTEGRATION_PROVIDERS.TARGET_RECRUIT,
     title: 'Salesforce recruiting (Avature / TargetRecruit)',
-    help: 'Sync all queues a background job (cron continues if you leave this page). Order: accounts, jobs, applicants (AVTRRT__Job_Applicant__c), placements, timesheet hours. Unchanged endpoints from today are skipped.',
+    help: 'Check the Salesforce objects to migrate, then Sync selected. Cron continues if you leave this page. Uncheck accounts/jobs to run only applicants, placements, or timesheet hours. Each pass reads 200 rows. Unchanged objects from today are skipped unless you start a new run.',
     settings: [
       {
         name: 'instanceUrl',
@@ -237,6 +263,7 @@ export function IntegrationsSettingsCard() {
   const [humandSync, setHumandSync] = useState<HumandSyncResult | null>(null);
   const [targetRecruitSync, setTargetRecruitSync] = useState<TargetRecruitSyncResult | null>(null);
   const [employeeSearch, setEmployeeSearch] = useState('');
+  const [trSteps, setTrSteps] = useState<TargetRecruitSyncStepProgress['key'][]>([...ALL_TR_STEPS]);
 
   useEffect(() => {
     void api
@@ -248,6 +275,10 @@ export function IntegrationsSettingsCard() {
           next[row.provider] = { settings: { ...row.settings }, secrets: {}, enabled: row.enabled };
         }
         setDrafts(next);
+        const tr = list.find((row) => row.provider === INTEGRATION_PROVIDERS.TARGET_RECRUIT);
+        if (tr?.settings.trSyncSteps) {
+          setTrSteps(parseSelectedTrSteps(tr.settings.trSyncSteps));
+        }
       })
       .catch((cause) => {
         setError(cause instanceof ApiClientError ? cause.message : 'Unable to load integrations.');
@@ -365,7 +396,7 @@ export function IntegrationsSettingsCard() {
   }
 
   async function onSyncTargetRecruitAll() {
-    if (!canManage) {
+    if (!canManage || trSteps.length === 0) {
       return;
     }
     setSyncing(INTEGRATION_PROVIDERS.TARGET_RECRUIT);
@@ -387,7 +418,7 @@ export function IntegrationsSettingsCard() {
       timedOut: true,
       cycleDone: false,
       running: true,
-      currentStep: 'accounts',
+      currentStep: trSteps[0] ?? 'accounts',
       steps: TR_STEP_META.map((meta) => ({
         key: meta.key,
         label: meta.label,
@@ -395,12 +426,13 @@ export function IntegrationsSettingsCard() {
         total: null,
         fetched: 0,
         upserted: 0,
-        status: meta.key === 'accounts' ? 'running' : 'pending',
+        included: trSteps.includes(meta.key),
+        status: meta.key === trSteps[0] ? 'running' : 'pending',
       })),
-      message: 'Queueing Sync all…',
+      message: 'Queueing selected Salesforce objects…',
     });
     try {
-      let last = await api.syncTargetRecruit({ reset: true, enqueue: true });
+      let last = await api.syncTargetRecruit({ reset: true, enqueue: true, steps: trSteps });
       setTargetRecruitSync(last);
       for (let pass = 0; pass < 800 && !last.cycleDone; pass += 1) {
         await new Promise((resolve) => setTimeout(resolve, 2000));
@@ -605,6 +637,15 @@ export function IntegrationsSettingsCard() {
                         syncing === INTEGRATION_PROVIDERS.TARGET_RECRUIT ||
                         Boolean(targetRecruitSync?.running)
                       }
+                      selected={trSteps}
+                      canSelect={canManage}
+                      onToggle={(key) => {
+                        setTrSteps((current) =>
+                          current.includes(key)
+                            ? current.filter((item) => item !== key)
+                            : ALL_TR_STEPS.filter((item) => item === key || current.includes(item)),
+                        );
+                      }}
                       steps={
                         targetRecruitSync?.steps?.length
                           ? targetRecruitSync.steps
@@ -664,10 +705,19 @@ export function IntegrationsSettingsCard() {
                     {item.provider === INTEGRATION_PROVIDERS.TARGET_RECRUIT ? (
                       <Button
                         type="button"
-                        disabled={saving === item.provider || testing === item.provider || Boolean(syncing)}
+                        disabled={
+                          saving === item.provider ||
+                          testing === item.provider ||
+                          Boolean(syncing) ||
+                          trSteps.length === 0
+                        }
                         onClick={() => void onSyncTargetRecruitAll()}
                       >
-                        {syncing === INTEGRATION_PROVIDERS.TARGET_RECRUIT ? 'Syncing all…' : 'Sync all'}
+                        {syncing === INTEGRATION_PROVIDERS.TARGET_RECRUIT
+                          ? 'Syncing…'
+                          : trSteps.length === ALL_TR_STEPS.length
+                            ? 'Sync all'
+                            : 'Sync selected'}
                       </Button>
                     ) : null}
                   </div>

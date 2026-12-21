@@ -98,6 +98,20 @@ describe('TargetRecruitClient', () => {
     expect(page.records).toHaveLength(2);
   });
 
+  it('reuses Salesforce describe for the same sObject during a sync pass', async () => {
+    let describes = 0;
+    const client = new TargetRecruitClient(INSTANCE, API_KEY, async (url) => {
+      if (String(url).includes('/describe')) {
+        describes += 1;
+        return jsonResponse(200, { name: 'Contact', queryable: true, fields: [{ name: 'Email' }] });
+      }
+      return jsonResponse(200, { records: [], done: true, totalSize: 0 });
+    });
+    await client.describeSobject('Contact');
+    await client.describeSobject('Contact');
+    expect(describes).toBe(1);
+  });
+
   it('exchanges consumer key and secret for an access token before REST calls', async () => {
     const clientId = '3MVG9consumer-key';
     const clientSecret = 'connected-app-secret';

@@ -16,15 +16,25 @@ export type SalesforceQueryPage = {
   records: unknown[];
 };
 
+type SalesforceDescribeResult = {
+  name: string;
+  label: string | null;
+  queryable: boolean;
+  fields: string[];
+  relationshipNames: string[];
+  lookups: Array<{ name: string; relationshipName: string; referenceTo: string[] }>;
+};
+
 export class TargetRecruitClient {
   private accessToken: string | null = null;
   private baseUrl: string;
+  private readonly describeCache = new Map<string, SalesforceDescribeResult>();
 
   constructor(
     instanceUrl: string,
     private readonly apiKey: string,
     private readonly fetchImpl: FetchLike = fetch,
-    private readonly timeoutMs = 8_000,
+    private readonly timeoutMs = 12_000,
     private readonly apiSecret = '',
   ) {
     this.baseUrl = instanceUrl.replace(/\/$/, '');
@@ -39,14 +49,17 @@ export class TargetRecruitClient {
     await this.query(`SELECT Id FROM Organization LIMIT 1`);
   }
 
-  async describeSobject(name: string): Promise<{
-    name: string;
-    label: string | null;
-    queryable: boolean;
-    fields: string[];
-    relationshipNames: string[];
-    lookups: Array<{ name: string; relationshipName: string; referenceTo: string[] }>;
-  }> {
+  async describeSobject(name: string): Promise<SalesforceDescribeResult> {
+    const cached = this.describeCache.get(name);
+    if (cached) {
+      return cached;
+    }
+    const described = await this.loadDescribe(name);
+    this.describeCache.set(name, described);
+    return described;
+  }
+
+  private async loadDescribe(name: string): Promise<SalesforceDescribeResult> {
     const json = await this.requestJson(
       `/services/data/${SALESFORCE_API_VERSION}/sobjects/${encodeURIComponent(name)}/describe`,
     );

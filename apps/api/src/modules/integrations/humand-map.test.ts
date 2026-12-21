@@ -75,6 +75,21 @@ describe('mapHumandUser', () => {
     expect(mapped?.personalEmail).toBe('fede.home@gmail.com');
   });
 
+  it('maps Distillery Personal Email custom field when value is a string array', () => {
+    const mapped = mapHumandUser({
+      ...sampleUser,
+      fields: [
+        ...sampleUser.fields,
+        {
+          id: 'b988ade8-8bd4-46a6-bd7d-a96d8c916446',
+          name: 'Personal Email',
+          value: ['federico.menseguez@gmail.com'],
+        },
+      ],
+    });
+    expect(mapped?.personalEmail).toBe('federico.menseguez@gmail.com');
+  });
+
   it('maps secondary / Spanish personal email custom fields', () => {
     expect(
       mapHumandUser({

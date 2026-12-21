@@ -274,7 +274,7 @@ export class IntegrationsService {
     const client = new HumandClient(normalizeHumandBaseUrl(settings.baseUrl), apiKey);
     const deadline = invocationDeadlineMs();
     const onVercel = Boolean(process.env.VERCEL);
-    const pageSize = onVercel ? 5 : 50;
+    const pageSize = 50;
     const search = options.search?.trim() || '';
     const oneOff = Boolean(search);
     const runEmployees = oneOff || this.jobEnabled(settings, 'jobEmployeesEnabled');

@@ -1,3 +1,5 @@
+import { extractHumandUserItems } from './humand-map.js';
+
 export const DEFAULT_HUMAND_BASE_URL = 'https://api-prod.humand.co/public/api/v1';
 
 export function normalizeHumandBaseUrl(raw?: string | null): string {
@@ -46,8 +48,13 @@ export class HumandClient {
       params.set('search', search.trim());
     }
     const json = await this.getJson(`/users?${params.toString()}`);
-    const users = Array.isArray(json.users) ? json.users : [];
-    const count = typeof json.count === 'number' ? json.count : users.length;
+    const users = extractHumandUserItems(json);
+    const count =
+      typeof json.count === 'number'
+        ? json.count
+        : typeof json.total === 'number'
+          ? json.total
+          : users.length;
     return { count, users };
   }
 

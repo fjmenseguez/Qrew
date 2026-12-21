@@ -74,8 +74,38 @@ function asEmail(value: unknown): string | null {
   return text?.includes('@') ? text : null;
 }
 
+function normalizeFieldKey(value: string): string {
+  return value.trim().toLowerCase().replace(/[\s_-]+/g, '');
+}
+
 function fieldDisplayName(row: Record<string, unknown>): string {
   return asString(row.name) ?? asString(row.label) ?? asString(row.title) ?? asString(row.sharedId) ?? '';
+}
+
+function fieldBag(user: Record<string, unknown>): unknown[] {
+  const fields = Array.isArray(user.fields) ? user.fields : [];
+  const profile = Array.isArray(user.profileFields) ? user.profileFields : [];
+  return [...fields, ...profile];
+}
+
+/** Same as Invoice Hub: match custom field names, unwrap string or string[]. */
+function extractFieldByName(fields: unknown, names: string[]): string | null {
+  if (!Array.isArray(fields)) {
+    return null;
+  }
+  const wanted = new Set(names.map(normalizeFieldKey));
+  for (const item of fields) {
+    const row = asRecord(item);
+    if (!row) {
+      continue;
+    }
+    const name = fieldDisplayName(row);
+    if (!name || !wanted.has(normalizeFieldKey(name))) {
+      continue;
+    }
+    return asString(row.value);
+  }
+  return null;
 }
 
 function looksLikePersonalEmailField(name: string): boolean {
@@ -133,7 +163,20 @@ function emailsFromUnknown(value: unknown): string[] {
 }
 
 function personalEmailFromUser(user: Record<string, unknown>, workEmail: string): string | null {
+  const fields = fieldBag(user);
+  const named = extractFieldByName(fields, [
+    'Personal Email',
+    'Secondary Email',
+    'Secondary e-mail',
+    'Private Email',
+    'Alternative Email',
+    'Home Email',
+    'Email personal',
+    'Correo personal',
+    'Correo secundario',
+  ]);
   const candidates: Array<string | null> = [
+    asEmail(named),
     asEmail(user.personalEmail),
     asEmail(user.secondaryEmail),
     asEmail(user.privateEmail),
@@ -143,17 +186,12 @@ function personalEmailFromUser(user: Record<string, unknown>, workEmail: string)
     asEmail(user.personal_email),
     asEmail(user.secondary_email),
   ];
-  if (Array.isArray(user.fields)) {
-    for (const raw of user.fields) {
-      const row = asRecord(raw);
-      if (!row) {
-        continue;
-      }
-      if (!looksLikePersonalEmailField(fieldDisplayName(row))) {
-        continue;
-      }
-      candidates.push(asEmail(row.value));
+  for (const raw of fields) {
+    const row = asRecord(raw);
+    if (!row || !looksLikePersonalEmailField(fieldDisplayName(row))) {
+      continue;
     }
+    candidates.push(asEmail(row.value));
   }
   candidates.push(...emailsFromUnknown(user.emails));
   for (const email of candidates) {
@@ -462,6 +500,29 @@ export function parseStringMap(raw: string | undefined): Record<string, string> 
   }
 }
 
+export function extractHumandUserItems(payload: unknown): unknown[] {
+  if (Array.isArray(payload)) {
+    return payload;
+  }
+  const record = asRecord(payload);
+  if (!record) {
+    return [];
+  }
+  if (Array.isArray(record.users)) {
+    return record.users;
+  }
+  if (Array.isArray(record.items)) {
+    return record.items;
+  }
+  if (Array.isArray(record.content)) {
+    return record.content;
+  }
+  if (Array.isArray(record.data)) {
+    return record.data;
+  }
+  return [];
+}
+
 export function mapHumandUser(raw: unknown): HumandTalentDraft | null {
   const user = asRecord(raw);
   if (!user) {
@@ -471,44 +532,45 @@ export function mapHumandUser(raw: unknown): HumandTalentDraft | null {
   if (!email) {
     return null;
   }
+  const fields = fieldBag(user);
   const firstName = asString(user.firstName) ?? 'Unknown';
   const lastName = asString(user.lastName) ?? 'Employee';
   const deleted = user.deleted === true;
   const statusRaw = asString(user.status)?.toUpperCase() ?? '';
   const country =
-    normalizeCountryCode(asString(fieldValue(user.fields, 'Address (Country)'))) ??
+    normalizeCountryCode(asString(fieldValue(fields, 'Address (Country)'))) ??
     normalizeCountryCode(segmentationItem(user.segmentations, 'Location')) ??
-    normalizeCountryCode(asString(fieldValue(user.fields, 'Applicable Holidays')));
+    normalizeCountryCode(asString(fieldValue(fields, 'Applicable Holidays')));
   const location =
-    asString(fieldValue(user.fields, 'Address (City)')) ??
+    asString(fieldValue(fields, 'Address (City)')) ??
     segmentationItem(user.segmentations, 'Office') ??
     segmentationItem(user.segmentations, 'Location');
-  const engagement = fold(asString(fieldValue(user.fields, 'Engagement type')) ?? '');
+  const engagement = fold(asString(fieldValue(fields, 'Engagement type')) ?? '');
   const monthly =
-    asNumber(fieldValue(user.fields, 'Monthy Salary 1')) ??
-    asNumber(fieldValue(user.fields, 'Monthly Salary 1'));
-  const annual = asNumber(fieldValue(user.fields, 'Annual Salary (USD)'));
+    asNumber(fieldValue(fields, 'Monthy Salary 1')) ??
+    asNumber(fieldValue(fields, 'Monthly Salary 1'));
+  const annual = asNumber(fieldValue(fields, 'Annual Salary (USD)'));
   const salaryAmount = monthly ?? (annual !== null ? Math.round((annual / 12) * 100) / 100 : null);
   return {
     email,
     personalEmail: personalEmailFromUser(user, email),
     firstName,
     lastName,
-    hireDate: isoDate(user.hiringDate) ?? isoDate(fieldValue(user.fields, 'First Hire Date')),
+    hireDate: isoDate(user.hiringDate) ?? isoDate(fieldValue(fields, 'First Hire Date')),
     country,
     location,
-    timezone: asString(fieldValue(user.fields, 'TimeZone')),
+    timezone: asString(fieldValue(fields, 'TimeZone')),
     department: segmentationItem(user.segmentations, 'Department'),
     employmentType: engagement.includes('CONTRACT') ? 'CONTRACT' : 'FULL_TIME',
     status: deleted || (statusRaw && statusRaw !== 'ACTIVE') ? 'TERMINATED' : 'ACTIVE',
     holidayCalendarHint:
-      asString(fieldValue(user.fields, 'Applicable Holidays')) ??
+      asString(fieldValue(fields, 'Applicable Holidays')) ??
       segmentationItem(user.segmentations, 'Applicable Holidays'),
     // Distillery /users payloads often omit Job Title; we only copy a real title-like field.
-    jobTitle: jobTitleFromUser(user.fields, user.segmentations, user),
-    seniority: firstNamedString(user.fields, user.segmentations, ['Seniority']),
+    jobTitle: jobTitleFromUser(fields, user.segmentations, user),
+    seniority: firstNamedString(fields, user.segmentations, ['Seniority']),
     isManager: humandIsManager(
-      firstNamedString(user.fields, user.segmentations, [
+      firstNamedString(fields, user.segmentations, [
         'Management Position',
         'Is Manager',
         'People Manager',
@@ -519,7 +581,7 @@ export function mapHumandUser(raw: unknown): HumandTalentDraft | null {
     employeeInternalId: asString(user.employeeInternalId)?.toLowerCase() ?? email,
     salaryAmount,
     salaryPeriod: 'MONTHLY',
-    currency: asString(fieldValue(user.fields, 'Currency 1')) ?? (annual !== null ? 'USD' : null),
+    currency: asString(fieldValue(fields, 'Currency 1')) ?? (annual !== null ? 'USD' : null),
   };
 }
 

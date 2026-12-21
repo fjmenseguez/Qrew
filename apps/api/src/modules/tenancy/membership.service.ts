@@ -73,12 +73,34 @@ export class MembershipService {
       }),
     ]);
 
+    const userIds = rows.map((row) => row.userId);
+    const emails = rows.map((row) => row.user.email.toLowerCase());
+    const talent =
+      userIds.length === 0
+        ? []
+        : await this.prisma.talentProfile.findMany({
+            where: {
+              organizationId,
+              deletedAt: null,
+              OR: [{ userId: { in: userIds } }, { email: { in: emails } }],
+            },
+            select: { userId: true, email: true, personalEmail: true },
+          });
+    const personalByUserId = new Map(
+      talent.filter((row) => row.userId && row.personalEmail).map((row) => [row.userId as string, row.personalEmail]),
+    );
+    const personalByEmail = new Map(
+      talent.filter((row) => row.personalEmail).map((row) => [row.email.toLowerCase(), row.personalEmail]),
+    );
+
     return {
       data: rows.map((row) => ({
         id: row.id,
         userId: row.userId,
         name: row.user.name,
         email: row.user.email,
+        personalEmail:
+          personalByUserId.get(row.userId) ?? personalByEmail.get(row.user.email.toLowerCase()) ?? null,
         status: row.status,
         roles: sortRoleKeys(row.roles.map((item) => item.role.key)),
         joinedAt: row.createdAt.toISOString(),

@@ -3,6 +3,7 @@ import { normalizeCountryCode } from '../timesheets/holiday-country.js';
 
 export type HumandTalentDraft = {
   email: string;
+  personalEmail: string | null;
   firstName: string;
   lastName: string;
   hireDate: string | null;
@@ -68,6 +69,101 @@ function asNumber(value: unknown): number | null {
   return Number.isFinite(parsed) ? parsed : null;
 }
 
+function asEmail(value: unknown): string | null {
+  const text = asString(value)?.toLowerCase();
+  return text?.includes('@') ? text : null;
+}
+
+function fieldDisplayName(row: Record<string, unknown>): string {
+  return asString(row.name) ?? asString(row.label) ?? asString(row.title) ?? asString(row.sharedId) ?? '';
+}
+
+function looksLikePersonalEmailField(name: string): boolean {
+  const folded = fold(name);
+  if (!folded) {
+    return false;
+  }
+  const isMail = folded.includes('EMAIL') || folded.includes('MAIL') || folded.includes('CORREO');
+  if (!isMail) {
+    return false;
+  }
+  if (
+    folded === 'EMAIL' ||
+    folded === 'MAIL' ||
+    folded === 'CORREO' ||
+    folded === 'CORREOELECTRONICO' ||
+    folded.includes('WORK') ||
+    folded.includes('COMPANY') ||
+    folded.includes('CORPORATE') ||
+    folded.includes('EMPRESA') ||
+    folded.includes('LABORAL')
+  ) {
+    return false;
+  }
+  return (
+    folded.includes('PERSONAL') ||
+    folded.includes('SECONDARY') ||
+    folded.includes('SECUND') ||
+    folded.includes('ALTERNATIVE') ||
+    folded.includes('ALTERNATE') ||
+    folded.includes('PRIVATE') ||
+    folded.includes('HOME') ||
+    folded.includes('PARTICULAR') ||
+    folded.endsWith('EMAIL2') ||
+    folded.endsWith('MAIL2') ||
+    folded.endsWith('CORREO2')
+  );
+}
+
+function emailsFromUnknown(value: unknown): string[] {
+  if (Array.isArray(value)) {
+    return value.flatMap((item) => emailsFromUnknown(item));
+  }
+  const row = asRecord(value);
+  if (row) {
+    const typed = fold(asString(row.type) ?? asString(row.kind) ?? asString(row.label) ?? '');
+    const email = asEmail(row.email) ?? asEmail(row.value) ?? asEmail(row.address);
+    if (email && (!typed || looksLikePersonalEmailField(typed) || typed === 'PERSONAL' || typed === 'SECONDARY')) {
+      return [email];
+    }
+    return email ? [email] : [];
+  }
+  const single = asEmail(value);
+  return single ? [single] : [];
+}
+
+function personalEmailFromUser(user: Record<string, unknown>, workEmail: string): string | null {
+  const candidates: Array<string | null> = [
+    asEmail(user.personalEmail),
+    asEmail(user.secondaryEmail),
+    asEmail(user.privateEmail),
+    asEmail(user.alternativeEmail),
+    asEmail(user.alternateEmail),
+    asEmail(user.homeEmail),
+    asEmail(user.personal_email),
+    asEmail(user.secondary_email),
+  ];
+  if (Array.isArray(user.fields)) {
+    for (const raw of user.fields) {
+      const row = asRecord(raw);
+      if (!row) {
+        continue;
+      }
+      if (!looksLikePersonalEmailField(fieldDisplayName(row))) {
+        continue;
+      }
+      candidates.push(asEmail(row.value));
+    }
+  }
+  candidates.push(...emailsFromUnknown(user.emails));
+  for (const email of candidates) {
+    if (email && email !== workEmail) {
+      return email;
+    }
+  }
+  return null;
+}
+
 function asString(value: unknown): string | null {
   if (typeof value === 'string' && value.trim()) {
     return value.trim();
@@ -109,7 +205,7 @@ function fieldValue(fields: unknown, name: string): unknown {
   for (const raw of fields) {
     const row = asRecord(raw);
     if (!row) continue;
-    if (fold(asString(row.name) ?? '') === wanted) {
+    if (fold(fieldDisplayName(row)) === wanted) {
       return row.value;
     }
   }
@@ -371,8 +467,8 @@ export function mapHumandUser(raw: unknown): HumandTalentDraft | null {
   if (!user) {
     return null;
   }
-  const email = asString(user.email)?.toLowerCase() ?? asString(user.employeeInternalId)?.toLowerCase();
-  if (!email || !email.includes('@')) {
+  const email = asEmail(user.email) ?? asEmail(user.employeeInternalId);
+  if (!email) {
     return null;
   }
   const firstName = asString(user.firstName) ?? 'Unknown';
@@ -395,6 +491,7 @@ export function mapHumandUser(raw: unknown): HumandTalentDraft | null {
   const salaryAmount = monthly ?? (annual !== null ? Math.round((annual / 12) * 100) / 100 : null);
   return {
     email,
+    personalEmail: personalEmailFromUser(user, email),
     firstName,
     lastName,
     hireDate: isoDate(user.hiringDate) ?? isoDate(fieldValue(user.fields, 'First Hire Date')),

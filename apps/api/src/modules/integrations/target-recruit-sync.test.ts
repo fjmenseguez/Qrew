@@ -22,7 +22,13 @@ type CandidateRow = {
   firstName: string;
   deletedAt: Date | null;
 };
-type TalentRow = { id: string; organizationId: string; email: string; deletedAt: Date | null };
+type TalentRow = {
+  id: string;
+  organizationId: string;
+  email: string;
+  personalEmail?: string | null;
+  deletedAt: Date | null;
+};
 
 function memoryDb(seed?: { jobs?: JobRow[]; candidates?: CandidateRow[]; talent?: TalentRow[] }): TargetRecruitDb & {
   jobs: JobRow[];
@@ -96,12 +102,23 @@ function memoryDb(seed?: { jobs?: JobRow[]; candidates?: CandidateRow[]; talent?
     },
     talentProfile: {
       findFirst: async ({ where }) =>
-        talent.find(
-          (row) =>
-            row.organizationId === where.organizationId &&
-            row.email === where.email &&
-            (where.deletedAt === undefined || row.deletedAt === where.deletedAt),
-        ) ?? null,
+        talent.find((row) => {
+          if (row.organizationId !== where.organizationId) {
+            return false;
+          }
+          if (where.deletedAt !== undefined && row.deletedAt !== where.deletedAt) {
+            return false;
+          }
+          const clauses = [
+            ...(Array.isArray(where.OR) ? where.OR : []),
+            ...(where.email || where.personalEmail ? [where] : []),
+          ] as Array<{ email?: string; personalEmail?: string }>;
+          return clauses.some(
+            (clause) =>
+              (clause.email && row.email === clause.email) ||
+              (clause.personalEmail && row.personalEmail === clause.personalEmail),
+          );
+        }) ?? null,
     },
   };
 }
@@ -186,6 +203,21 @@ describe('upsertTargetRecruitCandidate', () => {
     });
     expect(await upsertTargetRecruitCandidate(db, 'org-a', 'actor', candidate)).toBe('skipped-employee');
     expect(db.candidates).toHaveLength(0);
+
+    const byPersonal = memoryDb({
+      talent: [
+        {
+          id: 'tp2',
+          organizationId: 'org-a',
+          email: 'maya@distillery.com',
+          personalEmail: 'maya@example.test',
+          deletedAt: null,
+        },
+      ],
+    });
+    expect(await upsertTargetRecruitCandidate(byPersonal, 'org-a', 'actor', candidate)).toBe(
+      'skipped-employee',
+    );
 
     const empty = memoryDb();
     await upsertTargetRecruitCandidate(empty, 'org-a', 'actor', candidate);

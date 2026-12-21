@@ -902,6 +902,7 @@ export interface TalentListItem {
   firstName: string;
   lastName: string;
   email: string;
+  personalEmail: string | null;
   jobTitle: string | null;
   department: string | null;
   status: string;
@@ -1569,6 +1570,7 @@ export interface AuthSession {
 export interface MyProfileRecord {
   name: string;
   email: string;
+  personalEmail: string | null;
   avatarUrl: string | null;
   roles: string[];
   jobTitle: string | null;
@@ -1591,6 +1593,7 @@ export interface MemberRecord {
   userId: string;
   name: string;
   email: string;
+  personalEmail: string | null;
   status: string;
   roles: string[];
   joinedAt: string;

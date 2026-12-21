@@ -116,6 +116,10 @@ export function TalentPersonDetailPage() {
           <p className="mt-1 text-[13px] text-fg-secondary">
             {person.jobTitle ?? 'No title'} · {person.status}
           </p>
+          <p className="mt-1 text-[13px] text-fg-muted">
+            Work: {person.email}
+            {person.personalEmail ? ` · Personal: ${person.personalEmail}` : ' · Personal: —'}
+          </p>
         </div>
         <Button
           variant="danger"
@@ -126,11 +130,26 @@ export function TalentPersonDetailPage() {
       </div>
       {error ? <p className="mt-3 text-[13px] text-danger">{error}</p> : null}
       <form onSubmit={onSave} className="mt-4 grid gap-3 rounded-[16px] border border-border bg-surface p-5 md:grid-cols-2">
-        <input
-          value={person.email}
-          onChange={(event) => setPerson({ ...person, email: event.target.value })}
-          className="h-10 rounded-[10px] border border-border px-3 text-[14px]"
-        />
+        <p className="text-[13px] font-semibold text-fg md:col-span-2">Emails</p>
+        <label className="text-[12px] text-fg-secondary">
+          Work email
+          <input
+            type="email"
+            value={person.email}
+            onChange={(event) => setPerson({ ...person, email: event.target.value })}
+            className="mt-1 h-10 w-full rounded-[10px] border border-border px-3 text-[14px] text-fg"
+          />
+        </label>
+        <label className="text-[12px] text-fg-secondary">
+          Personal / secondary email
+          <input
+            type="email"
+            placeholder="From Humand (personal or secondary)"
+            value={person.personalEmail ?? ''}
+            onChange={(event) => setPerson({ ...person, personalEmail: event.target.value || null })}
+            className="mt-1 h-10 w-full rounded-[10px] border border-border px-3 text-[14px] text-fg"
+          />
+        </label>
         <input
           placeholder="Job title"
           value={person.jobTitle ?? ''}

@@ -1093,6 +1093,7 @@ model TalentProfile {
   firstName       String          @map("first_name")
   lastName        String          @map("last_name")
   email           String
+  personalEmail   String?         @map("personal_email")
   jobTitle        String?         @map("job_title")
   seniority       String?
   department      String?
@@ -1136,6 +1137,7 @@ model TalentProfile {
   @@index([organizationId, lastName])
   @@index([organizationId, status])
   @@index([organizationId, email])
+  @@index([organizationId, personalEmail])
   @@index([organizationId, userId])
   @@index([candidateId])
   @@index([holidayCalendarId])

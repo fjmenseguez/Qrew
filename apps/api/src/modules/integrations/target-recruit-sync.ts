@@ -50,7 +50,7 @@ export type TargetRecruitDb = {
   };
   talentProfile: {
     findFirst: (args: {
-      where: { organizationId: string; email: string; deletedAt?: null };
+      where: Record<string, unknown>;
       select: { id: true };
     }) => Promise<{ id: string } | null>;
   };
@@ -106,7 +106,10 @@ export async function upsertTargetRecruitCandidate(
   draft: TargetRecruitCandidateDraft,
 ): Promise<'created' | 'updated' | 'skipped-employee'> {
   const employee = await db.talentProfile.findFirst({
-    where: { organizationId, email: draft.email },
+    where: {
+      organizationId,
+      OR: [{ email: draft.email }, { personalEmail: draft.email }],
+    },
     select: { id: true },
   });
   if (employee) {

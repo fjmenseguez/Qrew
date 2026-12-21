@@ -249,6 +249,7 @@ export function UsersPage() {
             <thead>
               <tr className="text-fg-secondary">
                 <th className="px-5 py-2 font-medium">User</th>
+                <th className="px-5 py-2 font-medium">Personal email</th>
                 <th className="px-5 py-2 font-medium">Roles</th>
                 <th className="px-5 py-2 font-medium">Status</th>
                 <th className="px-5 py-2 font-medium">Joined</th>
@@ -267,6 +268,7 @@ export function UsersPage() {
                       </div>
                       <div className="text-fg-muted">{member.email}</div>
                     </td>
+                    <td className="px-5 py-3 text-fg-secondary">{member.personalEmail ?? '—'}</td>
                     <td className="px-5 py-3">
                       {canUpdate && !isSelf ? (
                         <div className="flex flex-wrap gap-1.5">

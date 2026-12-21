@@ -46,6 +46,7 @@ describe('mapHumandUser', () => {
     const mapped = mapHumandUser(sampleUser);
     expect(mapped).toMatchObject({
       email: 'federico.menseguez@distillery.com',
+      personalEmail: null,
       firstName: 'Federico Jesús',
       lastName: 'Menseguez',
       country: 'AR',
@@ -64,6 +65,37 @@ describe('mapHumandUser', () => {
       currency: 'USD',
     });
     expect(mapped?.salaryAmount).not.toBe(84000);
+  });
+
+  it('maps Humand personal email separately from work email', () => {
+    const mapped = mapHumandUser({
+      ...sampleUser,
+      fields: [...sampleUser.fields, { name: 'Personal Email', value: 'fede.home@gmail.com' }],
+    });
+    expect(mapped?.personalEmail).toBe('fede.home@gmail.com');
+  });
+
+  it('maps secondary / Spanish personal email custom fields', () => {
+    expect(
+      mapHumandUser({
+        ...sampleUser,
+        fields: [...sampleUser.fields, { name: 'Secondary e-mail', value: 'fede.alt@gmail.com' }],
+      })?.personalEmail,
+    ).toBe('fede.alt@gmail.com');
+    expect(
+      mapHumandUser({
+        ...sampleUser,
+        fields: [...sampleUser.fields, { label: 'Correo personal', value: ['home.fede@gmail.com'] }],
+      })?.personalEmail,
+    ).toBe('home.fede@gmail.com');
+  });
+
+  it('ignores personal email when it matches work email', () => {
+    const mapped = mapHumandUser({
+      ...sampleUser,
+      personalEmail: 'federico.menseguez@distillery.com',
+    });
+    expect(mapped?.personalEmail).toBeNull();
   });
 
   it('marks deleted Humand users terminated', () => {

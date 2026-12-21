@@ -74,7 +74,8 @@ export function MyProfilePage() {
         {profile ? (
           <dl className="grid gap-3 sm:grid-cols-2">
             <Field label="Name" value={profile.name} />
-            <Field label="Email" value={profile.email} />
+            <Field label="Work email" value={profile.email} />
+            <Field label="Personal / secondary email" value={profile.personalEmail} />
             <Field label="Roles" value={profile.roles.join(', ')} />
             <Field label="Job title" value={profile.jobTitle} />
             <Field label="Department" value={profile.department} />

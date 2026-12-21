@@ -18,7 +18,7 @@ import type {
 } from '@prisma/orm-postgres/contract-types';
 
 export type StorageHash =
-  StorageHashBase<'74eca25dc976eb32f9443a29f2673c364a8cf85d9879e0d5a92b7e457ff874a0'>;
+  StorageHashBase<'a3bcdc6f3518acd5a8caba78c9a66a49ea6fc39fe957b353cf61bc192930868c'>;
 export type ExecutionHash =
   ExecutionHashBase<'4d1ff12002418341ed4a900e051506b5e9078bf5ee5b53b019b4ac8128922d29'>;
 export type ProfileHash =
@@ -2092,6 +2092,7 @@ export namespace Models {
     monthlyHoursCapacity: FieldOutputTypes['public']['TalentProfile']['monthlyHoursCapacity'];
     notes: FieldOutputTypes['public']['TalentProfile']['notes'];
     organizationId: FieldOutputTypes['public']['TalentProfile']['organizationId'];
+    personalEmail: FieldOutputTypes['public']['TalentProfile']['personalEmail'];
     placementId: FieldOutputTypes['public']['TalentProfile']['placementId'];
     region: FieldOutputTypes['public']['TalentProfile']['region'];
     salaryAmount: FieldOutputTypes['public']['TalentProfile']['salaryAmount'];
@@ -9208,6 +9209,12 @@ type ContractBase = Omit<
                   readonly nullable: false;
                   readonly many: false;
                 };
+                readonly personal_email: {
+                  readonly dataType: 'pg/text';
+                  readonly codecId: 'pg/text@1';
+                  readonly nullable: true;
+                  readonly many: false;
+                };
                 readonly placement_id: {
                   readonly dataType: 'pg/uuid';
                   readonly codecId: 'pg/uuid@1';
@@ -9311,6 +9318,11 @@ type ContractBase = Omit<
                 {
                   readonly name: 'talent_profiles_organization_id_last_name_idx';
                   readonly columns: readonly ['organization_id', 'last_name'];
+                  readonly unique: false;
+                },
+                {
+                  readonly name: 'talent_profiles_organization_id_personal_email_idx';
+                  readonly columns: readonly ['organization_id', 'personal_email'];
                   readonly unique: false;
                 },
                 {
@@ -17448,6 +17460,10 @@ type ContractBase = Omit<
                 readonly nullable: false;
                 readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/uuid@1' };
               };
+              readonly personalEmail: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/text@1' };
+              };
               readonly placementId: {
                 readonly nullable: true;
                 readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/uuid@1' };
@@ -17681,6 +17697,7 @@ type ContractBase = Omit<
                 readonly monthlyHoursCapacity: { readonly column: 'monthly_hours_capacity' };
                 readonly notes: { readonly column: 'notes' };
                 readonly organizationId: { readonly column: 'organization_id' };
+                readonly personalEmail: { readonly column: 'personal_email' };
                 readonly placementId: { readonly column: 'placement_id' };
                 readonly region: { readonly column: 'region' };
                 readonly salaryAmount: { readonly column: 'salary_amount' };

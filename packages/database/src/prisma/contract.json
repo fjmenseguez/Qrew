@@ -11239,6 +11239,13 @@
                   "kind": "scalar"
                 }
               },
+              "personalEmail": {
+                "nullable": true,
+                "type": {
+                  "codecId": "pg/text@1",
+                  "kind": "scalar"
+                }
+              },
               "placementId": {
                 "nullable": true,
                 "type": {
@@ -11596,6 +11603,9 @@
                 },
                 "organizationId": {
                   "column": "organization_id"
+                },
+                "personalEmail": {
+                  "column": "personal_email"
                 },
                 "placementId": {
                   "column": "placement_id"
@@ -21372,6 +21382,11 @@
                   "dataType": "pg/uuid",
                   "nullable": false
                 },
+                "personal_email": {
+                  "codecId": "pg/text@1",
+                  "dataType": "pg/text",
+                  "nullable": true
+                },
                 "placement_id": {
                   "codecId": "pg/uuid@1",
                   "dataType": "pg/uuid",
@@ -21571,6 +21586,14 @@
                     "last_name"
                   ],
                   "name": "talent_profiles_organization_id_last_name_idx",
+                  "unique": false
+                },
+                {
+                  "columns": [
+                    "organization_id",
+                    "personal_email"
+                  ],
+                  "name": "talent_profiles_organization_id_personal_email_idx",
                   "unique": false
                 },
                 {
@@ -22814,7 +22837,7 @@
         "kind": "postgres-schema"
       }
     },
-    "storageHash": "74eca25dc976eb32f9443a29f2673c364a8cf85d9879e0d5a92b7e457ff874a0"
+    "storageHash": "a3bcdc6f3518acd5a8caba78c9a66a49ea6fc39fe957b353cf61bc192930868c"
   },
   "execution": {
     "executionHash": "4d1ff12002418341ed4a900e051506b5e9078bf5ee5b53b019b4ac8128922d29",

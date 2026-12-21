@@ -228,6 +228,8 @@ export function TalentPeoplePage() {
               <thead>
                 <tr className="text-[12px] font-medium text-fg-secondary">
                   <th className="px-5 py-2">Name</th>
+                  <th className="px-5 py-2">Work email</th>
+                  <th className="px-5 py-2">Personal email</th>
                   <th className="px-5 py-2">Title</th>
                   <th className="px-5 py-2">Department</th>
                   <th className="px-5 py-2">Status</th>
@@ -240,8 +242,9 @@ export function TalentPeoplePage() {
                       <Link to={`/talent/people/${row.id}`} className="font-medium">
                         {row.firstName} {row.lastName}
                       </Link>
-                      <p className="text-[12px] text-fg-muted">{row.email}</p>
                     </td>
+                    <td className="px-5 py-3 text-fg-secondary">{row.email}</td>
+                    <td className="px-5 py-3 text-fg-secondary">{row.personalEmail ?? '—'}</td>
                     <td className="px-5 py-3 text-fg-secondary">{row.jobTitle ?? '—'}</td>
                     <td className="px-5 py-3 text-fg-secondary">{row.department ?? '—'}</td>
                     <td className={`px-5 py-3 ${statusTone[row.status] ?? 'text-fg-muted'}`}>{row.status}</td>

@@ -144,6 +144,7 @@ export class TalentService implements OnModuleInit {
               { firstName: { contains: query.q.trim(), mode: 'insensitive' as const } },
               { lastName: { contains: query.q.trim(), mode: 'insensitive' as const } },
               { email: { contains: query.q.trim(), mode: 'insensitive' as const } },
+              { personalEmail: { contains: query.q.trim(), mode: 'insensitive' as const } },
               { jobTitle: { contains: query.q.trim(), mode: 'insensitive' as const } },
               { department: { contains: query.q.trim(), mode: 'insensitive' as const } },
             ],
@@ -166,6 +167,7 @@ export class TalentService implements OnModuleInit {
           firstName: true,
           lastName: true,
           email: true,
+          personalEmail: true,
           jobTitle: true,
           department: true,
           status: true,
@@ -198,6 +200,9 @@ export class TalentService implements OnModuleInit {
   async createPerson(organizationId: string, actorUserId: string, body: Record<string, unknown>, viewerRoles?: string[]) {
     const email = this.requireEmail(body.email);
     await this.assertUniqueEmail(organizationId, email);
+    if (body.personalEmail) {
+      await this.assertUniqueEmail(organizationId, this.requireEmail(body.personalEmail));
+    }
     const row = await this.prisma.talentProfile.create({
       data: {
         id: newId(),
@@ -235,6 +240,9 @@ export class TalentService implements OnModuleInit {
     const existing = await this.requirePerson(organizationId, id);
     if (body.email !== undefined) {
       await this.assertUniqueEmail(organizationId, this.requireEmail(body.email), id);
+    }
+    if (body.personalEmail !== undefined && body.personalEmail) {
+      await this.assertUniqueEmail(organizationId, this.requireEmail(body.personalEmail), id);
     }
     const nextStatus = this.optionalEnum(body.status, STATUSES, 'status');
     const row = await this.prisma.talentProfile.update({
@@ -918,7 +926,12 @@ export class TalentService implements OnModuleInit {
 
   private async assertUniqueEmail(organizationId: string, email: string, excludeId?: string) {
     const existing = await this.prisma.talentProfile.findFirst({
-      where: { organizationId, email, deletedAt: null, ...(excludeId ? { NOT: { id: excludeId } } : {}) },
+      where: {
+        organizationId,
+        deletedAt: null,
+        OR: [{ email }, { personalEmail: email }],
+        ...(excludeId ? { NOT: { id: excludeId } } : {}),
+      },
     });
     if (existing) {
       throw conflict('A talent profile with this email already exists.');
@@ -1007,6 +1020,9 @@ export class TalentService implements OnModuleInit {
         ? { holidayCalendarId: this.optionalString(body.holidayCalendarId) ?? null }
         : {}),
       ...(body.timesheetCopyLastWeek !== undefined ? { timesheetCopyLastWeek: body.timesheetCopyLastWeek === true } : {}),
+      ...(body.personalEmail !== undefined
+        ? { personalEmail: this.optionalString(body.personalEmail)?.toLowerCase() ?? null }
+        : {}),
     };
   }
 
@@ -1015,6 +1031,7 @@ export class TalentService implements OnModuleInit {
     firstName: string;
     lastName: string;
     email: string;
+    personalEmail: string | null;
     jobTitle: string | null;
     department: string | null;
     status: string;
@@ -1027,6 +1044,7 @@ export class TalentService implements OnModuleInit {
       firstName: row.firstName,
       lastName: row.lastName,
       email: row.email,
+      personalEmail: row.personalEmail,
       jobTitle: row.jobTitle,
       department: row.department,
       status: row.status,
@@ -1044,6 +1062,7 @@ export class TalentService implements OnModuleInit {
     firstName: string;
     lastName: string;
     email: string;
+    personalEmail: string | null;
     jobTitle: string | null;
     seniority: string | null;
     department: string | null;

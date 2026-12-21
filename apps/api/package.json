@@ -14,7 +14,8 @@
     "db:migrate:dev": "node scripts/prisma.mjs db update",
     "db:seed": "tsx prisma/seed.ts",
     "bootstrap:admin": "tsx prisma/bootstrap-admin.ts",
-    "set-invited-passwords": "tsx prisma/set-invited-passwords.ts"
+    "set-invited-passwords": "tsx prisma/set-invited-passwords.ts",
+    "wipe:operational": "tsx prisma/wipe-operational-data.ts"
   },
   "dependencies": {
     "@aws-sdk/client-s3": "^3.1189.0",

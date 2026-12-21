@@ -184,6 +184,12 @@ async function ensureErrorLogsTable() {
         WHEN duplicate_object THEN NULL;
       END $$
     `);
+    await client.query(
+      'ALTER TABLE public.talent_profiles ADD COLUMN IF NOT EXISTS personal_email text',
+    );
+    await client.query(
+      'CREATE INDEX IF NOT EXISTS talent_profiles_organization_id_personal_email_idx ON public.talent_profiles (organization_id, personal_email)',
+    );
     console.info('[prisma] error_logs table is present');
   } catch (error) {
     console.error(

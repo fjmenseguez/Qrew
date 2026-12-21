@@ -729,14 +729,27 @@ export class IntegrationsService {
       }
       const talents = await this.prisma.talentProfile.findMany({
         where: { organizationId, deletedAt: null },
-        select: { id: true, email: true, firstName: true, lastName: true, userId: true, status: true },
+        select: {
+          id: true,
+          email: true,
+          personalEmail: true,
+          firstName: true,
+          lastName: true,
+          userId: true,
+          status: true,
+        },
       });
       await this.ensureTalentLoginUsers(organizationId, actor, talents);
-      talentByEmail = new Map(
-        talents
-          .filter((item) => item.email.includes('@'))
-          .map((item) => [item.email.toLowerCase(), item.id]),
-      );
+      talentByEmail = new Map();
+      for (const item of talents) {
+        if (item.email.includes('@')) {
+          talentByEmail.set(item.email.toLowerCase(), item.id);
+        }
+        const personal = item.personalEmail?.toLowerCase();
+        if (personal?.includes('@') && !talentByEmail.has(personal)) {
+          talentByEmail.set(personal, item.id);
+        }
+      }
       return talentByEmail;
     };
 
@@ -1487,7 +1500,16 @@ export class IntegrationsService {
     const hireDate = draft.hireDate ? new Date(`${draft.hireDate}T00:00:00.000Z`) : null;
     const userId = await this.ensureHumandLoginUser(organizationId, actorUserId, draft);
     const existing = await this.prisma.talentProfile.findFirst({
-      where: { organizationId, email: draft.email },
+      where: {
+        organizationId,
+        OR: [
+          { email: draft.email },
+          { personalEmail: draft.email },
+          ...(draft.personalEmail
+            ? [{ email: draft.personalEmail }, { personalEmail: draft.personalEmail }]
+            : []),
+        ],
+      },
       select: { id: true, userId: true },
     });
     const directory = {
@@ -1507,6 +1529,7 @@ export class IntegrationsService {
         ? { salaryAmount: draft.salaryAmount, salaryPeriod: draft.salaryPeriod }
         : {}),
       ...(draft.currency ? { currency: draft.currency.slice(0, 6).toUpperCase() } : {}),
+      personalEmail: draft.personalEmail,
       ...(draft.status === 'ACTIVE' ? { deletedAt: null } : {}),
       ...(userId && !existing?.userId ? { userId } : {}),
       updatedBy: actorUserId,
@@ -1626,7 +1649,7 @@ export class IntegrationsService {
     const firstName = draft.talentFirstName?.trim() || email.split('@')[0] || 'Talent';
     const lastName = draft.talentLastName?.trim() || 'Unknown';
     const existing = await this.prisma.talentProfile.findFirst({
-      where: { organizationId, email },
+      where: { organizationId, OR: [{ email }, { personalEmail: email }] },
       select: { id: true, deletedAt: true, userId: true },
     });
     if (existing) {
@@ -1662,7 +1685,7 @@ export class IntegrationsService {
       });
     } catch (error) {
       const raced = await this.prisma.talentProfile.findFirst({
-        where: { organizationId, email },
+        where: { organizationId, OR: [{ email }, { personalEmail: email }] },
         select: { id: true },
       });
       if (!raced) {

@@ -725,6 +725,7 @@ export class AuthService {
           OR: [{ userId }, { email: user.email }],
         },
         select: {
+          personalEmail: true,
           jobTitle: true,
           department: true,
           seniority: true,
@@ -775,6 +776,7 @@ export class AuthService {
     return {
       name: session.user.name,
       email: session.user.email,
+      personalEmail: talent?.personalEmail ?? null,
       avatarUrl: session.user.avatarUrl,
       roles: session.membership.roles,
       jobTitle: talent?.jobTitle ?? null,

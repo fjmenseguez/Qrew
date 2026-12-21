@@ -1,8 +1,9 @@
 import { Module } from '@nestjs/common';
-import { APP_INTERCEPTOR } from '@nestjs/core';
+import { APP_FILTER, APP_INTERCEPTOR } from '@nestjs/core';
 import { loadEnv } from '@qrew/config';
 import { AuthGuard } from './common/auth.guard.js';
 import { HttpCacheInterceptor } from './common/http-cache.interceptor.js';
+import { HttpExceptionFilter } from './common/http-exception.filter.js';
 import { FeatureGuard } from './common/feature.guard.js';
 import { ModuleGuard } from './common/module.guard.js';
 import { PermissionGuard } from './common/permission.guard.js';
@@ -55,6 +56,8 @@ import { SearchController } from './modules/search/search.controller.js';
 import { SearchService } from './modules/search/search.service.js';
 import { AiController } from './modules/ai/ai.controller.js';
 import { AiGatewayService } from './modules/ai/ai-gateway.service.js';
+import { ErrorLogController } from './modules/error-log/error-log.controller.js';
+import { ErrorLogService } from './modules/error-log/error-log.service.js';
 
 @Module({
   controllers: [
@@ -76,6 +79,7 @@ import { AiGatewayService } from './modules/ai/ai-gateway.service.js';
     CronController,
     SearchController,
     AiController,
+    ErrorLogController,
   ],
   providers: [
     PrismaService,
@@ -107,6 +111,7 @@ import { AiGatewayService } from './modules/ai/ai-gateway.service.js';
     IntegrationsService,
     SearchService,
     AiGatewayService,
+    ErrorLogService,
     { provide: SecretBox, useFactory: () => new SecretBox(() => loadEnv().STORAGE_ENCRYPTION_KEY) },
     AuthGuard,
     PermissionGuard,
@@ -114,6 +119,7 @@ import { AiGatewayService } from './modules/ai/ai-gateway.service.js';
     FeatureGuard,
     RateLimitGuard,
     { provide: APP_INTERCEPTOR, useClass: HttpCacheInterceptor },
+    { provide: APP_FILTER, useClass: HttpExceptionFilter },
   ],
 })
 export class AppModule {}

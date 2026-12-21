@@ -1,4 +1,5 @@
 import { Inject, Injectable } from '@nestjs/common';
+import { PERMISSIONS, ROLE_KEYS } from '@qrew/types';
 import { notFound, unauthenticated } from '../../common/app.exception.js';
 import type { RequestContext } from '../../common/request-context.js';
 import { PrismaService } from '../../infrastructure/prisma.service.js';
@@ -51,6 +52,9 @@ export class TenantContextService {
         ),
       ),
     ];
+    if (roles.includes(ROLE_KEYS.ADMIN) && !permissions.includes(PERMISSIONS.ERROR_LOGS_READ)) {
+      permissions.push(PERMISSIONS.ERROR_LOGS_READ);
+    }
     const modules = await this.entitlements.enabledModuleKeys(organizationId);
     const features = await this.entitlements.enabledFeatureKeys(organizationId);
 

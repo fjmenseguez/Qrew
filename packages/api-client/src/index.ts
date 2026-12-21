@@ -66,6 +66,7 @@ import type {
   BenchRecord,
   DeliveryProjectListItem,
   DeliveryProjectRecord,
+  ErrorLogRecord,
   DeliverySnapshot,
   FinanceForecastBucket,
   FinanceRateRecord,
@@ -221,6 +222,8 @@ export function createApiClient(baseUrl: string) {
         body: JSON.stringify({ enabled }),
       }),
     audit: () => request<AuditRecord[]>('/organization/audit'),
+    listErrorLogs: (params: { q?: string; section?: string; page?: string; pageSize?: string } = {}) =>
+      requestEnvelope<ErrorLogRecord[]>(`/error-logs${query(params)}`),
     listApiKeys: () => request<ApiKeyRecord[]>('/organization/api-keys'),
     createApiKey: (body: { name: string; roleKey?: string; expiresAt?: string }) =>
       request<ApiKeyCreatedRecord>('/organization/api-keys', {

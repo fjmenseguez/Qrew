@@ -113,6 +113,7 @@ model Organization {
   invitations     Invitation[]
   sessions        Session[]
   auditLogs       AuditLog[]
+  errorLogs       ErrorLog[]
   candidates      Candidate[]
   storageConfig   OrganizationStorageConfig?
   integrations    OrganizationIntegration[]
@@ -294,6 +295,23 @@ model AuditLog {
 
   @@index([organizationId, createdAt])
   @@map("audit_logs")
+}
+
+model ErrorLog {
+  id             String   @id @db.Uuid
+  organizationId String   @map("organization_id") @db.Uuid
+  actorUserId    String?  @map("actor_user_id") @db.Uuid
+  section        String
+  message        String
+  payload        Json     @default("{}")
+  requestId      String?  @map("request_id")
+  createdAt      DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+
+  @@index([organizationId, createdAt])
+  @@index([organizationId, section])
+  @@map("error_logs")
 }
 
 enum CandidateStatus {

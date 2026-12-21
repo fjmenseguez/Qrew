@@ -116,9 +116,6 @@ async function getServer(): Promise<express.Express> {
       }
     }
     const { AppModule } = await importFromApiDist<{ AppModule: new () => unknown }>('app.module.js');
-    const { HttpExceptionFilter } = await importFromApiDist<{
-      HttpExceptionFilter: new () => import('@nestjs/common').ExceptionFilter;
-    }>('common/http-exception.filter.js');
     console.info('[api] modules imported', `${Date.now() - started}ms`);
 
     const server = express();
@@ -128,7 +125,6 @@ async function getServer(): Promise<express.Express> {
     });
     app.use(cookieParser());
     app.setGlobalPrefix('api/v1');
-    app.useGlobalFilters(new HttpExceptionFilter());
     await app.init();
     cachedServer = server;
     console.info('[api] nest ready', `${Date.now() - started}ms`);

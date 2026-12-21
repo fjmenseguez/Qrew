@@ -56,6 +56,7 @@ import { TalentMatrixPage } from './pages/talent-matrix.js';
 import { TalentPeoplePage } from './pages/talent-people.js';
 import { TalentPersonDetailPage } from './pages/talent-person-detail.js';
 import { UsersPage } from './pages/users.js';
+import { ErrorLogsPage } from './pages/error-logs.js';
 
 export function App() {
   const location = useLocation();
@@ -79,6 +80,7 @@ export function App() {
           <Route path="/profile" element={<MyProfilePage />} />
           <Route path="/users" element={<UsersPage />} />
           <Route path="/settings" element={<SettingsPage />} />
+          <Route path="/errors" element={<ErrorLogsPage />} />
           <Route path="/recruiting" element={<RecruitingLayout />}>
             <Route index element={<Navigate to="candidates" replace />} />
             <Route path="candidates" element={<CandidatesPage />} />

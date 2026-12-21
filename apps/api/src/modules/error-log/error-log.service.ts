@@ -1,0 +1,141 @@
+import { Inject, Injectable, Logger } from '@nestjs/common';
+import { newId } from '../../common/ids.js';
+import { paginationMeta, parsePage } from '../../common/pagination.js';
+import { PrismaService } from '../../infrastructure/prisma.service.js';
+import type { ErrorLogRecord } from '@qrew/types';
+
+const SECRET_KEY = /(password|secret|token|authorization|cookie|apikey|api_key|client_secret|bearer)/i;
+const MAX_MESSAGE = 2_000;
+const MAX_SECTION = 160;
+const MAX_JSON = 8_000;
+
+@Injectable()
+export class ErrorLogService {
+  private readonly logger = new Logger(ErrorLogService.name);
+
+  constructor(@Inject(PrismaService) private readonly prisma: PrismaService) {}
+
+  async record(input: {
+    organizationId: string | null | undefined;
+    actorUserId?: string | null;
+    section: string;
+    message: string;
+    payload?: unknown;
+    requestId?: string | null;
+  }): Promise<void> {
+    const organizationId = input.organizationId?.trim();
+    if (!organizationId) {
+      return;
+    }
+    try {
+      await this.prisma.errorLog.create({
+        data: {
+          id: newId(),
+          organizationId,
+          actorUserId: input.actorUserId ?? null,
+          section: clip(input.section || 'app', MAX_SECTION),
+          message: clip(input.message || 'Unknown error.', MAX_MESSAGE),
+          payload: sanitizePayload(input.payload) as never,
+          requestId: input.requestId?.trim() || null,
+        },
+      });
+    } catch (error) {
+      this.logger.warn(
+        `Could not persist error log: ${error instanceof Error ? error.message : String(error)}`,
+      );
+    }
+  }
+
+  async list(
+    organizationId: string,
+    query: { q?: string; section?: string; page?: string; pageSize?: string },
+  ) {
+    const { page, pageSize, skip } = parsePage(query.page, query.pageSize);
+    const q = query.q?.trim();
+    const section = query.section?.trim();
+    const where = {
+      organizationId,
+      ...(section ? { section: { contains: section, mode: 'insensitive' as const } } : {}),
+      ...(q
+        ? {
+            OR: [
+              { message: { contains: q, mode: 'insensitive' as const } },
+              { section: { contains: q, mode: 'insensitive' as const } },
+            ],
+          }
+        : {}),
+    };
+    const [total, rows] = await this.prisma.$transaction([
+      this.prisma.errorLog.count({ where }),
+      this.prisma.errorLog.findMany({
+        where,
+        orderBy: { createdAt: 'desc' },
+        skip,
+        take: pageSize,
+      }),
+    ]);
+    return {
+      data: rows.map((row) => this.toRecord(row)),
+      pagination: paginationMeta(page, pageSize, total),
+    };
+  }
+
+  private toRecord(row: {
+    id: string;
+    section: string;
+    message: string;
+    payload: unknown;
+    requestId: string | null;
+    actorUserId: string | null;
+    createdAt: Date;
+  }): ErrorLogRecord {
+    return {
+      id: row.id,
+      section: row.section,
+      message: row.message,
+      payload: row.payload,
+      requestId: row.requestId,
+      actorUserId: row.actorUserId,
+      createdAt: row.createdAt instanceof Date ? row.createdAt.toISOString() : String(row.createdAt),
+    };
+  }
+}
+
+export function sanitizePayload(value: unknown, depth = 0): unknown {
+  if (depth > 5) {
+    return '[truncated]';
+  }
+  if (value == null) {
+    return {};
+  }
+  if (typeof value === 'string') {
+    return clip(value, 2_000);
+  }
+  if (typeof value === 'number' || typeof value === 'boolean') {
+    return value;
+  }
+  if (Array.isArray(value)) {
+    return value.slice(0, 40).map((item) => sanitizePayload(item, depth + 1));
+  }
+  if (typeof value !== 'object') {
+    return String(value);
+  }
+  const next: Record<string, unknown> = {};
+  for (const [key, item] of Object.entries(value as Record<string, unknown>)) {
+    if (SECRET_KEY.test(key)) {
+      next[key] = '[redacted]';
+      continue;
+    }
+    next[key] = sanitizePayload(item, depth + 1);
+  }
+  const encoded = JSON.stringify(next);
+  if (encoded.length <= MAX_JSON) {
+    return next;
+  }
+  return { truncated: true, preview: clip(encoded, MAX_JSON) };
+}
+
+function clip(value: string, max: number) {
+  const trimmed = value.trim();
+  return trimmed.length > max ? `${trimmed.slice(0, max - 1)}…` : trimmed;
+}

@@ -120,6 +120,7 @@ export const PERMISSIONS = {
   MEMBERSHIP_INVITE: 'membership.invite',
   MEMBERSHIP_UPDATE: 'membership.update',
   AUDIT_READ: 'audit.read',
+  ERROR_LOGS_READ: 'error_logs.read',
   CANDIDATES_READ: 'recruiting.candidates.read',
   CANDIDATES_WRITE: 'recruiting.candidates.write',
   JOBS_READ: 'recruiting.jobs.read',
@@ -1586,6 +1587,16 @@ export interface AuditRecord {
   resourceId: string | null;
   createdAt: string;
   actorUserId: string | null;
+}
+
+export interface ErrorLogRecord {
+  id: string;
+  section: string;
+  message: string;
+  payload: unknown;
+  requestId: string | null;
+  actorUserId: string | null;
+  createdAt: string;
 }
 
 export type GlobalSearchEntityType =

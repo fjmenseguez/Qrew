@@ -5,7 +5,6 @@ import { NestFactory } from '@nestjs/core';
 import { DocumentBuilder, SwaggerModule } from '@nestjs/swagger';
 import { SESSION_COOKIE } from '@qrew/types';
 import { AppModule } from './app.module.js';
-import { HttpExceptionFilter } from './common/http-exception.filter.js';
 import { runMigrations, shouldMigrateOnBoot } from './infrastructure/run-migrations.js';
 
 async function bootstrap() {
@@ -19,7 +18,6 @@ async function bootstrap() {
 
   app.use(cookieParser());
   app.setGlobalPrefix('api/v1');
-  app.useGlobalFilters(new HttpExceptionFilter());
 
   const swagger = new DocumentBuilder()
     .setTitle('Qrew API')

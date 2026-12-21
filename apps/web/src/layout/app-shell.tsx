@@ -10,6 +10,7 @@ import {
   LogOut,
   Moon,
   Search,
+  ScrollText,
   Settings,
   Sun,
   UserRound,
@@ -144,6 +145,9 @@ export function AppShell() {
       : []),
     ...(session.permissions.includes(PERMISSIONS.SETTINGS_READ)
       ? [{ to: '/settings', label: 'Settings', icon: Settings }]
+      : []),
+    ...(session.permissions.includes(PERMISSIONS.ERROR_LOGS_READ)
+      ? [{ to: '/errors', label: 'Error logs', icon: ScrollText }]
       : []),
   ];
 

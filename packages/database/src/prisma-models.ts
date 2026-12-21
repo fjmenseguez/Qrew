@@ -26,6 +26,7 @@ export interface PrismaModels {
   deliveryProject: ModelDelegate;
   deliveryProjectMember: ModelDelegate;
   deliveryProjectTask: ModelDelegate;
+  errorLog: ModelDelegate;
   financeRate: ModelDelegate;
   interview: ModelDelegate;
   interviewFeedback: ModelDelegate;

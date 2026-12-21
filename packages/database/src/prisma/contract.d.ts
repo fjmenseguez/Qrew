@@ -18,9 +18,9 @@ import type {
 } from '@prisma/orm-postgres/contract-types';
 
 export type StorageHash =
-  StorageHashBase<'2f941f85ec61503b8afa61c8110cd541da0209935d025c483bb6e2608e6b613f'>;
+  StorageHashBase<'bc44288fa486b82add0a3d162032f4876ac63a445d89b66d88820c98c7d10516'>;
 export type ExecutionHash =
-  ExecutionHashBase<'d77b40138640c10aa3fd75c52fff28d6a568fcfd7fd31fedf719220ee67854ea'>;
+  ExecutionHashBase<'4d1ff12002418341ed4a900e051506b5e9078bf5ee5b53b019b4ac8128922d29'>;
 export type ProfileHash =
   ProfileHashBase<'acce1918cc027c4643d54a338c3244818bcb05a68c5bf3bee655dc1ed12e8310'>;
 
@@ -1410,6 +1410,18 @@ export namespace Models {
     project: public_DeliveryProject;
     readonly [RelationKeys]?: 'project';
   };
+  export type public_ErrorLog = {
+    actorUserId: FieldOutputTypes['public']['ErrorLog']['actorUserId'];
+    createdAt: FieldOutputTypes['public']['ErrorLog']['createdAt'];
+    id: FieldOutputTypes['public']['ErrorLog']['id'];
+    message: FieldOutputTypes['public']['ErrorLog']['message'];
+    organizationId: FieldOutputTypes['public']['ErrorLog']['organizationId'];
+    payload: FieldOutputTypes['public']['ErrorLog']['payload'];
+    requestId: FieldOutputTypes['public']['ErrorLog']['requestId'];
+    section: FieldOutputTypes['public']['ErrorLog']['section'];
+    organization: public_Organization;
+    readonly [RelationKeys]?: 'organization';
+  };
   export type public_FinanceRate = {
     amountCents: FieldOutputTypes['public']['FinanceRate']['amountCents'];
     createdAt: FieldOutputTypes['public']['FinanceRate']['createdAt'];
@@ -1673,6 +1685,7 @@ export namespace Models {
     contacts: public_Contact[];
     crmActivities: public_CrmActivity[];
     deliveryProjects: public_DeliveryProject[];
+    errorLogs: public_ErrorLog[];
     features: public_OrganizationFeature[];
     financeRates: public_FinanceRate[];
     holidayCalendars: public_OrganizationHolidayCalendar[];
@@ -1716,6 +1729,7 @@ export namespace Models {
       | 'contacts'
       | 'crmActivities'
       | 'deliveryProjects'
+      | 'errorLogs'
       | 'features'
       | 'financeRates'
       | 'holidayCalendars'
@@ -2242,6 +2256,7 @@ export declare const models: {
     DeliveryProject: Models.public_DeliveryProject;
     DeliveryProjectMember: Models.public_DeliveryProjectMember;
     DeliveryProjectTask: Models.public_DeliveryProjectTask;
+    ErrorLog: Models.public_ErrorLog;
     FinanceRate: Models.public_FinanceRate;
     Interview: Models.public_Interview;
     InterviewFeedback: Models.public_InterviewFeedback;
@@ -5122,6 +5137,92 @@ type ContractBase = Omit<
                   readonly target: {
                     readonly namespaceId: 'public' & NamespaceId;
                     readonly tableName: 'accounts';
+                    readonly columns: readonly ['id'];
+                  };
+                },
+              ];
+            };
+            readonly error_logs: {
+              columns: {
+                readonly actor_user_id: {
+                  readonly dataType: 'pg/uuid';
+                  readonly codecId: 'pg/uuid@1';
+                  readonly nullable: true;
+                  readonly many: false;
+                };
+                readonly created_at: {
+                  readonly dataType: 'pg/timestamptz';
+                  readonly codecId: 'pg/timestamptz-date@1';
+                  readonly nullable: false;
+                  readonly default: { readonly kind: 'function'; readonly expression: 'now()' };
+                  readonly typeParams: { readonly precision: 6 };
+                  readonly many: false;
+                };
+                readonly id: {
+                  readonly dataType: 'pg/uuid';
+                  readonly codecId: 'pg/uuid@1';
+                  readonly nullable: false;
+                  readonly many: false;
+                };
+                readonly message: {
+                  readonly dataType: 'pg/text';
+                  readonly codecId: 'pg/text@1';
+                  readonly nullable: false;
+                  readonly many: false;
+                };
+                readonly organization_id: {
+                  readonly dataType: 'pg/uuid';
+                  readonly codecId: 'pg/uuid@1';
+                  readonly nullable: false;
+                  readonly many: false;
+                };
+                readonly payload: {
+                  readonly dataType: 'pg/jsonb';
+                  readonly codecId: 'pg/jsonb@1';
+                  readonly nullable: false;
+                  readonly default: {
+                    readonly kind: 'literal';
+                    readonly value: DefaultLiteralValue<'pg/jsonb@1', {}>;
+                  };
+                  readonly many: false;
+                };
+                readonly request_id: {
+                  readonly dataType: 'pg/text';
+                  readonly codecId: 'pg/text@1';
+                  readonly nullable: true;
+                  readonly many: false;
+                };
+                readonly section: {
+                  readonly dataType: 'pg/text';
+                  readonly codecId: 'pg/text@1';
+                  readonly nullable: false;
+                  readonly many: false;
+                };
+              };
+              primaryKey: { readonly columns: readonly ['id'] };
+              uniques: readonly [];
+              indexes: readonly [
+                {
+                  readonly name: 'error_logs_organization_id_created_at_idx';
+                  readonly columns: readonly ['organization_id', 'created_at'];
+                  readonly unique: false;
+                },
+                {
+                  readonly name: 'error_logs_organization_id_section_idx';
+                  readonly columns: readonly ['organization_id', 'section'];
+                  readonly unique: false;
+                },
+              ];
+              foreignKeys: readonly [
+                {
+                  readonly source: {
+                    readonly namespaceId: 'public' & NamespaceId;
+                    readonly tableName: 'error_logs';
+                    readonly columns: readonly ['organization_id'];
+                  };
+                  readonly target: {
+                    readonly namespaceId: 'public' & NamespaceId;
+                    readonly tableName: 'organizations';
                     readonly columns: readonly ['id'];
                   };
                 },
@@ -10254,6 +10355,7 @@ type ContractBase = Omit<
       readonly namespace: 'public' & NamespaceId;
       readonly model: 'DeliveryProject';
     };
+    readonly error_logs: { readonly namespace: 'public' & NamespaceId; readonly model: 'ErrorLog' };
     readonly finance_rates: {
       readonly namespace: 'public' & NamespaceId;
       readonly model: 'FinanceRate';
@@ -13130,6 +13232,74 @@ type ContractBase = Omit<
               };
             };
           };
+          readonly ErrorLog: {
+            readonly fields: {
+              readonly actorUserId: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/uuid@1' };
+              };
+              readonly createdAt: {
+                readonly nullable: false;
+                readonly type: {
+                  readonly kind: 'scalar';
+                  readonly codecId: 'pg/timestamptz-date@1';
+                  readonly typeParams: { readonly precision: 6 };
+                };
+              };
+              readonly id: {
+                readonly nullable: false;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/uuid@1' };
+              };
+              readonly message: {
+                readonly nullable: false;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/text@1' };
+              };
+              readonly organizationId: {
+                readonly nullable: false;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/uuid@1' };
+              };
+              readonly payload: {
+                readonly nullable: false;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/jsonb@1' };
+              };
+              readonly requestId: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/text@1' };
+              };
+              readonly section: {
+                readonly nullable: false;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/text@1' };
+              };
+            };
+            readonly relations: {
+              readonly organization: {
+                readonly to: {
+                  readonly namespace: 'public' & NamespaceId;
+                  readonly model: 'Organization';
+                };
+                readonly cardinality: 'N:1';
+                readonly nullable: false;
+                readonly on: {
+                  readonly localFields: readonly ['organizationId'];
+                  readonly targetFields: readonly ['id'];
+                };
+              };
+            };
+            readonly storage: {
+              readonly table: 'error_logs';
+              readonly namespaceId: 'public';
+              readonly fields: {
+                readonly actorUserId: { readonly column: 'actor_user_id' };
+                readonly createdAt: { readonly column: 'created_at' };
+                readonly id: { readonly column: 'id' };
+                readonly message: { readonly column: 'message' };
+                readonly organizationId: { readonly column: 'organization_id' };
+                readonly payload: { readonly column: 'payload' };
+                readonly requestId: { readonly column: 'request_id' };
+                readonly section: { readonly column: 'section' };
+              };
+            };
+          };
           readonly FinanceRate: {
             readonly fields: {
               readonly amountCents: {
@@ -14866,6 +15036,17 @@ type ContractBase = Omit<
                 readonly to: {
                   readonly namespace: 'public' & NamespaceId;
                   readonly model: 'DeliveryProject';
+                };
+                readonly cardinality: '1:N';
+                readonly on: {
+                  readonly localFields: readonly ['id'];
+                  readonly targetFields: readonly ['organizationId'];
+                };
+              };
+              readonly errorLogs: {
+                readonly to: {
+                  readonly namespace: 'public' & NamespaceId;
+                  readonly model: 'ErrorLog';
                 };
                 readonly cardinality: '1:N';
                 readonly on: {
@@ -18597,6 +18778,18 @@ type ContractBase = Omit<
           readonly ref: {
             readonly entry: 'delivery_projects';
             readonly field: 'updated_at';
+            readonly namespace: 'public';
+          };
+        },
+        {
+          readonly onCreate: {
+            readonly id: 'timestampNow';
+            readonly kind: 'generator';
+            readonly params: { readonly precision: 6 };
+          };
+          readonly ref: {
+            readonly entry: 'error_logs';
+            readonly field: 'created_at';
             readonly namespace: 'public';
           };
         },

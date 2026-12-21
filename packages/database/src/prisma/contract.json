@@ -104,6 +104,10 @@
       "model": "DeliveryProject",
       "namespace": "public"
     },
+    "error_logs": {
+      "model": "ErrorLog",
+      "namespace": "public"
+    },
     "finance_rates": {
       "model": "FinanceRate",
       "namespace": "public"
@@ -4654,6 +4658,117 @@
               "table": "delivery_project_tasks"
             }
           },
+          "ErrorLog": {
+            "fields": {
+              "actorUserId": {
+                "nullable": true,
+                "type": {
+                  "codecId": "pg/uuid@1",
+                  "kind": "scalar"
+                }
+              },
+              "createdAt": {
+                "nullable": false,
+                "type": {
+                  "codecId": "pg/timestamptz-date@1",
+                  "kind": "scalar",
+                  "typeParams": {
+                    "precision": 6
+                  }
+                }
+              },
+              "id": {
+                "nullable": false,
+                "type": {
+                  "codecId": "pg/uuid@1",
+                  "kind": "scalar"
+                }
+              },
+              "message": {
+                "nullable": false,
+                "type": {
+                  "codecId": "pg/text@1",
+                  "kind": "scalar"
+                }
+              },
+              "organizationId": {
+                "nullable": false,
+                "type": {
+                  "codecId": "pg/uuid@1",
+                  "kind": "scalar"
+                }
+              },
+              "payload": {
+                "nullable": false,
+                "type": {
+                  "codecId": "pg/jsonb@1",
+                  "kind": "scalar"
+                }
+              },
+              "requestId": {
+                "nullable": true,
+                "type": {
+                  "codecId": "pg/text@1",
+                  "kind": "scalar"
+                }
+              },
+              "section": {
+                "nullable": false,
+                "type": {
+                  "codecId": "pg/text@1",
+                  "kind": "scalar"
+                }
+              }
+            },
+            "relations": {
+              "organization": {
+                "cardinality": "N:1",
+                "nullable": false,
+                "on": {
+                  "localFields": [
+                    "organizationId"
+                  ],
+                  "targetFields": [
+                    "id"
+                  ]
+                },
+                "to": {
+                  "model": "Organization",
+                  "namespace": "public"
+                }
+              }
+            },
+            "storage": {
+              "fields": {
+                "actorUserId": {
+                  "column": "actor_user_id"
+                },
+                "createdAt": {
+                  "column": "created_at"
+                },
+                "id": {
+                  "column": "id"
+                },
+                "message": {
+                  "column": "message"
+                },
+                "organizationId": {
+                  "column": "organization_id"
+                },
+                "payload": {
+                  "column": "payload"
+                },
+                "requestId": {
+                  "column": "request_id"
+                },
+                "section": {
+                  "column": "section"
+                }
+              },
+              "namespaceId": "public",
+              "table": "error_logs"
+            }
+          },
           "FinanceRate": {
             "fields": {
               "amountCents": {
@@ -7381,6 +7496,21 @@
                 },
                 "to": {
                   "model": "DeliveryProject",
+                  "namespace": "public"
+                }
+              },
+              "errorLogs": {
+                "cardinality": "1:N",
+                "on": {
+                  "localFields": [
+                    "id"
+                  ],
+                  "targetFields": [
+                    "organizationId"
+                  ]
+                },
+                "to": {
+                  "model": "ErrorLog",
                   "namespace": "public"
                 }
               },
@@ -16277,6 +16407,108 @@
               },
               "uniques": []
             },
+            "error_logs": {
+              "columns": {
+                "actor_user_id": {
+                  "codecId": "pg/uuid@1",
+                  "dataType": "pg/uuid",
+                  "nullable": true
+                },
+                "created_at": {
+                  "codecId": "pg/timestamptz-date@1",
+                  "dataType": "pg/timestamptz",
+                  "default": {
+                    "expression": "now()",
+                    "kind": "function"
+                  },
+                  "nullable": false,
+                  "typeParams": {
+                    "precision": 6
+                  }
+                },
+                "id": {
+                  "codecId": "pg/uuid@1",
+                  "dataType": "pg/uuid",
+                  "nullable": false
+                },
+                "message": {
+                  "codecId": "pg/text@1",
+                  "dataType": "pg/text",
+                  "nullable": false
+                },
+                "organization_id": {
+                  "codecId": "pg/uuid@1",
+                  "dataType": "pg/uuid",
+                  "nullable": false
+                },
+                "payload": {
+                  "codecId": "pg/jsonb@1",
+                  "dataType": "pg/jsonb",
+                  "default": {
+                    "kind": "literal",
+                    "value": {}
+                  },
+                  "nullable": false
+                },
+                "request_id": {
+                  "codecId": "pg/text@1",
+                  "dataType": "pg/text",
+                  "nullable": true
+                },
+                "section": {
+                  "codecId": "pg/text@1",
+                  "dataType": "pg/text",
+                  "nullable": false
+                }
+              },
+              "foreignKeys": [
+                {
+                  "index": {
+                    "name": "error_logs_organization_id_created_at_idx"
+                  },
+                  "onDelete": "cascade",
+                  "onUpdate": "cascade",
+                  "source": {
+                    "columns": [
+                      "organization_id"
+                    ],
+                    "namespaceId": "public",
+                    "tableName": "error_logs"
+                  },
+                  "target": {
+                    "columns": [
+                      "id"
+                    ],
+                    "namespaceId": "public",
+                    "tableName": "organizations"
+                  }
+                }
+              ],
+              "indexes": [
+                {
+                  "columns": [
+                    "organization_id",
+                    "created_at"
+                  ],
+                  "name": "error_logs_organization_id_created_at_idx",
+                  "unique": false
+                },
+                {
+                  "columns": [
+                    "organization_id",
+                    "section"
+                  ],
+                  "name": "error_logs_organization_id_section_idx",
+                  "unique": false
+                }
+              ],
+              "primaryKey": {
+                "columns": [
+                  "id"
+                ]
+              },
+              "uniques": []
+            },
             "finance_rates": {
               "columns": {
                 "amount_cents": {
@@ -22582,10 +22814,10 @@
         "kind": "postgres-schema"
       }
     },
-    "storageHash": "2f941f85ec61503b8afa61c8110cd541da0209935d025c483bb6e2608e6b613f"
+    "storageHash": "bc44288fa486b82add0a3d162032f4876ac63a445d89b66d88820c98c7d10516"
   },
   "execution": {
-    "executionHash": "d77b40138640c10aa3fd75c52fff28d6a568fcfd7fd31fedf719220ee67854ea",
+    "executionHash": "4d1ff12002418341ed4a900e051506b5e9078bf5ee5b53b019b4ac8128922d29",
     "mutations": {
       "defaults": [
         {
@@ -23089,6 +23321,20 @@
           "ref": {
             "entry": "delivery_projects",
             "field": "updated_at",
+            "namespace": "public"
+          }
+        },
+        {
+          "onCreate": {
+            "id": "timestampNow",
+            "kind": "generator",
+            "params": {
+              "precision": 6
+            }
+          },
+          "ref": {
+            "entry": "error_logs",
+            "field": "created_at",
             "namespace": "public"
           }
         },

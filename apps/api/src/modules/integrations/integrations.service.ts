@@ -17,6 +17,7 @@ import { PrismaService } from '../../infrastructure/prisma.service.js';
 import { AuditService } from '../audit/audit.service.js';
 import { SecretBox } from '../storage/secret-box.js';
 import { TimesheetService } from '../timesheets/timesheet.service.js';
+import { ErrorLogService } from '../error-log/error-log.service.js';
 import { HumandClient, normalizeHumandBaseUrl } from './humand-client.js';
 import {
   mapHumandTimeOff,
@@ -76,6 +77,7 @@ export class IntegrationsService {
     @Inject(SecretBox) private readonly secrets: SecretBox,
     @Inject(AuditService) private readonly audit: AuditService,
     @Inject(TimesheetService) private readonly timesheets: TimesheetService,
+    @Inject(ErrorLogService) private readonly errorLogs: ErrorLogService,
   ) {}
 
   async list(organizationId: string): Promise<IntegrationRecord[]> {
@@ -585,43 +587,71 @@ export class IntegrationsService {
               fetched = jobs.fetched;
               timedOut = timedOut || jobs.timedOut;
               lastId = lastSalesforceId(jobs.records) || lastId;
-              for (const draft of mapJobRecords(jobs.records)) {
+              const recruitingJobs = mapJobRecords(jobs.records);
+              const deliveryJobs = mapDeliveryJobRecords(jobs.records);
+              if (jobs.records.length > 0 && deliveryJobs.length === 0) {
+                skipped.push({
+                  externalId: lastId || 'AVTRRT__Job__c',
+                  reason: `Salesforce returned ${jobs.records.length} job(s) but none mapped (missing Id or Name/title).`,
+                });
+              }
+              for (const draft of recruitingJobs) {
                 if (!withinBudget()) {
                   timedOut = true;
                   lastId = draft.externalId;
                   break;
                 }
-                const accountId = draft.accountExternalId
-                  ? accountIds.get(draft.accountExternalId) ?? null
-                  : null;
-                await upsertTargetRecruitJob(
-                  this.prisma as never,
-                  organizationId,
-                  actor,
-                  draft,
-                  accountId,
-                );
+                try {
+                  const accountId = draft.accountExternalId
+                    ? accountIds.get(draft.accountExternalId) ?? null
+                    : null;
+                  await upsertTargetRecruitJob(
+                    this.prisma as never,
+                    organizationId,
+                    actor,
+                    draft,
+                    accountId,
+                  );
+                } catch (error) {
+                  skipped.push({
+                    externalId: draft.externalId,
+                    reason: redactSecret(
+                      error instanceof Error ? error.message : 'Recruiting job upsert failed.',
+                      apiKey,
+                    ),
+                  });
+                }
                 lastId = draft.externalId;
               }
-              for (const draft of mapDeliveryJobRecords(jobs.records)) {
+              for (const draft of deliveryJobs) {
                 if (!withinBudget()) {
                   timedOut = true;
                   lastId = draft.externalId;
                   break;
                 }
-                const accountId = draft.accountExternalId
-                  ? accountIds.get(draft.accountExternalId) ?? null
-                  : null;
-                const id = await upsertTargetRecruitDeliveryProject(
-                  this.prisma as never,
-                  organizationId,
-                  actor,
-                  draft,
-                  accountId,
-                );
-                projectIds.set(draft.externalId, id);
+                try {
+                  const accountId = draft.accountExternalId
+                    ? accountIds.get(draft.accountExternalId) ?? null
+                    : null;
+                  const id = await upsertTargetRecruitDeliveryProject(
+                    this.prisma as never,
+                    organizationId,
+                    actor,
+                    draft,
+                    accountId,
+                  );
+                  projectIds.set(draft.externalId, id);
+                  jobsUpserted += 1;
+                } catch (error) {
+                  skipped.push({
+                    externalId: draft.externalId,
+                    reason: redactSecret(
+                      error instanceof Error ? error.message : 'Delivery project upsert failed.',
+                      apiKey,
+                    ),
+                  });
+                }
                 jobsFetched += 1;
-                jobsUpserted += 1;
                 lastId = draft.externalId;
               }
             } else if (step === 'allocations') {
@@ -666,15 +696,26 @@ export class IntegrationsService {
                   continue;
                 }
                 const projectId = draft.jobExternalId ? projectIds.get(draft.jobExternalId) ?? null : null;
-                await upsertTargetRecruitAllocationRow(
-                  this.prisma as never,
-                  organizationId,
-                  actor,
-                  draft,
-                  talentProfileId,
-                  projectId,
-                );
-                allocationsUpserted += 1;
+                try {
+                  await upsertTargetRecruitAllocationRow(
+                    this.prisma as never,
+                    organizationId,
+                    actor,
+                    draft,
+                    talentProfileId,
+                    projectId,
+                  );
+                  allocationsUpserted += 1;
+                } catch (error) {
+                  skipped.push({
+                    email: draft.talentEmail,
+                    externalId: draft.externalId,
+                    reason: redactSecret(
+                      error instanceof Error ? error.message : 'Allocation upsert failed.',
+                      apiKey,
+                    ),
+                  });
+                }
               }
             } else if (step === 'hours') {
               const emails = await loadTalentIndex();
@@ -764,12 +805,9 @@ export class IntegrationsService {
               accounts: ['Account', 'Account query failed.'],
             };
             failStep(labels[step][0], error, labels[step][1]);
-            cursor = nextTargetRecruitCursor(step, 0, '');
-            stepsThisRun += 1;
-            if (onVercel || cursor.cycleDone) {
-              break;
-            }
-            continue;
+            cursor = { step, afterId: cursor.afterId, cycleDone: false };
+            timedOut = true;
+            break;
           }
 
           if (timedOut) {
@@ -791,6 +829,7 @@ export class IntegrationsService {
         }
       }
 
+      await this.persistMigrationIssues(organizationId, actor, cursor.step, skipped);
       const skipHint = skipped[0]?.reason ? ` First issue: ${skipped[0].reason}` : '';
       const lastSyncMessage = timedOut
         ? `Partial sync (continues on next Sync): ${jobsUpserted} jobs, ${allocationsUpserted} allocations, ${hoursUpserted} hours, ${accountsUpserted} accounts this pass (${cursor.step}).${skipHint}`
@@ -814,6 +853,10 @@ export class IntegrationsService {
         error instanceof Error ? error.message : 'TargetRecruit sync failed.',
         apiKey,
       );
+      await this.persistMigrationIssues(organizationId, actor, 'sync', [
+        ...skipped,
+        { externalId: 'TARGET_RECRUIT', reason: message },
+      ]);
       return {
         ...empty,
         skipped,
@@ -955,6 +998,23 @@ export class IntegrationsService {
       objects,
       message: `Queryable sObjects: ${queryable.length}. Inspected ${objects.length} (${reachable} with rows). OAS ${oas.ok ? 'ok' : 'failed'}.`,
     };
+  }
+
+  private async persistMigrationIssues(
+    organizationId: string,
+    actorUserId: string,
+    step: string,
+    skipped: Array<{ email?: string; externalId: string; reason: string }>,
+  ) {
+    for (const item of skipped.slice(0, 50)) {
+      await this.errorLogs.record({
+        organizationId,
+        actorUserId,
+        section: `migration.target-recruit.${step}`,
+        message: item.reason,
+        payload: item,
+      });
+    }
   }
 
   private async inspectSalesforceObject(

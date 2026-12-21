@@ -18,7 +18,7 @@ import type {
 } from '@prisma/orm-postgres/contract-types';
 
 export type StorageHash =
-  StorageHashBase<'bc44288fa486b82add0a3d162032f4876ac63a445d89b66d88820c98c7d10516'>;
+  StorageHashBase<'74eca25dc976eb32f9443a29f2673c364a8cf85d9879e0d5a92b7e457ff874a0'>;
 export type ExecutionHash =
   ExecutionHashBase<'4d1ff12002418341ed4a900e051506b5e9078bf5ee5b53b019b4ac8128922d29'>;
 export type ProfileHash =
@@ -592,8 +592,8 @@ type FieldTypeOverrides = {
       };
       readonly TimesheetDecision: {
         readonly action: {
-          readonly output: 'SUBMITTED' | 'UNSUBMITTED' | 'APPROVED' | 'REJECTED' | 'ADMIN_EDITED';
-          readonly input: 'SUBMITTED' | 'UNSUBMITTED' | 'APPROVED' | 'REJECTED' | 'ADMIN_EDITED';
+          readonly output: 'SUBMITTED' | 'APPROVED' | 'REJECTED' | 'UNSUBMITTED' | 'ADMIN_EDITED';
+          readonly input: 'SUBMITTED' | 'APPROVED' | 'REJECTED' | 'UNSUBMITTED' | 'ADMIN_EDITED';
         };
       };
       readonly User: {
@@ -919,8 +919,8 @@ type ColumnTypeOverrides = {
     };
     readonly timesheet_decisions: {
       readonly action: {
-        readonly output: 'SUBMITTED' | 'UNSUBMITTED' | 'APPROVED' | 'REJECTED' | 'ADMIN_EDITED';
-        readonly input: 'SUBMITTED' | 'UNSUBMITTED' | 'APPROVED' | 'REJECTED' | 'ADMIN_EDITED';
+        readonly output: 'SUBMITTED' | 'APPROVED' | 'REJECTED' | 'UNSUBMITTED' | 'ADMIN_EDITED';
+        readonly input: 'SUBMITTED' | 'APPROVED' | 'REJECTED' | 'UNSUBMITTED' | 'ADMIN_EDITED';
       };
     };
     readonly timesheets: {
@@ -10235,9 +10235,9 @@ type ContractBase = Omit<
               readonly kind: 'valueSet';
               readonly values: readonly [
                 'SUBMITTED',
-                'UNSUBMITTED',
                 'APPROVED',
                 'REJECTED',
+                'UNSUBMITTED',
                 'ADMIN_EDITED',
               ];
             };

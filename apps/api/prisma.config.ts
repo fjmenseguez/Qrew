@@ -19,6 +19,20 @@ for (const file of [resolve(repoRoot, '.env'), resolve(apiRoot, '.env')]) {
   }
 }
 
+function limitPoolUrl(url: string | undefined) {
+  if (!url) {
+    return url;
+  }
+  try {
+    const parsed = new URL(url);
+    parsed.searchParams.set('connection_limit', '1');
+    parsed.searchParams.set('pool_size', '1');
+    return parsed.href;
+  } catch {
+    return url;
+  }
+}
+
 export default definePrismaConfig({
   orm: defineConfig({
     contract: prisma7Schema('prisma/schema.prisma', {
@@ -26,7 +40,7 @@ export default definePrismaConfig({
     }),
     output: '../../packages/database/src/prisma',
     db: {
-      connection: process.env['DATABASE_URL'],
+      connection: limitPoolUrl(process.env['DATABASE_URL']),
     },
   }),
 });

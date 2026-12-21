@@ -293,9 +293,9 @@ export type TimesheetStatus = (typeof TimesheetStatus)[keyof typeof TimesheetSta
 
 export const TimesheetDecisionAction = {
   SUBMITTED: 'SUBMITTED',
-  UNSUBMITTED: 'UNSUBMITTED',
   APPROVED: 'APPROVED',
   REJECTED: 'REJECTED',
+  UNSUBMITTED: 'UNSUBMITTED',
   ADMIN_EDITED: 'ADMIN_EDITED',
 } as const;
 export type TimesheetDecisionAction = (typeof TimesheetDecisionAction)[keyof typeof TimesheetDecisionAction];

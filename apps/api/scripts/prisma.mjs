@@ -53,12 +53,8 @@ function databaseUrlForCli(url) {
     const parsed = new URL(url);
     parsed.searchParams.set('connection_limit', '1');
     parsed.searchParams.set('pool_size', '1');
-    if (!parsed.searchParams.has('connect_timeout')) {
-      parsed.searchParams.set('connect_timeout', '10');
-    }
-    if (!parsed.searchParams.has('pool_timeout')) {
-      parsed.searchParams.set('pool_timeout', '10');
-    }
+    parsed.searchParams.set('connect_timeout', parsed.searchParams.get('connect_timeout') || '10');
+    parsed.searchParams.set('pool_timeout', parsed.searchParams.get('pool_timeout') || '10');
     return parsed.href;
   } catch {
     return url;
@@ -94,6 +90,7 @@ function run(cliArgs) {
     let sawVerifyFailed = false;
     let sawUnsigned = false;
     let sawConnectionFailed = false;
+    let sawNativeEnumReorder = false;
     const scan = (text) => {
       const window = `${tail}${text}`;
       if (/mismatch:/i.test(window)) {
@@ -110,6 +107,9 @@ function run(cliArgs) {
       }
       if (/CONNECTION_FAILED|EMAXCONN|max clients reached/i.test(window)) {
         sawConnectionFailed = true;
+      }
+      if (/Native enum type .+ changed beyond appending/i.test(window)) {
+        sawNativeEnumReorder = true;
       }
       tail = window.slice(-80);
     };
@@ -139,6 +139,7 @@ function run(cliArgs) {
         sawVerifyFailed,
         sawUnsigned,
         sawConnectionFailed,
+        sawNativeEnumReorder,
       });
     });
   });
@@ -209,9 +210,15 @@ async function migrateDeploy() {
       dbName,
     ]);
     if (updated.code !== 0) {
-      console.error(
-        '[prisma] db update failed. Do not apply the empty-database baseline onto an existing database.',
-      );
+      if (updated.sawNativeEnumReorder) {
+        console.error(
+          '[prisma] db update cannot reorder a Postgres native enum (Prisma 8 only appends values). Align the enum member order in schema.prisma with the live database, then retry. Not applying the empty-database baseline.',
+        );
+      } else {
+        console.error(
+          '[prisma] db update failed. Do not apply the empty-database baseline onto an existing database.',
+        );
+      }
       finishMigrate(updated.code);
     }
     const migrated = await runWithRetry(['db', 'migrate']);

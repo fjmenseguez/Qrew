@@ -1468,9 +1468,9 @@ enum TimesheetStatus {
 
 enum TimesheetDecisionAction {
   SUBMITTED
-  UNSUBMITTED
   APPROVED
   REJECTED
+  UNSUBMITTED
   ADMIN_EDITED
 }
 

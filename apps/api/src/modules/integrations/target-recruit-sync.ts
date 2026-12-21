@@ -28,7 +28,7 @@ import type { TargetRecruitClient } from './target-recruit-client.js';
 export type TargetRecruitDb = {
   job: {
     findFirst: (args: {
-      where: { organizationId: string; externalId: string; deletedAt: null };
+      where: { organizationId: string; externalId: string; deletedAt?: null };
       select: { id: true };
     }) => Promise<{ id: string } | null>;
     create: (args: { data: Record<string, unknown> }) => Promise<{ id: string }>;
@@ -44,7 +44,7 @@ export type TargetRecruitDb = {
   };
   talentProfile: {
     findFirst: (args: {
-      where: { organizationId: string; email: string; deletedAt: null };
+      where: { organizationId: string; email: string; deletedAt?: null };
       select: { id: true };
     }) => Promise<{ id: string } | null>;
   };
@@ -59,10 +59,6 @@ export async function upsertTargetRecruitJob(
   draft: TargetRecruitJobDraft,
   accountId: string | null = null,
 ): Promise<'created' | 'updated'> {
-  const existing = await db.job.findFirst({
-    where: { organizationId, externalId: draft.externalId, deletedAt: null },
-    select: { id: true },
-  });
   const data = {
     title: draft.title,
     description: draft.description,
@@ -76,20 +72,25 @@ export async function upsertTargetRecruitJob(
     updatedBy: actorUserId,
     deletedAt: null,
   };
-  if (existing) {
-    await db.job.update({ where: { id: existing.id }, data });
-    return 'updated';
-  }
-  await db.job.create({
-    data: {
-      id: newId(),
-      organizationId,
-      externalId: draft.externalId,
-      createdBy: actorUserId,
-      ...data,
-    },
-  });
-  return 'created';
+  const result = await updateOrCreateByExternalId(
+    () =>
+      db.job.findFirst({
+        where: { organizationId, externalId: draft.externalId },
+        select: { id: true },
+      }),
+    () =>
+      db.job.create({
+        data: {
+          id: newId(),
+          organizationId,
+          externalId: draft.externalId,
+          createdBy: actorUserId,
+          ...data,
+        },
+      }),
+    (id) => db.job.update({ where: { id }, data }),
+  );
+  return result.created ? 'created' : 'updated';
 }
 
 export async function upsertTargetRecruitCandidate(
@@ -99,23 +100,25 @@ export async function upsertTargetRecruitCandidate(
   draft: TargetRecruitCandidateDraft,
 ): Promise<'created' | 'updated' | 'skipped-employee'> {
   const employee = await db.talentProfile.findFirst({
-    where: { organizationId, email: draft.email, deletedAt: null },
+    where: { organizationId, email: draft.email },
     select: { id: true },
   });
   if (employee) {
     return 'skipped-employee';
   }
-  const byExternal = await db.candidate.findFirst({
-    where: { organizationId, externalId: draft.externalId, deletedAt: null },
-    select: { id: true },
-  });
-  const byEmail = byExternal
-    ? null
-    : await db.candidate.findFirst({
-        where: { organizationId, email: draft.email, deletedAt: null },
-        select: { id: true },
-      });
-  const existing = byExternal ?? byEmail;
+  const findCandidate = async () => {
+    const byExternal = await db.candidate.findFirst({
+      where: { organizationId, externalId: draft.externalId },
+      select: { id: true },
+    });
+    if (byExternal) {
+      return byExternal;
+    }
+    return db.candidate.findFirst({
+      where: { organizationId, email: draft.email },
+      select: { id: true },
+    });
+  };
   const data = {
     firstName: draft.firstName,
     lastName: draft.lastName,
@@ -129,19 +132,20 @@ export async function upsertTargetRecruitCandidate(
     updatedBy: actorUserId,
     deletedAt: null,
   };
-  if (existing) {
-    await db.candidate.update({ where: { id: existing.id }, data });
-    return 'updated';
-  }
-  await db.candidate.create({
-    data: {
-      id: newId(),
-      organizationId,
-      createdBy: actorUserId,
-      ...data,
-    },
-  });
-  return 'created';
+  const result = await updateOrCreateByExternalId(
+    findCandidate,
+    () =>
+      db.candidate.create({
+        data: {
+          id: newId(),
+          organizationId,
+          createdBy: actorUserId,
+          ...data,
+        },
+      }),
+    (id) => db.candidate.update({ where: { id }, data }),
+  );
+  return result.created ? 'created' : 'updated';
 }
 
 export const TR_SYNC_PAGE_SIZE = 50;
@@ -393,10 +397,11 @@ export async function upsertTargetRecruitAccount(
   actorUserId: string | null,
   draft: TargetRecruitAccountDraft,
 ): Promise<string> {
-  const existing = await db.account.findFirst({
-    where: { organizationId, externalId: draft.externalId, deletedAt: null },
-    select: { id: true },
-  } as never);
+  const existingFinder = () =>
+    db.account.findFirst({
+      where: { organizationId, externalId: draft.externalId },
+      select: { id: true },
+    } as never);
   const data = {
     name: draft.name,
     website: draft.website,
@@ -419,19 +424,20 @@ export async function upsertTargetRecruitAccount(
     updatedBy: actorUserId,
     deletedAt: null,
   };
-  if (existing) {
-    await db.account.update({ where: { id: existing.id }, data } as never);
-    return existing.id;
-  }
-  const created = await db.account.create({
-    data: {
-      id: newId(),
-      organizationId,
-      createdBy: actorUserId,
-      ...data,
-    },
-  } as never);
-  return created.id;
+  const result = await updateOrCreateByExternalId(
+    existingFinder,
+    () =>
+      db.account.create({
+        data: {
+          id: newId(),
+          organizationId,
+          createdBy: actorUserId,
+          ...data,
+        },
+      } as never),
+    (id) => db.account.update({ where: { id }, data } as never),
+  );
+  return result.id;
 }
 
 export async function upsertTargetRecruitDeliveryProject(
@@ -447,10 +453,11 @@ export async function upsertTargetRecruitDeliveryProject(
   draft: TargetRecruitDeliveryJobDraft,
   accountId: string | null,
 ): Promise<string> {
-  const existing = await db.deliveryProject.findFirst({
-    where: { organizationId, externalId: draft.externalId, deletedAt: null },
-    select: { id: true },
-  } as never);
+  const existingFinder = () =>
+    db.deliveryProject.findFirst({
+      where: { organizationId, externalId: draft.externalId },
+      select: { id: true },
+    } as never);
   const data = {
     name: draft.name,
     description: draft.description,
@@ -463,20 +470,21 @@ export async function upsertTargetRecruitDeliveryProject(
     updatedBy: actorUserId,
     deletedAt: null,
   };
-  if (existing) {
-    await db.deliveryProject.update({ where: { id: existing.id }, data } as never);
-    return existing.id;
-  }
-  const created = await db.deliveryProject.create({
-    data: {
-      id: newId(),
-      organizationId,
-      createdBy: actorUserId,
-      ...data,
-      tasks: { create: DEFAULT_PROJECT_TASKS.map((task) => ({ id: newId(), ...task })) },
-    },
-  } as never);
-  return created.id;
+  const result = await updateOrCreateByExternalId(
+    existingFinder,
+    () =>
+      db.deliveryProject.create({
+        data: {
+          id: newId(),
+          organizationId,
+          createdBy: actorUserId,
+          ...data,
+          tasks: { create: DEFAULT_PROJECT_TASKS.map((task) => ({ id: newId(), ...task })) },
+        },
+      } as never),
+    (id) => db.deliveryProject.update({ where: { id }, data } as never),
+  );
+  return result.id;
 }
 
 export async function upsertTargetRecruitAllocationRow(
@@ -493,10 +501,11 @@ export async function upsertTargetRecruitAllocationRow(
   talentProfileId: string,
   projectId: string | null,
 ): Promise<string> {
-  const existing = await db.allocation.findFirst({
-    where: { organizationId, externalId: draft.externalId },
-    select: { id: true },
-  } as never);
+  const existingFinder = () =>
+    db.allocation.findFirst({
+      where: { organizationId, externalId: draft.externalId },
+      select: { id: true },
+    } as never);
   const data = {
     talentProfileId,
     projectId,
@@ -509,19 +518,20 @@ export async function upsertTargetRecruitAllocationRow(
     externalId: draft.externalId,
     updatedBy: actorUserId,
   };
-  if (existing) {
-    await db.allocation.update({ where: { id: existing.id }, data } as never);
-    return existing.id;
-  }
-  const created = await db.allocation.create({
-    data: {
-      id: newId(),
-      organizationId,
-      createdBy: actorUserId,
-      ...data,
-    },
-  } as never);
-  return created.id;
+  const result = await updateOrCreateByExternalId(
+    existingFinder,
+    () =>
+      db.allocation.create({
+        data: {
+          id: newId(),
+          organizationId,
+          createdBy: actorUserId,
+          ...data,
+        },
+      } as never),
+    (id) => db.allocation.update({ where: { id }, data } as never),
+  );
+  return result.id;
 }
 
 export function weekBoundsUtc(isoDate: string): { periodStart: Date; periodEnd: Date } {
@@ -558,24 +568,33 @@ export async function upsertTargetRecruitHourRow(
     select: { id: true },
   } as never);
   if (!sheet) {
-    sheet = await db.timesheet.create({
-      data: {
-        id: newId(),
-        organizationId,
-        talentProfileId,
-        periodStart,
-        periodEnd,
-        status: 'APPROVED',
-        createdBy: actorUserId,
-        updatedBy: actorUserId,
-      },
-      select: { id: true },
-    } as never);
+    try {
+      sheet = await db.timesheet.create({
+        data: {
+          id: newId(),
+          organizationId,
+          talentProfileId,
+          periodStart,
+          periodEnd,
+          status: 'APPROVED',
+          createdBy: actorUserId,
+          updatedBy: actorUserId,
+        },
+        select: { id: true },
+      } as never);
+    } catch (error) {
+      if (!isUniqueConstraintError(error)) {
+        throw error;
+      }
+      sheet = await db.timesheet.findFirst({
+        where: { organizationId, talentProfileId, periodStart },
+        select: { id: true },
+      } as never);
+      if (!sheet) {
+        throw error;
+      }
+    }
   }
-  const existing = await db.timesheetEntry.findFirst({
-    where: { externalId: draft.externalId },
-    select: { id: true },
-  } as never);
   const data = {
     workDate: new Date(`${draft.workDate}T00:00:00.000Z`),
     projectId,
@@ -584,12 +603,48 @@ export async function upsertTargetRecruitHourRow(
     billable: true,
     externalId: draft.externalId,
   };
-  if (existing) {
-    await db.timesheetEntry.update({ where: { id: existing.id }, data } as never);
-    return 'updated';
+  const result = await updateOrCreateByExternalId(
+    () =>
+      db.timesheetEntry.findFirst({
+        where: { externalId: draft.externalId },
+        select: { id: true },
+      } as never),
+    () => db.timesheetEntry.create({ data: { id: newId(), timesheetId: sheet.id, ...data } } as never),
+    (id) => db.timesheetEntry.update({ where: { id }, data } as never),
+  );
+  return result.created ? 'created' : 'updated';
+}
+
+export function isUniqueConstraintError(error: unknown): boolean {
+  if (error && typeof error === 'object' && 'code' in error && (error as { code: unknown }).code === 'P2002') {
+    return true;
   }
-  await db.timesheetEntry.create({
-    data: { id: newId(), timesheetId: sheet.id, ...data },
-  } as never);
-  return 'created';
+  const message = error instanceof Error ? error.message : String(error ?? '');
+  return /unique constraint|duplicate key value/i.test(message);
+}
+
+async function updateOrCreateByExternalId(
+  find: () => Promise<{ id: string } | null>,
+  create: () => Promise<{ id: string }>,
+  update: (id: string) => Promise<unknown>,
+): Promise<{ id: string; created: boolean }> {
+  const existing = await find();
+  if (existing) {
+    await update(existing.id);
+    return { id: existing.id, created: false };
+  }
+  try {
+    const created = await create();
+    return { id: created.id, created: true };
+  } catch (error) {
+    if (!isUniqueConstraintError(error)) {
+      throw error;
+    }
+    const raced = await find();
+    if (!raced) {
+      throw error;
+    }
+    await update(raced.id);
+    return { id: raced.id, created: false };
+  }
 }

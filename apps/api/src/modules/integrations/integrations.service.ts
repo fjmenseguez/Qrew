@@ -69,6 +69,8 @@ function isProvider(value: string): value is IntegrationProviderKey {
 
 @Injectable()
 export class IntegrationsService {
+  private readonly targetRecruitSyncInflight = new Map<string, Promise<TargetRecruitSyncResult>>();
+
   constructor(
     @Inject(PrismaService) private readonly prisma: PrismaService,
     @Inject(SecretBox) private readonly secrets: SecretBox,
@@ -432,6 +434,21 @@ export class IntegrationsService {
   }
 
   async syncTargetRecruit(
+    organizationId: string,
+    actorUserId: string | null,
+  ): Promise<TargetRecruitSyncResult> {
+    const inflight = this.targetRecruitSyncInflight.get(organizationId);
+    if (inflight) {
+      return inflight;
+    }
+    const run = this.runTargetRecruitSync(organizationId, actorUserId).finally(() => {
+      this.targetRecruitSyncInflight.delete(organizationId);
+    });
+    this.targetRecruitSyncInflight.set(organizationId, run);
+    return run;
+  }
+
+  private async runTargetRecruitSync(
     organizationId: string,
     actorUserId: string | null,
   ): Promise<TargetRecruitSyncResult> {
@@ -1083,25 +1100,58 @@ export class IntegrationsService {
     if (!email?.includes('@')) {
       return null;
     }
-    const existing = emails.get(email);
-    if (existing) {
-      return existing;
+    const fromIndex = emails.get(email);
+    if (fromIndex) {
+      return fromIndex;
     }
     const firstName = draft.talentFirstName?.trim() || email.split('@')[0] || 'Talent';
     const lastName = draft.talentLastName?.trim() || 'Unknown';
-    const created = await this.prisma.talentProfile.create({
-      data: {
-        id: newId(),
-        organizationId,
-        firstName,
-        lastName,
-        email,
-        status: 'ACTIVE',
-        createdBy: actorUserId,
-        updatedBy: actorUserId,
-      },
-      select: { id: true },
+    const existing = await this.prisma.talentProfile.findFirst({
+      where: { organizationId, email },
+      select: { id: true, deletedAt: true, userId: true },
     });
+    if (existing) {
+      if (existing.deletedAt) {
+        await this.prisma.talentProfile.update({
+          where: { id: existing.id },
+          data: {
+            firstName,
+            lastName,
+            status: 'ACTIVE',
+            deletedAt: null,
+            updatedBy: actorUserId,
+          },
+        });
+      }
+      emails.set(email, existing.id);
+      return existing.id;
+    }
+    let created: { id: string };
+    try {
+      created = await this.prisma.talentProfile.create({
+        data: {
+          id: newId(),
+          organizationId,
+          firstName,
+          lastName,
+          email,
+          status: 'ACTIVE',
+          createdBy: actorUserId,
+          updatedBy: actorUserId,
+        },
+        select: { id: true },
+      });
+    } catch (error) {
+      const raced = await this.prisma.talentProfile.findFirst({
+        where: { organizationId, email },
+        select: { id: true },
+      });
+      if (!raced) {
+        throw error;
+      }
+      emails.set(email, raced.id);
+      return raced.id;
+    }
     emails.set(email, created.id);
     const userId = await this.ensureHumandLoginUser(organizationId, actorUserId, {
       email,

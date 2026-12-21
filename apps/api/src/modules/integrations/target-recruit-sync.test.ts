@@ -36,10 +36,15 @@ function memoryDb(seed?: { jobs?: JobRow[]; candidates?: CandidateRow[]; talent?
           (row) =>
             row.organizationId === where.organizationId &&
             row.externalId === where.externalId &&
-            row.deletedAt === where.deletedAt,
+            (where.deletedAt === undefined || row.deletedAt === where.deletedAt),
         ) ?? null,
       create: async ({ data }) => {
         const row = data as JobRow;
+        if (jobs.some((item) => item.organizationId === row.organizationId && item.externalId === row.externalId)) {
+          const error = new Error('Unique constraint failed on organizationId_externalId');
+          (error as { code: string }).code = 'P2002';
+          throw error;
+        }
         jobs.push(row);
         return { id: row.id };
       },
@@ -56,7 +61,10 @@ function memoryDb(seed?: { jobs?: JobRow[]; candidates?: CandidateRow[]; talent?
         const org = where.organizationId as string;
         return (
           candidates.find((row) => {
-            if (row.organizationId !== org || row.deletedAt !== null) {
+            if (row.organizationId !== org) {
+              return false;
+            }
+            if (where.deletedAt !== undefined && row.deletedAt !== where.deletedAt) {
               return false;
             }
             if (where.externalId) {
@@ -88,7 +96,7 @@ function memoryDb(seed?: { jobs?: JobRow[]; candidates?: CandidateRow[]; talent?
           (row) =>
             row.organizationId === where.organizationId &&
             row.email === where.email &&
-            row.deletedAt === where.deletedAt,
+            (where.deletedAt === undefined || row.deletedAt === where.deletedAt),
         ) ?? null,
     },
   };
@@ -145,6 +153,25 @@ describe('upsertTargetRecruitJob', () => {
     expect(db.jobs).toHaveLength(2);
     expect(db.jobs.find((row) => row.organizationId === 'org-b')?.title).toBe('Northstar Job');
     expect(db.jobs.find((row) => row.organizationId === 'org-a')?.title).toBe('Backend Engineer');
+  });
+
+  it('reuses a soft-deleted job with the same Salesforce Id instead of inserting a duplicate', async () => {
+    const db = memoryDb({
+      jobs: [
+        {
+          id: 'job-old',
+          organizationId: 'org-a',
+          externalId: 'a0Jjob1',
+          title: 'Archived',
+          deletedAt: new Date('2026-01-01T00:00:00.000Z'),
+        },
+      ],
+    });
+    await upsertTargetRecruitJob(db, 'org-a', 'actor', job);
+    expect(db.jobs).toHaveLength(1);
+    expect(db.jobs[0]?.id).toBe('job-old');
+    expect(db.jobs[0]?.title).toBe('Backend Engineer');
+    expect(db.jobs[0]?.deletedAt).toBeNull();
   });
 });
 

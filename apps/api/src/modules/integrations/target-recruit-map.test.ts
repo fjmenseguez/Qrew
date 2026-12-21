@@ -22,6 +22,7 @@ import {
   jobSobjects,
   soqlFieldsForJob,
   stripInvalidSoqlField,
+  expandRelatedPersonEmailFields,
   filterSoqlFieldsForDescribedObject,
   summarizeOas,
   timesheetHourSobjects,
@@ -212,6 +213,27 @@ describe('soql field selection', () => {
       'Candidate__r.Name',
     ]);
   });
+
+  it('adds email fields on the Job Applicant itself when Contact_Candidate is empty', async () => {
+    const fields = await expandRelatedPersonEmailFields(
+      {
+        describeSobject: async () => ({ fields: ['Email'] }),
+      },
+      ['Id', 'Name'],
+      {
+        fields: ['Id', 'Name', 'AVTRRT__Email__c', 'AVTRRT__Home_Email__c', 'Groove_Outbound_Email_Counter__c'],
+        lookups: [
+          {
+            name: 'OwnerId',
+            relationshipName: 'Owner',
+            referenceTo: ['User'],
+          },
+        ],
+      },
+    );
+    expect(fields).toEqual(['Id', 'Name', 'AVTRRT__Email__c', 'AVTRRT__Home_Email__c']);
+    expect(fields.some((field) => field.startsWith('Owner.'))).toBe(false);
+  });
 });
 
 describe('mapTargetRecruitJob', () => {
@@ -278,6 +300,8 @@ describe('isLikelyEmailAddressField', () => {
     expect(isLikelyEmailAddressField('DaScoopComposer__Email_2__c')).toBe(true);
     expect(isLikelyEmailAddressField('DaScoopComposer__Email_Domain__c')).toBe(false);
     expect(isLikelyEmailAddressField('FCMS__PortalEmailAlert__c')).toBe(false);
+    expect(isLikelyEmailAddressField('Groove_Outbound_Email_Counter__c')).toBe(false);
+    expect(isLikelyEmailAddressField('Valid_Email__c')).toBe(false);
   });
 });
 
@@ -323,6 +347,21 @@ describe('mapTargetRecruitApplicant', () => {
         },
       })?.candidate.email,
     ).toBe('maya@example.test');
+  });
+
+  it('reads email on the Job Applicant row itself', () => {
+    expect(
+      mapTargetRecruitApplicant({
+        Id: 'a32Qm000000ARRyIAO',
+        Name: 'Maya Chen',
+        AVTRRT__Job__c: 'a0J000000000001',
+        AVTRRT__Email__c: 'maya.applicant@example.test',
+        AVTRRT__Contact_Candidate__r: {
+          Email: null,
+          AVTRRT__Home_Email__c: null,
+        },
+      })?.candidate.email,
+    ).toBe('maya.applicant@example.test');
   });
 
   it('maps an Avature job applicant onto a candidate and submission stage', () => {

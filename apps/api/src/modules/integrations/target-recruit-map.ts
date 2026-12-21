@@ -438,7 +438,7 @@ export async function expandRelatedPersonEmailFields(
   fields: string[],
   described: SalesforceDescribeLite,
 ): Promise<string[]> {
-  const extras: string[] = [];
+  const extras: string[] = pickRelatedEmailFields(described.fields);
   const emailFieldsByObject = new Map<string, string[]>();
   for (const lookup of described.lookups ?? []) {
     if (!isPersonLookup(lookup.referenceTo, lookup.name, lookup.relationshipName)) {
@@ -472,10 +472,14 @@ const PREFERRED_EMAIL_FIELDS = [
   'AVTRRT__Email__c',
   'AVTRRT__Home_Email__c',
   'AVTRRT__Work_Email__c',
+  'AVTRRT__Personal_Email__c',
   'AVTRRT__Candidate_Email__c',
   'AVTRRT__New_Email__c',
   'AVTRRT__Other_Emails__c',
   'DaScoopComposer__Email_2__c',
+  'npe01__HomeEmail__c',
+  'npe01__WorkEmail__c',
+  'npe01__AlternateEmail__c',
   'FCMS__Profile_Manager_Email__c',
 ] as const;
 
@@ -491,7 +495,7 @@ export function isLikelyEmailAddressField(name: string): boolean {
     return false;
   }
   if (
-    /bounce|opted.?out|opt.?out|sent|reason|status|template|package|domain|alert|datetime|(^|_)date|_date_/i.test(
+    /bounce|opted.?out|opt.?out|sent|reason|status|template|package|domain|alert|datetime|(^|_)date|_date_|counter|count|valid|outbound|groove|login/i.test(
       name,
     )
   ) {
@@ -501,10 +505,17 @@ export function isLikelyEmailAddressField(name: string): boolean {
 }
 
 function isPersonLookup(referenceTo: string[], fieldName: string, relationshipName: string): boolean {
-  if (referenceTo.some((item) => /^(Contact|User)$/i.test(item) || /candidate|applicant|employee|consultant/i.test(item))) {
+  const names = `${fieldName} ${relationshipName}`;
+  if (/owner|createdby|lastmodified/i.test(names)) {
+    return false;
+  }
+  if (referenceTo.some((item) => /^(Contact)$/i.test(item) || /candidate|applicant|employee|consultant|talent/i.test(item))) {
     return true;
   }
-  return /contact|candidate|applicant|employee|consultant|person/i.test(`${fieldName} ${relationshipName}`);
+  if (referenceTo.some((item) => /^User$/i.test(item)) && /candidate|applicant|employee|consultant|talent|person/i.test(names)) {
+    return true;
+  }
+  return /contact|candidate|applicant|employee|consultant|person|talent|worker/i.test(names);
 }
 
 export function stripInvalidSoqlField(fields: string[], errorMessage: string): string[] | null {
@@ -570,7 +581,7 @@ export function mapTargetRecruitCandidate(raw: unknown): TargetRecruitCandidateD
     return null;
   }
   const externalId = asString(row.Id);
-  const email = asString(row.Email)?.toLowerCase() ?? null;
+  const email = emailFromRecord(row)?.toLowerCase() ?? asString(row.Email)?.toLowerCase() ?? null;
   if (!externalId || !email || !email.includes('@')) {
     return null;
   }
@@ -660,7 +671,7 @@ export function mapTargetRecruitApplicant(raw: unknown): TargetRecruitApplicantD
     'TR1__Candidate__r',
     'Contact__r',
   ]);
-  const email = fromContact?.email ?? related.email;
+  const email = emailFromRecord(row) ?? fromContact?.email ?? related.email;
   const externalId = salesforceId(row.Id) ?? asString(row.Id);
   if (!externalId || !email?.includes('@')) {
     return null;
@@ -946,7 +957,10 @@ export function describeMissingTalentEmail(raw: unknown): string {
   const keys = Object.keys(row).filter((key) => key !== 'attributes');
   const clues: string[] = [];
   for (const [key, value] of Object.entries(row)) {
-    if (key === 'attributes' || !/email|contact|candidate|applicant|employee|consultant|person/i.test(key)) {
+    if (
+      key === 'attributes' ||
+      !/email|contact|candidate|applicant|employee|consultant|person|talent|__r$/i.test(key)
+    ) {
       continue;
     }
     const nested = asRecord(value);

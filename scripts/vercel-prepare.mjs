@@ -3,7 +3,17 @@
  * Serverless isolation often misses monorepo paths outside api/.
  */
 import { createRequire } from 'node:module';
-import { copyFileSync, cpSync, existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  copyFileSync,
+  cpSync,
+  existsSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from 'node:fs';
 import { dirname, join } from 'node:path';
 
 const root = process.cwd();
@@ -38,7 +48,37 @@ function copyPrismaMigrateFiles() {
   copyFileSync(schema, join(to, 'schema.prisma'));
   copyIfExists(join(root, 'apps', 'api', 'prisma.config.ts'), join(bundleRoot, 'prisma.config.ts'));
   copyIfExists(join(root, 'apps', 'api', 'migrations'), join(bundleRoot, 'migrations'));
+  patchPrismaMigrationTypeImports(join(bundleRoot, 'migrations'));
   copyIfExists(join(root, 'packages', 'database', 'src', 'prisma'), join(bundleRoot, 'prisma-contract'));
+}
+
+/** Prisma emits `from '.../contract'` (no extension). Vercel tsc uses NodeNext and fails TS2835. */
+function patchPrismaMigrationTypeImports(migrationsRoot) {
+  if (!existsSync(migrationsRoot)) {
+    return;
+  }
+  const stack = [migrationsRoot];
+  while (stack.length > 0) {
+    const dir = stack.pop();
+    for (const name of readdirSync(dir)) {
+      const path = join(dir, name);
+      if (statSync(path).isDirectory()) {
+        stack.push(path);
+        continue;
+      }
+      if (!name.endsWith('.ts')) {
+        continue;
+      }
+      const source = readFileSync(path, 'utf8');
+      const next = source.replace(
+        /from '(\.\.\/snapshots\/[^']+\/contract)'/g,
+        "from '$1.js'",
+      );
+      if (next !== source) {
+        writeFileSync(path, next);
+      }
+    }
+  }
 }
 
 function copyWorkspacePackage(name) {

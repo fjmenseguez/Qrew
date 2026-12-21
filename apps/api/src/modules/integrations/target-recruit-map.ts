@@ -448,7 +448,7 @@ export async function expandRelatedPersonEmailFields(
     if (target && !emailFieldsByObject.has(target)) {
       try {
         const related = await client.describeSobject(target);
-        emailFieldsByObject.set(target, related.fields.filter(isLikelyEmailAddressField).slice(0, 8));
+        emailFieldsByObject.set(target, pickRelatedEmailFields(related.fields));
       } catch {
         emailFieldsByObject.set(target, ['Email', 'AVTRRT__Email__c']);
       }
@@ -467,18 +467,37 @@ export async function expandRelatedPersonEmailFields(
   return unique([...fields, ...extras]);
 }
 
+const PREFERRED_EMAIL_FIELDS = [
+  'Email',
+  'AVTRRT__Email__c',
+  'AVTRRT__Home_Email__c',
+  'AVTRRT__Work_Email__c',
+  'AVTRRT__Candidate_Email__c',
+  'AVTRRT__New_Email__c',
+  'AVTRRT__Other_Emails__c',
+  'DaScoopComposer__Email_2__c',
+  'FCMS__Profile_Manager_Email__c',
+] as const;
+
+export function pickRelatedEmailFields(fields: string[]): string[] {
+  const available = new Set(fields);
+  const preferred = PREFERRED_EMAIL_FIELDS.filter((name) => available.has(name));
+  const rest = fields.filter((name) => isLikelyEmailAddressField(name) && !preferred.includes(name as (typeof PREFERRED_EMAIL_FIELDS)[number]));
+  return unique([...preferred, ...rest]).slice(0, 16);
+}
+
 export function isLikelyEmailAddressField(name: string): boolean {
-  if (!/email/i.test(name)) {
+  if (!/e-?mail/i.test(name)) {
     return false;
   }
-  if (/bounce|opted.?out|opt.?out|sent|date|reason|count|status|flag|check|log|template|package/i.test(name)) {
+  if (
+    /bounce|opted.?out|opt.?out|sent|reason|status|template|package|domain|alert|datetime|(^|_)date|_date_/i.test(
+      name,
+    )
+  ) {
     return false;
   }
-  return (
-    name === 'Email' ||
-    /email__(c|r)$/i.test(name) ||
-    /e_?mail/i.test(name)
-  );
+  return name === 'Email' || /e-?mails?(_\d+)?__(c|r)$/i.test(name) || /e-?mail/i.test(name);
 }
 
 function isPersonLookup(referenceTo: string[], fieldName: string, relationshipName: string): boolean {
@@ -933,9 +952,17 @@ export function describeMissingTalentEmail(raw: unknown): string {
     const nested = asRecord(value);
     if (nested) {
       const nestedKeys = Object.keys(nested).filter((item) => item !== 'attributes');
-      const email = asString(nested.Email);
+      const emailFields = nestedKeys
+        .filter((item) => /email/i.test(item))
+        .map((item) => {
+          const text = asString(nested[item]);
+          if (!text) {
+            return `${item}=empty`;
+          }
+          return `${item}=${text.includes('@') ? text.slice(0, 40) : 'no-@'}`;
+        });
       clues.push(
-        `${key}{${nestedKeys.join(', ') || 'empty'}${email ? '' : '; Email empty'}}`,
+        `${key}{${emailFields.join(', ') || nestedKeys.join(', ') || 'empty'}}`,
       );
       continue;
     }
@@ -967,20 +994,31 @@ function personFromValue(
   };
 }
 
+function firstEmailToken(value: unknown): string | null {
+  const text = asString(value);
+  if (!text) {
+    return null;
+  }
+  const match = text.match(/[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/i);
+  return match?.[0] ?? (text.includes('@') ? text : null);
+}
+
 function emailFromRecord(row: Record<string, unknown> | null): string | null {
   if (!row) {
     return null;
   }
-  const direct = asString(row.Email);
-  if (direct?.includes('@')) {
-    return direct;
+  for (const key of PREFERRED_EMAIL_FIELDS) {
+    const email = firstEmailToken(row[key]);
+    if (email) {
+      return email;
+    }
   }
   for (const [key, value] of Object.entries(row)) {
     if (!isLikelyEmailAddressField(key)) {
       continue;
     }
-    const email = asString(value);
-    if (email?.includes('@')) {
+    const email = firstEmailToken(value);
+    if (email) {
       return email;
     }
   }

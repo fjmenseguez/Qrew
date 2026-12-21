@@ -273,10 +273,42 @@ describe('isLikelyEmailAddressField', () => {
     expect(isLikelyEmailAddressField('HasOptedOutOfEmail')).toBe(false);
     expect(isLikelyEmailAddressField('EmailBouncedReason')).toBe(false);
     expect(isLikelyEmailAddressField('AVTRRT__Automated_PayPackage_Email_Sent__c')).toBe(false);
+    expect(isLikelyEmailAddressField('AVTRRT__Home_Email__c')).toBe(true);
+    expect(isLikelyEmailAddressField('AVTRRT__Other_Emails__c')).toBe(true);
+    expect(isLikelyEmailAddressField('DaScoopComposer__Email_2__c')).toBe(true);
+    expect(isLikelyEmailAddressField('DaScoopComposer__Email_Domain__c')).toBe(false);
+    expect(isLikelyEmailAddressField('FCMS__PortalEmailAlert__c')).toBe(false);
   });
 });
 
 describe('mapTargetRecruitApplicant', () => {
+  it('reads Avature Home_Email and Other_Emails when Contact.Email is empty', () => {
+    expect(
+      mapTargetRecruitApplicant({
+        Id: 'a32Qm000000J0h3IAC',
+        Name: 'Maya Chen',
+        AVTRRT__Job__c: 'a0J000000000001',
+        AVTRRT__Contact_Candidate__r: {
+          Name: 'Maya Chen',
+          Email: null,
+          DaScoopComposer__Email_Domain__c: 'example.test',
+          AVTRRT__Home_Email__c: 'maya.home@example.test',
+        },
+      })?.candidate.email,
+    ).toBe('maya.home@example.test');
+    expect(
+      mapTargetRecruitApplicant({
+        Id: 'a32Qm000000J0h3IAD',
+        Name: 'Maya Chen',
+        AVTRRT__Job__c: 'a0J000000000001',
+        AVTRRT__Contact_Candidate__r: {
+          Email: null,
+          AVTRRT__Other_Emails__c: 'maya.other@example.test, skip@example.test',
+        },
+      })?.candidate.email,
+    ).toBe('maya.other@example.test');
+  });
+
   it('reads Avature Contact_Candidate email when Contact.Email is empty', () => {
     expect(
       mapTargetRecruitApplicant({

@@ -644,13 +644,18 @@ function wrapCollection(collection: Collection): ModelDelegate {
       let query = applyWhere(collection, args.where).groupBy(...by) as Collection;
       query = applyOrder(query, args.orderBy);
       return query
-        .aggregate((agg) => ({ _count_id: agg.count() }))
+        .aggregate((agg) => {
+          const shape: AnyRecord = { _count_id: agg.count() };
+          if (isPlainObject(args._sum)) {
+            for (const field of Object.keys(args._sum)) {
+              shape[`_sum_${field}`] = agg.sum(field);
+            }
+          }
+          return shape;
+        })
         .then((rows) => {
           const list = Array.isArray(rows) ? rows : [rows];
-          return list.map((row: AnyRecord) => ({
-            ...row,
-            _count: { id: Number(row._count_id ?? 0) },
-          }));
+          return list.map((row: AnyRecord) => reshapeGroupByRow(row, args));
         });
     },
   } as ModelDelegate;
@@ -662,6 +667,24 @@ function collectionForModel(orm: AnyRecord, model: string): Collection | undefin
   const table = Object.entries(contractRoots).find(([, row]) => row.model === model)?.[0];
   const collection = orm[model] ?? (table ? orm[table] : undefined);
   return collection as Collection | undefined;
+}
+
+function reshapeGroupByRow(row: AnyRecord, args: AnyRecord): AnyRecord {
+  const next: AnyRecord = { ...row };
+  next._count = { id: Number(row._count_id ?? 0) };
+  if (isPlainObject(args._count)) {
+    next._count = Object.fromEntries(
+      Object.keys(args._count).map((key) => [key, Number(row._count_id ?? row[`_count_${key}`] ?? 0)]),
+    );
+  }
+  if (isPlainObject(args._sum)) {
+    next._sum = {};
+    for (const field of Object.keys(args._sum)) {
+      const value = row[`_sum_${field}`];
+      (next._sum as AnyRecord)[field] = value == null ? 0 : Number(value);
+    }
+  }
+  return next;
 }
 
 function wrapOrm(orm: QrewOrm['orm']['public']) {

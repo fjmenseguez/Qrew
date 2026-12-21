@@ -1173,7 +1173,7 @@ export class TimesheetService {
             where: { timesheetId: { in: rows.map((row) => row.id) } },
             _sum: { minutes: true },
           });
-    const minutesBySheet = new Map(sums.map((row) => [row.timesheetId, row._sum.minutes ?? 0]));
+    const minutesBySheet = new Map(sums.map((row) => [row.timesheetId, row._sum?.minutes ?? 0]));
     return {
       data: rows.map((row) => this.toList(row, minutesBySheet.get(row.id) ?? 0)),
       pagination: paginationMeta(page, pageSize, total),
@@ -1290,7 +1290,7 @@ export class TimesheetService {
       where: { timesheetId: id, workDate },
       _sum: { minutes: true },
     });
-    if ((existing._sum.minutes ?? 0) + minutes > MAX_MINUTES_PER_DAY) {
+    if ((existing._sum?.minutes ?? 0) + minutes > MAX_MINUTES_PER_DAY) {
       throw validationError('Maximum 12 hours per day.');
     }
     await this.prisma.timesheetEntry.create({

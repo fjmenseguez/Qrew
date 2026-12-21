@@ -287,6 +287,9 @@ export class TimesheetService {
       { id: 'default-7', name: '7.Holiday', billable: false },
       { id: 'default-8', name: 'Unpaid Time Off', billable: false },
     ];
+    const tasksOrDefault = (
+      tasks: Array<{ id: string; name: string; billable: boolean }> | null | undefined,
+    ) => (Array.isArray(tasks) && tasks.length > 0 ? tasks : defaultTasks);
 
     const byProject = new Map<string, TimesheetProjectOption>();
     for (const alloc of activeAllocations) {
@@ -300,21 +303,22 @@ export class TimesheetService {
         allocationPercent: nextPercent,
         startDate: alloc.startDate.toISOString().slice(0, 10),
         endDate: alloc.endDate ? alloc.endDate.toISOString().slice(0, 10) : null,
-        tasks: alloc.project.tasks.length > 0 ? alloc.project.tasks : defaultTasks,
+        tasks: tasksOrDefault(alloc.project.tasks),
       });
     }
     for (const row of assignedMemberships) {
-      if (!byProject.has(row.project.id)) {
-        byProject.set(row.project.id, {
-          id: row.project.id,
-          name: row.project.name,
-          accountName: row.project.account?.name ?? null,
-          allocationPercent: null,
-          startDate: null,
-          endDate: null,
-          tasks: row.project.tasks.length > 0 ? row.project.tasks : defaultTasks,
-        });
+      if (!row.project?.id || byProject.has(row.project.id)) {
+        continue;
       }
+      byProject.set(row.project.id, {
+        id: row.project.id,
+        name: row.project.name,
+        accountName: row.project.account?.name ?? null,
+        allocationPercent: null,
+        startDate: null,
+        endDate: null,
+        tasks: tasksOrDefault(row.project.tasks),
+      });
     }
     const projects = [...byProject.values()].sort((a, b) => a.name.localeCompare(b.name));
 

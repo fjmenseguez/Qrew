@@ -145,7 +145,58 @@ function run(cliArgs) {
   });
 }
 
-function finishMigrate(code) {
+async function ensureErrorLogsTable() {
+  const url = process.env.DATABASE_URL?.trim();
+  if (!url) {
+    return;
+  }
+  const pg = await import('pg');
+  const Client = pg.Client ?? pg.default?.Client;
+  const client = new Client({ connectionString: url, connectionTimeoutMillis: 10_000 });
+  try {
+    await client.connect();
+    await client.query(`
+      CREATE TABLE IF NOT EXISTS public.error_logs (
+        actor_user_id uuid,
+        created_at timestamptz(6) DEFAULT now() NOT NULL,
+        id uuid NOT NULL,
+        message text NOT NULL,
+        organization_id uuid NOT NULL,
+        payload jsonb DEFAULT '{}'::jsonb NOT NULL,
+        request_id text,
+        section text NOT NULL,
+        PRIMARY KEY (id)
+      )
+    `);
+    await client.query(
+      'CREATE INDEX IF NOT EXISTS error_logs_organization_id_created_at_idx ON public.error_logs (organization_id, created_at)',
+    );
+    await client.query(
+      'CREATE INDEX IF NOT EXISTS error_logs_organization_id_section_idx ON public.error_logs (organization_id, section)',
+    );
+    await client.query(`
+      DO $$ BEGIN
+        ALTER TABLE public.error_logs
+          ADD CONSTRAINT error_logs_organization_id_fkey
+          FOREIGN KEY (organization_id) REFERENCES public.organizations (id)
+          ON DELETE CASCADE ON UPDATE CASCADE;
+      EXCEPTION
+        WHEN duplicate_object THEN NULL;
+      END $$
+    `);
+    console.info('[prisma] error_logs table is present');
+  } catch (error) {
+    console.error(
+      '[prisma] could not ensure error_logs table',
+      error instanceof Error ? error.message : error,
+    );
+  } finally {
+    await client.end().catch(() => undefined);
+  }
+}
+
+async function finishMigrate(code) {
+  await ensureErrorLogsTable();
   if (code !== 0 && process.env.VERCEL === '1') {
     console.error(
       `[prisma] migrate exited ${code} on Vercel; continuing the build against the existing database.`,
@@ -184,14 +235,14 @@ async function migrateDeploy() {
   });
   if (signed.code === 0) {
     const migrated = await runWithRetry(['db', 'migrate']);
-    finishMigrate(migrated.code);
+    await finishMigrate(migrated.code);
   }
 
   if (signed.sawConnectionFailed) {
     console.error(
       '[prisma] db sign could not connect (Postgres session pool exhausted). Skipping migrate; live schema unchanged.',
     );
-    finishMigrate(signed.code);
+    await finishMigrate(signed.code);
   }
 
   const existingSchema = signed.sawMismatch || (signed.sawUnsigned && !signed.sawMissing);
@@ -219,20 +270,20 @@ async function migrateDeploy() {
           '[prisma] db update failed. Do not apply the empty-database baseline onto an existing database.',
         );
       }
-      finishMigrate(updated.code);
+      await finishMigrate(updated.code);
     }
     const migrated = await runWithRetry(['db', 'migrate']);
-    finishMigrate(migrated.code);
+    await finishMigrate(migrated.code);
   }
 
   if (onVercel && signed.code !== 0 && !signed.sawMissing) {
     console.error('[prisma] db sign failed on Vercel without an empty-database signal; skipping migrate.');
-    finishMigrate(signed.code);
+    await finishMigrate(signed.code);
   }
 
   console.warn('[prisma] db sign skipped; applying Prisma 8 migrations (likely empty database).');
   const migrated = await runWithRetry(['db', 'migrate']);
-  finishMigrate(migrated.code);
+  await finishMigrate(migrated.code);
 }
 
 if (args[0] === 'db' && args[1] === 'migrate') {

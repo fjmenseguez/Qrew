@@ -65,19 +65,28 @@ export class ErrorLogService {
           }
         : {}),
     };
-    const [total, rows] = await this.prisma.$transaction([
-      this.prisma.errorLog.count({ where }),
-      this.prisma.errorLog.findMany({
-        where,
-        orderBy: { createdAt: 'desc' },
-        skip,
-        take: pageSize,
-      }),
-    ]);
-    return {
-      data: rows.map((row) => this.toRecord(row)),
-      pagination: paginationMeta(page, pageSize, total),
-    };
+    try {
+      const [total, rows] = await this.prisma.$transaction([
+        this.prisma.errorLog.count({ where }),
+        this.prisma.errorLog.findMany({
+          where,
+          orderBy: { createdAt: 'desc' },
+          skip,
+          take: pageSize,
+        }),
+      ]);
+      return {
+        data: rows.map((row) => this.toRecord(row)),
+        pagination: paginationMeta(page, pageSize, total),
+      };
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      if (/error_logs/i.test(message) && /does not exist/i.test(message)) {
+        this.logger.warn('error_logs table is missing; returning an empty list until migrate creates it.');
+        return { data: [], pagination: paginationMeta(page, pageSize, 0) };
+      }
+      throw error;
+    }
   }
 
   private toRecord(row: {

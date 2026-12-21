@@ -12,6 +12,7 @@ import {
   soqlFieldsForJob,
   soqlFieldsForTimesheetHours,
   stripInvalidSoqlField,
+  filterSoqlFieldsForDescribedObject,
   timesheetHourSobjects,
   jobSobjects,
   closingReportSobjects,
@@ -151,13 +152,19 @@ export async function upsertTargetRecruitCandidate(
 
 export const TR_SYNC_PAGE_SIZE = 50;
 
-const STEPS = ['jobs', 'allocations', 'hours', 'accounts'] as const;
+const STEPS = ['accounts', 'jobs', 'allocations', 'hours'] as const;
 export type TargetRecruitSyncStep = (typeof STEPS)[number];
 
 export const TR_SYNC_STEP_META: Record<
   TargetRecruitSyncStep,
   { label: string; totalKey: string; doneKey: string; sobjectKey: string }
 > = {
+  accounts: {
+    label: 'Accounts',
+    totalKey: 'trTotalAccounts',
+    doneKey: 'trDoneAccounts',
+    sobjectKey: 'trSobjectAccounts',
+  },
   jobs: {
     label: 'Jobs / delivery projects',
     totalKey: 'trTotalJobs',
@@ -175,12 +182,6 @@ export const TR_SYNC_STEP_META: Record<
     totalKey: 'trTotalHours',
     doneKey: 'trDoneHours',
     sobjectKey: 'trSobjectHours',
-  },
-  accounts: {
-    label: 'Accounts',
-    totalKey: 'trTotalAccounts',
-    doneKey: 'trDoneAccounts',
-    sobjectKey: 'trSobjectAccounts',
   },
 };
 
@@ -252,7 +253,7 @@ export function nextTargetRecruitCursor(
   if (index < STEPS.length - 1) {
     return { step: STEPS[index + 1]!, afterId: '', cycleDone: false };
   }
-  return { step: 'jobs', afterId: '', cycleDone: true };
+  return { step: 'accounts', afterId: '', cycleDone: true };
 }
 
 export function parseTargetRecruitCursor(settings: Record<string, string>): {
@@ -261,7 +262,7 @@ export function parseTargetRecruitCursor(settings: Record<string, string>): {
 } {
   const step = STEPS.includes(settings.trCursorStep as TargetRecruitSyncStep)
     ? (settings.trCursorStep as TargetRecruitSyncStep)
-    : 'jobs';
+    : 'accounts';
   const afterId = isSalesforceId(settings.trCursorAfterId) ? settings.trCursorAfterId : '';
   return { step, afterId };
 }
@@ -334,9 +335,19 @@ async function queryFirstAvailableSobject(
   let lastError: Error | null = null;
   for (const sobject of names) {
     try {
+      let fields = fieldsFor(sobject);
+      try {
+        const described = await client.describeSobject(sobject);
+        fields = filterSoqlFieldsForDescribedObject(fields, described);
+      } catch {
+        // Query retry still strips unknown columns and relationships.
+      }
+      if (fields.length === 0) {
+        continue;
+      }
       return await queryWithOptionalFields(
         client,
-        fieldsFor(sobject),
+        fields,
         soqlPagedFrom(sobject, afterId),
         deadline,
       );

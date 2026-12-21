@@ -39,6 +39,13 @@ const TR_STEP_META: Array<{
   sobjectKey: string;
 }> = [
   {
+    key: 'accounts',
+    label: 'Accounts',
+    totalKey: 'trTotalAccounts',
+    doneKey: 'trDoneAccounts',
+    sobjectKey: 'trSobjectAccounts',
+  },
+  {
     key: 'jobs',
     label: 'Jobs / delivery projects',
     totalKey: 'trTotalJobs',
@@ -59,13 +66,6 @@ const TR_STEP_META: Array<{
     doneKey: 'trDoneHours',
     sobjectKey: 'trSobjectHours',
   },
-  {
-    key: 'accounts',
-    label: 'Accounts',
-    totalKey: 'trTotalAccounts',
-    doneKey: 'trDoneAccounts',
-    sobjectKey: 'trSobjectAccounts',
-  },
 ];
 
 function parseCount(value: string | undefined): number | null {
@@ -84,7 +84,7 @@ function formatCount(value: number | null): string {
 }
 
 function stepsFromSettings(settings: Record<string, string>): TargetRecruitSyncStepProgress[] {
-  const current = settings.trCursorStep ?? 'jobs';
+  const current = settings.trCursorStep ?? 'accounts';
   const currentIndex = TR_STEP_META.findIndex((step) => step.key === current);
   return TR_STEP_META.map((meta, index) => {
     let status: TargetRecruitSyncStepProgress['status'] = 'pending';
@@ -185,7 +185,7 @@ const CATALOG: Array<{
   {
     provider: INTEGRATION_PROVIDERS.TARGET_RECRUIT,
     title: 'Salesforce recruiting (Avature / TargetRecruit)',
-    help: 'Sync all walks every Salesforce endpoint (jobs, placements, timesheet hours, accounts) and shows live totals vs migrated. Applicants are not imported yet. TR1 orgs still work as a fallback. Apex OAS is optional.',
+    help: 'Sync all walks Salesforce in dependency order: accounts, jobs/delivery projects, placements (AVTRRT__Placement__c), then timesheet hours (TMS__Timesheet__c). Applicants are not imported yet.',
     settings: [
       {
         name: 'instanceUrl',
@@ -342,7 +342,7 @@ export function IntegrationsSettingsCard() {
       skipped: [],
       timedOut: true,
       cycleDone: false,
-      currentStep: 'jobs',
+      currentStep: 'accounts',
       steps: TR_STEP_META.map((meta) => ({
         key: meta.key,
         label: meta.label,
@@ -350,7 +350,7 @@ export function IntegrationsSettingsCard() {
         total: null,
         fetched: 0,
         upserted: 0,
-        status: meta.key === 'jobs' ? 'running' : 'pending',
+        status: meta.key === 'accounts' ? 'running' : 'pending',
       })),
       message: 'Counting Salesforce records and starting Sync all…',
     });

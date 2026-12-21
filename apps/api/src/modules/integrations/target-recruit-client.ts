@@ -44,15 +44,24 @@ export class TargetRecruitClient {
     label: string | null;
     queryable: boolean;
     fields: string[];
+    relationshipNames: string[];
   }> {
     const json = await this.requestJson(
       `/services/data/${SALESFORCE_API_VERSION}/sobjects/${encodeURIComponent(name)}/describe`,
     );
     const fields = Array.isArray(json.fields) ? json.fields : [];
     const fieldNames: string[] = [];
+    const relationshipNames: string[] = [];
     for (const field of fields) {
-      if (field && typeof field === 'object' && typeof (field as { name?: unknown }).name === 'string') {
-        fieldNames.push((field as { name: string }).name);
+      if (!field || typeof field !== 'object') {
+        continue;
+      }
+      const row = field as { name?: unknown; relationshipName?: unknown };
+      if (typeof row.name === 'string') {
+        fieldNames.push(row.name);
+      }
+      if (typeof row.relationshipName === 'string' && row.relationshipName.trim()) {
+        relationshipNames.push(row.relationshipName);
       }
     }
     return {
@@ -60,6 +69,7 @@ export class TargetRecruitClient {
       label: typeof json.label === 'string' ? json.label : null,
       queryable: json.queryable === true,
       fields: fieldNames,
+      relationshipNames,
     };
   }
 

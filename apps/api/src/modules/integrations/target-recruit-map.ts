@@ -342,13 +342,44 @@ function selectSoqlFields(
   return unique([...core, ...extra]);
 }
 
+export function filterSoqlFieldsForDescribedObject(
+  fields: string[],
+  described: { fields: string[]; relationshipNames?: string[] },
+): string[] {
+  if (described.fields.length === 0) {
+    return fields;
+  }
+  const fieldSet = new Set(described.fields);
+  const relationshipSet = new Set(described.relationshipNames ?? []);
+  return fields.filter((field) => {
+    if (!field.includes('.')) {
+      return fieldSet.has(field);
+    }
+    const relationship = field.slice(0, field.indexOf('.'));
+    if (relationshipSet.has(relationship)) {
+      return true;
+    }
+    const lookup = relationship.endsWith('__r') ? `${relationship.slice(0, -3)}__c` : `${relationship}Id`;
+    return fieldSet.has(lookup) || fieldSet.has(relationship);
+  });
+}
+
 export function stripInvalidSoqlField(fields: string[], errorMessage: string): string[] | null {
-  const match = errorMessage.match(/No such column '([^']+)'/i) ?? errorMessage.match(/INVALID_FIELD[\s\S]*?(\w+__c)/i);
-  const field = match?.[1];
-  if (!field) {
+  const relationship = errorMessage.match(/Didn't understand relationship '([^']+)'/i)?.[1];
+  const column =
+    errorMessage.match(/No such column '([^']+)'/i)?.[1] ??
+    errorMessage.match(/INVALID_FIELD[\s\S]*?'([^']+)'/i)?.[1] ??
+    errorMessage.match(/INVALID_FIELD[\s\S]*?(\w+__c)/i)?.[1];
+  const token = relationship ?? column;
+  if (!token) {
     return null;
   }
-  const next = fields.filter((item) => item !== field && !item.endsWith(`.${field}`));
+  const next = fields.filter((item) => {
+    if (relationship) {
+      return item !== token && !item.startsWith(`${token}.`);
+    }
+    return item !== token && !item.endsWith(`.${token}`);
+  });
   return next.length < fields.length ? next : null;
 }
 

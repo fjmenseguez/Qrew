@@ -479,10 +479,10 @@ export class IntegrationsService {
       skipped: [],
       timedOut: false,
       cycleDone: false,
-      currentStep: 'jobs',
+      currentStep: 'accounts',
       steps: buildTargetRecruitStepProgress({
         settings: {},
-        currentStep: 'jobs',
+        currentStep: 'accounts',
         cycleDone: false,
         skipped: [],
       }),
@@ -566,11 +566,11 @@ export class IntegrationsService {
       }
     }
     let cursor: { step: TargetRecruitSyncStep; afterId: string; cycleDone?: boolean } = {
-      ...(options.reset ? { step: 'jobs' as const, afterId: '' } : parseTargetRecruitCursor(settings)),
+      ...(options.reset ? { step: 'accounts' as const, afterId: '' } : parseTargetRecruitCursor(settings)),
       cycleDone: false,
     };
     if (options.reset) {
-      settings.trCursorStep = 'jobs';
+      settings.trCursorStep = 'accounts';
       settings.trCursorAfterId = '';
       for (const meta of Object.values(TR_SYNC_STEP_META)) {
         settings[meta.doneKey] = '0';

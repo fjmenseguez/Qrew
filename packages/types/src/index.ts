@@ -1733,7 +1733,7 @@ export interface TargetRecruitInspectResult {
   message: string;
 }
 
-export type TargetRecruitSyncStepKey = 'jobs' | 'allocations' | 'hours' | 'accounts';
+export type TargetRecruitSyncStepKey = 'accounts' | 'jobs' | 'allocations' | 'hours';
 
 export interface TargetRecruitSyncStepProgress {
   key: TargetRecruitSyncStepKey;

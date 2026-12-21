@@ -238,14 +238,15 @@ describe('buildTargetRecruitStepProgress', () => {
       cycleDone: false,
       skipped: [],
     });
-    expect(steps[0]).toMatchObject({
+    expect(steps[0]?.status).toBe('done');
+    expect(steps[1]).toMatchObject({
       key: 'jobs',
       sobject: 'AVTRRT__Job__c',
       total: 120,
       upserted: 50,
       status: 'running',
     });
-    expect(steps[1]?.status).toBe('pending');
+    expect(steps[2]?.status).toBe('pending');
   });
 });
 
@@ -258,10 +259,11 @@ describe('nextTargetRecruitCursor', () => {
     });
   });
 
-  it('advances jobs → allocations → hours → accounts then wraps', () => {
+  it('advances accounts → jobs → allocations → hours then wraps', () => {
+    expect(nextTargetRecruitCursor('accounts', 3, 'x')).toMatchObject({ step: 'jobs', afterId: '' });
     expect(nextTargetRecruitCursor('jobs', 3, 'x')).toMatchObject({ step: 'allocations', afterId: '' });
-    expect(nextTargetRecruitCursor('accounts', 2, 'x')).toEqual({
-      step: 'jobs',
+    expect(nextTargetRecruitCursor('hours', 2, 'x')).toEqual({
+      step: 'accounts',
       afterId: '',
       cycleDone: true,
     });

@@ -18,6 +18,7 @@ import {
   jobSobjects,
   soqlFieldsForJob,
   stripInvalidSoqlField,
+  filterSoqlFieldsForDescribedObject,
   summarizeOas,
   timesheetHourSobjects,
 } from './target-recruit-map.js';
@@ -151,6 +152,33 @@ describe('soql field selection', () => {
         "No such column 'TR1__Bogus__c' on entity 'TR1__Job__c'.",
       ),
     ).toEqual(['Id', 'Name']);
+  });
+
+  it('strips an unknown Salesforce relationship path in one retry', () => {
+    expect(
+      stripInvalidSoqlField(
+        [
+          'Id',
+          'AVTRRT__Bill_Rate__c',
+          'AVTRRT__Contact__r.Email',
+          'AVTRRT__Contact__r.FirstName',
+          'AVTRRT__Candidate__r.Email',
+        ],
+        "Didn't understand relationship 'AVTRRT__Contact__r' in field path.",
+      ),
+    ).toEqual(['Id', 'AVTRRT__Bill_Rate__c', 'AVTRRT__Candidate__r.Email']);
+  });
+
+  it('drops relationship selects when describe has no matching lookup', () => {
+    expect(
+      filterSoqlFieldsForDescribedObject(
+        ['Id', 'Name', 'AVTRRT__Bill_Rate__c', 'AVTRRT__Contact__r.Email', 'AVTRRT__Candidate__r.Email'],
+        {
+          fields: ['Id', 'Name', 'AVTRRT__Bill_Rate__c', 'AVTRRT__Candidate__c'],
+          relationshipNames: ['AVTRRT__Candidate__r'],
+        },
+      ),
+    ).toEqual(['Id', 'Name', 'AVTRRT__Bill_Rate__c', 'AVTRRT__Candidate__r.Email']);
   });
 });
 

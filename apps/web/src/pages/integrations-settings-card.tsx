@@ -122,8 +122,9 @@ function TargetRecruitProgress({
   return (
     <div className="mt-3 space-y-2 rounded-[16px] border border-border bg-surface p-3">
       {steps.map((step) => {
+        const total = step.total == null ? null : Math.max(step.total, step.upserted);
         const percent =
-          step.total && step.total > 0 ? Math.min(100, Math.round((step.upserted / step.total) * 100)) : 0;
+          total && total > 0 ? Math.min(100, Math.round((step.upserted / total) * 100)) : 0;
         const statusClass =
           step.status === 'done'
             ? 'text-success'
@@ -142,25 +143,25 @@ function TargetRecruitProgress({
                 ) : null}
               </span>
               <span className={`tabular-nums ${statusClass}`}>
-                {formatCount(step.upserted)} / {formatCount(step.total)}
+                {formatCount(step.upserted)} / {formatCount(total)}
               </span>
             </div>
             <div className="mt-1 h-1.5 overflow-hidden rounded-full bg-muted">
               <div
                 className={`h-full rounded-full ${step.status === 'error' ? 'bg-danger' : 'bg-brand'}`}
-                style={{ width: `${step.total == null && running && step.status === 'running' ? 8 : percent}%` }}
+                style={{ width: `${total == null && running && step.status === 'running' ? 8 : percent}%` }}
               />
             </div>
             <p className={`mt-1 text-[12px] ${statusClass}`}>
               {step.status === 'running' && running
-                ? `Migrating ${formatCount(step.upserted)} of ${formatCount(step.total)} records`
+                ? `Migrating ${formatCount(step.upserted)} of ${formatCount(total)} records`
                 : step.status === 'done'
-                  ? `Migrated ${formatCount(step.upserted)} of ${formatCount(step.total)}`
+                  ? `Migrated ${formatCount(step.upserted)} of ${formatCount(total)}`
                   : step.status === 'error'
                     ? (step.error ?? 'This endpoint failed.')
-                    : step.total == null
+                    : total == null
                       ? 'Waiting to count records'
-                      : `${formatCount(step.total)} records to migrate`}
+                      : `${formatCount(total)} records to migrate`}
             </p>
           </div>
         );

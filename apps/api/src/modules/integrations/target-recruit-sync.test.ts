@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   buildTargetRecruitStepProgress,
+  addDoneCount,
   isSameArtDay,
   nextTargetRecruitCursor,
   soqlPagedFrom,
@@ -248,6 +249,14 @@ describe('buildTargetRecruitStepProgress', () => {
       status: 'running',
     });
     expect(steps[2]?.status).toBe('pending');
+  });
+});
+
+describe('addDoneCount', () => {
+  it('does not report more migrated rows than Salesforce COUNT()', () => {
+    const settings = { trDoneAccounts: '7400', trTotalAccounts: '7423' };
+    addDoneCount(settings, { doneKey: 'trDoneAccounts', totalKey: 'trTotalAccounts' }, 50);
+    expect(settings.trDoneAccounts).toBe('7423');
   });
 });
 

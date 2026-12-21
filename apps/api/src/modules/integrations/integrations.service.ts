@@ -65,6 +65,8 @@ import {
   mapJobRecords,
   isSameArtDay,
   nextTargetRecruitCursor,
+  addDoneCount,
+  markStepCountedComplete,
   numberSetting,
   parseTargetRecruitCursor,
   TR_SYNC_STEP_META,
@@ -648,6 +650,9 @@ export class IntegrationsService {
     if (options.reset) {
       settings.trCursorStep = 'accounts';
       settings.trCursorAfterId = '';
+      for (const meta of Object.values(TR_SYNC_STEP_META)) {
+        settings[meta.doneKey] = '0';
+      }
       await this.prisma.organizationIntegration.update({
         where: { id: row.id },
         data: {
@@ -735,6 +740,7 @@ export class IntegrationsService {
               const changed = await countSalesforceRecordsChangedSince(client, sobject, completedAt);
               if (changed === 0) {
                 unchangedSteps.push(meta.label);
+                markStepCountedComplete(settings, meta);
                 cursor = nextTargetRecruitCursor(step, 0, '');
                 if (cursor.cycleDone) {
                   break;
@@ -1105,11 +1111,11 @@ export class IntegrationsService {
       }
 
       await this.persistMigrationIssues(organizationId, actor, cursor.step, skipped);
-      settings.trDoneJobs = String(numberSetting(settings, 'trDoneJobs') + jobsUpserted);
-      settings.trDoneApplicants = String(numberSetting(settings, 'trDoneApplicants') + candidatesUpserted);
-      settings.trDoneAllocations = String(numberSetting(settings, 'trDoneAllocations') + allocationsUpserted);
-      settings.trDoneHours = String(numberSetting(settings, 'trDoneHours') + hoursUpserted);
-      settings.trDoneAccounts = String(numberSetting(settings, 'trDoneAccounts') + accountsUpserted);
+      addDoneCount(settings, TR_SYNC_STEP_META.jobs, jobsUpserted);
+      addDoneCount(settings, TR_SYNC_STEP_META.applicants, candidatesUpserted);
+      addDoneCount(settings, TR_SYNC_STEP_META.allocations, allocationsUpserted);
+      addDoneCount(settings, TR_SYNC_STEP_META.hours, hoursUpserted);
+      addDoneCount(settings, TR_SYNC_STEP_META.accounts, accountsUpserted);
       if (cursor.cycleDone) {
         settings.trSyncRunning = 'false';
       }

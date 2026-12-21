@@ -205,6 +205,26 @@ export function numberSetting(settings: Record<string, string>, key: string): nu
   return Number.isFinite(value) && value >= 0 ? Math.floor(value) : 0;
 }
 
+export function addDoneCount(
+  settings: Record<string, string>,
+  meta: { doneKey: string; totalKey: string },
+  delta: number,
+): void {
+  const next = numberSetting(settings, meta.doneKey) + Math.max(0, delta);
+  const total = optionalNumberSetting(settings, meta.totalKey);
+  settings[meta.doneKey] = String(total != null ? Math.min(next, total) : next);
+}
+
+export function markStepCountedComplete(
+  settings: Record<string, string>,
+  meta: { doneKey: string; totalKey: string },
+): void {
+  const total = optionalNumberSetting(settings, meta.totalKey);
+  if (total != null) {
+    settings[meta.doneKey] = String(total);
+  }
+}
+
 export function optionalNumberSetting(settings: Record<string, string>, key: string): number | null {
   if (settings[key] == null || settings[key] === '') {
     return null;

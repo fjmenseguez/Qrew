@@ -2,7 +2,7 @@
 /* eslint-disable @typescript-eslint/no-explicit-any, @typescript-eslint/no-namespace, @typescript-eslint/no-empty-object-type, @typescript-eslint/no-unsafe-declaration-merging */
 import { and, not, or } from '@prisma/orm-postgres/orm-client';
 import BigNumber from 'bignumber.js';
-import { createOrm, type QrewOrm } from './client.js';
+import { closeOrm, createOrm, type QrewOrm } from './client.js';
 import type { PrismaModels } from './prisma-models.js';
 import contractJson from './prisma/contract.json' with { type: 'json' };
 
@@ -740,8 +740,12 @@ export class PrismaClient {
   }
 
   async $disconnect() {
-    // Prisma 6 reopened the pool on the next query. Prisma 8's postgres driver stays
-    // closed, and isolation tests share one client across describes in the same file.
+    // Isolation tests share one client across describes; closing Prisma 8's driver
+    // permanently would fail later cases. Production must return the session-pool slot.
+    if (process.env.VITEST) {
+      return;
+    }
+    await closeOrm(this.db);
   }
 
   async $queryRaw(strings: TemplateStringsArray, ...values: unknown[]) {

@@ -375,6 +375,9 @@ importers:
       '@types/node':
         specifier: ^22.18.1
         version: 22.20.2
+      '@types/pg':
+        specifier: 8.20.0
+        version: 8.20.0
       eslint:
         specifier: ^9.35.0
         version: 9.39.5(jiti@2.7.0)

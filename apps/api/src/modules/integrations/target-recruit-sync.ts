@@ -609,7 +609,11 @@ export async function upsertTargetRecruitHourRow(
         where: { externalId: draft.externalId },
         select: { id: true },
       } as never),
-    () => db.timesheetEntry.create({ data: { id: newId(), timesheetId: sheet.id, ...data } } as never),
+    () =>
+      db.timesheetEntry.create({
+        data: { id: newId(), timesheetId: sheet.id, ...data },
+        select: { id: true },
+      } as never) as Promise<{ id: string }>,
     (id) => db.timesheetEntry.update({ where: { id }, data } as never),
   );
   return result.created ? 'created' : 'updated';

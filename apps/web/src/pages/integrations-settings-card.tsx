@@ -53,6 +53,13 @@ const TR_STEP_META: Array<{
     sobjectKey: 'trSobjectJobs',
   },
   {
+    key: 'applicants',
+    label: 'Applicants / submissions',
+    totalKey: 'trTotalApplicants',
+    doneKey: 'trDoneApplicants',
+    sobjectKey: 'trSobjectApplicants',
+  },
+  {
     key: 'allocations',
     label: 'Placements / allocations',
     totalKey: 'trTotalAllocations',
@@ -185,7 +192,7 @@ const CATALOG: Array<{
   {
     provider: INTEGRATION_PROVIDERS.TARGET_RECRUIT,
     title: 'Salesforce recruiting (Avature / TargetRecruit)',
-    help: 'Sync all walks Salesforce in dependency order: accounts, jobs/delivery projects, placements (AVTRRT__Placement__c), then timesheet hours (TMS__Timesheet__c). Applicants are not imported yet.',
+    help: 'Sync all queues a background job (cron continues if you leave this page). Order: accounts, jobs, applicants (AVTRRT__Job_Applicant__c), placements, timesheet hours. Unchanged endpoints from today are skipped.',
     settings: [
       {
         name: 'instanceUrl',
@@ -245,6 +252,42 @@ export function IntegrationsSettingsCard() {
         setError(cause instanceof ApiClientError ? cause.message : 'Unable to load integrations.');
       });
   }, []);
+
+  useEffect(() => {
+    if (!canManage || !rows) {
+      return;
+    }
+    const tr = rows.find((row) => row.provider === INTEGRATION_PROVIDERS.TARGET_RECRUIT);
+    if (tr?.settings.trSyncRunning !== 'true') {
+      return;
+    }
+    let cancelled = false;
+    setSyncing(INTEGRATION_PROVIDERS.TARGET_RECRUIT);
+    void (async () => {
+      try {
+        while (!cancelled) {
+          const last = await api.targetRecruitProgress();
+          if (cancelled) {
+            return;
+          }
+          setTargetRecruitSync(last);
+          if (!last.running || last.cycleDone) {
+            break;
+          }
+          await new Promise((resolve) => setTimeout(resolve, 3000));
+        }
+      } catch {
+        // Keep last progress if a poll fails; cron still runs.
+      } finally {
+        if (!cancelled) {
+          setSyncing(null);
+        }
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [rows, canManage]);
 
   async function onSave(event: FormEvent, provider: IntegrationProviderKey) {
     event.preventDefault();
@@ -342,6 +385,7 @@ export function IntegrationsSettingsCard() {
       skipped: [],
       timedOut: true,
       cycleDone: false,
+      running: true,
       currentStep: 'accounts',
       steps: TR_STEP_META.map((meta) => ({
         key: meta.key,
@@ -352,22 +396,26 @@ export function IntegrationsSettingsCard() {
         upserted: 0,
         status: meta.key === 'accounts' ? 'running' : 'pending',
       })),
-      message: 'Counting Salesforce records and starting Sync all…',
+      message: 'Queueing Sync all…',
     });
     try {
-      let last: TargetRecruitSyncResult | null = null;
-      for (let pass = 0; pass < 800; pass += 1) {
+      let last = await api.syncTargetRecruit({ reset: true, enqueue: true });
+      setTargetRecruitSync(last);
+      for (let pass = 0; pass < 800 && !last.cycleDone; pass += 1) {
+        await new Promise((resolve) => setTimeout(resolve, 2000));
         try {
-          last = await api.syncTargetRecruit(pass === 0 ? { reset: true } : {});
+          last = await api.syncTargetRecruit({});
           setTargetRecruitSync(last);
-          if (last.cycleDone) {
-            break;
-          }
         } catch (cause) {
-          if (vercelSyncCutShort(cause) && pass < 799) {
+          if (vercelSyncCutShort(cause)) {
+            last = await api.targetRecruitProgress();
+            setTargetRecruitSync(last);
             continue;
           }
           throw cause;
+        }
+        if (!last.running && last.cycleDone) {
+          break;
         }
       }
     } catch (cause) {
@@ -552,7 +600,10 @@ export function IntegrationsSettingsCard() {
                 {item.provider === INTEGRATION_PROVIDERS.TARGET_RECRUIT ? (
                   <>
                     <TargetRecruitProgress
-                      running={syncing === INTEGRATION_PROVIDERS.TARGET_RECRUIT}
+                      running={
+                        syncing === INTEGRATION_PROVIDERS.TARGET_RECRUIT ||
+                        Boolean(targetRecruitSync?.running)
+                      }
                       steps={
                         targetRecruitSync?.steps?.length
                           ? targetRecruitSync.steps

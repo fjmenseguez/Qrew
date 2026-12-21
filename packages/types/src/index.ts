@@ -1733,7 +1733,7 @@ export interface TargetRecruitInspectResult {
   message: string;
 }
 
-export type TargetRecruitSyncStepKey = 'accounts' | 'jobs' | 'allocations' | 'hours';
+export type TargetRecruitSyncStepKey = 'accounts' | 'jobs' | 'applicants' | 'allocations' | 'hours';
 
 export interface TargetRecruitSyncStepProgress {
   key: TargetRecruitSyncStepKey;
@@ -1762,6 +1762,7 @@ export interface TargetRecruitSyncResult {
   skipped: Array<{ email?: string; externalId: string; reason: string }>;
   timedOut: boolean;
   cycleDone: boolean;
+  running: boolean;
   currentStep: TargetRecruitSyncStepKey;
   steps: TargetRecruitSyncStepProgress[];
   message: string;

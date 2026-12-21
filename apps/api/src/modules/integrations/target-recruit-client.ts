@@ -45,6 +45,7 @@ export class TargetRecruitClient {
     queryable: boolean;
     fields: string[];
     relationshipNames: string[];
+    lookups: Array<{ name: string; relationshipName: string; referenceTo: string[] }>;
   }> {
     const json = await this.requestJson(
       `/services/data/${SALESFORCE_API_VERSION}/sobjects/${encodeURIComponent(name)}/describe`,
@@ -52,16 +53,29 @@ export class TargetRecruitClient {
     const fields = Array.isArray(json.fields) ? json.fields : [];
     const fieldNames: string[] = [];
     const relationshipNames: string[] = [];
+    const lookups: Array<{ name: string; relationshipName: string; referenceTo: string[] }> = [];
     for (const field of fields) {
       if (!field || typeof field !== 'object') {
         continue;
       }
-      const row = field as { name?: unknown; relationshipName?: unknown };
+      const row = field as {
+        name?: unknown;
+        relationshipName?: unknown;
+        referenceTo?: unknown;
+      };
       if (typeof row.name === 'string') {
         fieldNames.push(row.name);
       }
       if (typeof row.relationshipName === 'string' && row.relationshipName.trim()) {
         relationshipNames.push(row.relationshipName);
+        const referenceTo = Array.isArray(row.referenceTo)
+          ? row.referenceTo.filter((item): item is string => typeof item === 'string')
+          : [];
+        lookups.push({
+          name: typeof row.name === 'string' ? row.name : row.relationshipName,
+          relationshipName: row.relationshipName,
+          referenceTo,
+        });
       }
     }
     return {
@@ -70,6 +84,7 @@ export class TargetRecruitClient {
       queryable: json.queryable === true,
       fields: fieldNames,
       relationshipNames,
+      lookups,
     };
   }
 

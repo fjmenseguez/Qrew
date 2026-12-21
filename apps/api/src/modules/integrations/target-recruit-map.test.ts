@@ -1,15 +1,18 @@
 import { describe, expect, it } from 'vitest';
 import { DOCUMENTED_TR1_REST_PATHS } from './target-recruit-inventory.js';
 import {
+  applicantSobjects,
   closingReportSobjects,
   isClientContactRecordType,
   isNoiseSobject,
   mapTargetRecruitAccount,
   mapTargetRecruitAllocation,
+  mapTargetRecruitApplicant,
   mapTargetRecruitCandidate,
   mapTargetRecruitDeliveryJob,
   mapTargetRecruitHour,
   mapTargetRecruitJob,
+  describeMissingTalentEmail,
   mergeDiscoveredPaths,
   normalizeSalesforceInstanceUrl,
   parseOasSummary,
@@ -125,6 +128,9 @@ describe('placement and timesheet sobjects', () => {
     ];
     expect(closingReportSobjects(null, described)).toEqual(['AVTRRT__Placement__c']);
     expect(timesheetHourSobjects(null, described)).toEqual(['TMS__Timesheet__c']);
+    expect(
+      applicantSobjects(null, ['AVTRRT__Job_Applicant__c', 'AVTRRT__Job_Applicant__History']),
+    ).toEqual(['AVTRRT__Job_Applicant__c']);
   });
 });
 
@@ -180,6 +186,31 @@ describe('soql field selection', () => {
       ),
     ).toEqual(['Id', 'Name', 'AVTRRT__Bill_Rate__c', 'AVTRRT__Candidate__r.Email']);
   });
+
+  it('rewrites package relationship paths to the org relationshipName', () => {
+    expect(
+      filterSoqlFieldsForDescribedObject(
+        ['Id', 'AVTRRT__Contact__r.Email', 'AVTRRT__Candidate__r.Email'],
+        {
+          fields: ['Id', 'AVTRRT__Candidate__c'],
+          lookups: [
+            {
+              name: 'AVTRRT__Candidate__c',
+              relationshipName: 'Candidate__r',
+              referenceTo: ['Contact'],
+            },
+          ],
+        },
+      ),
+    ).toEqual([
+      'Id',
+      'Candidate__r.Email',
+      'Candidate__r.AVTRRT__Email__c',
+      'Candidate__r.FirstName',
+      'Candidate__r.LastName',
+      'Candidate__r.Name',
+    ]);
+  });
 });
 
 describe('mapTargetRecruitJob', () => {
@@ -230,6 +261,25 @@ describe('mapTargetRecruitJob', () => {
       accountExternalId: '001000000000009',
       compensationMin: 40,
       compensationMax: 80,
+    });
+  });
+});
+
+describe('mapTargetRecruitApplicant', () => {
+  it('maps an Avature job applicant onto a candidate and submission stage', () => {
+    expect(
+      mapTargetRecruitApplicant({
+        Id: 'a1A000000000001',
+        Name: 'Maya Chen',
+        AVTRRT__Job__c: 'a0J000000000001',
+        AVTRRT__Status__c: 'Interview',
+        AVTRRT__Contact__c: '003000000000001',
+        AVTRRT__Contact__r: { Email: 'maya@example.test', FirstName: 'Maya', LastName: 'Chen' },
+      }),
+    ).toMatchObject({
+      jobExternalId: 'a0J000000000001',
+      stageKey: 'INTERVIEW',
+      candidate: { email: 'maya@example.test', firstName: 'Maya' },
     });
   });
 });
@@ -345,6 +395,28 @@ describe('delivery maps', () => {
       costRate: 70,
       status: 'ACTIVE',
     });
+    expect(
+      mapTargetRecruitAllocation({
+        Id: 'a1P000000000003',
+        AVTRRT__Start_Date__c: '2026-02-01',
+        AVTRRT__Email__c: 'maya@example.test',
+      }),
+    ).toMatchObject({ talentEmail: 'maya@example.test' });
+    expect(
+      mapTargetRecruitAllocation({
+        Id: 'a1P000000000004',
+        AVTRRT__Start_Date__c: '2026-02-01',
+        AVTRRT__Candidate__r: { AVTRRT__Email__c: 'maya@example.test', Name: 'Maya Chen' },
+      }),
+    ).toMatchObject({ talentEmail: 'maya@example.test' });
+    expect(
+      describeMissingTalentEmail({
+        Id: 'a1P000000000009',
+        AVTRRT__Candidate__c: '003000000000001',
+        AVTRRT__Candidate__r: { Id: '003000000000001', Email: null },
+        AVTRRT__Email__c: null,
+      }),
+    ).toContain('AVTRRT__Candidate__c=003000000000001');
     expect(
       mapTargetRecruitHour({
         Id: 'a2T000000000001',

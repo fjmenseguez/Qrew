@@ -1,6 +1,7 @@
 import { Inject, Injectable } from '@nestjs/common';
 import { loadEnv } from '@qrew/config';
 import {
+  DEFAULT_SUBMISSION_STAGES,
   INTEGRATION_PROVIDERS,
   type HumandSyncResult,
   type IntegrationProviderKey,
@@ -36,9 +37,14 @@ import {
 } from './target-recruit-inventory.js';
 import { TargetRecruitClient } from './target-recruit-client.js';
 import {
+  applicantSobjects,
   closingReportSobjects,
+  describeMissingTalentEmail,
   isNoiseSobject,
   jobSobjects,
+  mapTargetRecruitAllocation,
+  mapTargetRecruitApplicant,
+  mapTargetRecruitHour,
   normalizeSalesforceInstanceUrl,
   parseOasSummary,
   redactSecret,
@@ -47,21 +53,23 @@ import {
 import {
   buildTargetRecruitStepProgress,
   countSalesforceRecords,
+  countSalesforceRecordsChangedSince,
   fetchAccounts,
+  fetchApplicants,
   fetchClosingReports,
   fetchJobs,
   fetchTimesheetHours,
   lastSalesforceId,
   mapAccountRecords,
-  mapAllocationRecords,
   mapDeliveryJobRecords,
-  mapHourRecords,
   mapJobRecords,
+  isSameArtDay,
   nextTargetRecruitCursor,
   numberSetting,
   parseTargetRecruitCursor,
   TR_SYNC_STEP_META,
   upsertTargetRecruitAccount,
+  upsertTargetRecruitCandidate,
   upsertTargetRecruitAllocationRow,
   upsertTargetRecruitDeliveryProject,
   upsertTargetRecruitHourRow,
@@ -73,6 +81,19 @@ const PROVIDERS = Object.values(INTEGRATION_PROVIDERS);
 
 function isProvider(value: string): value is IntegrationProviderKey {
   return (PROVIDERS as string[]).includes(value);
+}
+
+function formatSyncSkipHint(
+  skipped: Array<{ reason: string }>,
+): string {
+  if (skipped.length === 0) {
+    return '';
+  }
+  const missingEmail = skipped.filter((item) => /no talent email/i.test(item.reason)).length;
+  if (missingEmail > 0) {
+    return ` ${missingEmail} placement(s) skipped without email; sync continued. Example: ${skipped.find((item) => /no talent email/i.test(item.reason))?.reason}`;
+  }
+  return ` First issue: ${skipped[0]?.reason}`;
 }
 
 @Injectable()
@@ -433,19 +454,58 @@ export class IntegrationsService {
   async syncAllTargetRecruitTenants(): Promise<TargetRecruitSyncResult[]> {
     const rows = await this.prisma.organizationIntegration.findMany({
       where: { provider: INTEGRATION_PROVIDERS.TARGET_RECRUIT, enabled: true },
-      select: { organizationId: true },
     });
     const results: TargetRecruitSyncResult[] = [];
     for (const row of rows) {
+      const settings = this.asStringMap(row.settings);
+      if (settings.trSyncRunning !== 'true') {
+        continue;
+      }
       results.push(await this.syncTargetRecruit(row.organizationId, null));
     }
     return results;
   }
 
+  async progressTargetRecruit(organizationId: string): Promise<TargetRecruitSyncResult> {
+    const row = await this.prisma.organizationIntegration.findUnique({
+      where: { organizationId_provider: { organizationId, provider: INTEGRATION_PROVIDERS.TARGET_RECRUIT } },
+    });
+    const settings = this.asStringMap(row?.settings);
+    const cursor = parseTargetRecruitCursor(settings);
+    const running = settings.trSyncRunning === 'true';
+    const cycleDone = !running && Boolean(settings.trCompletedAtHours);
+    return {
+      ok: Boolean(row?.enabled),
+      organizationId,
+      jobsFetched: 0,
+      jobsUpserted: numberSetting(settings, 'trDoneJobs'),
+      candidatesFetched: 0,
+      candidatesUpserted: numberSetting(settings, 'trDoneApplicants'),
+      accountsFetched: 0,
+      accountsUpserted: numberSetting(settings, 'trDoneAccounts'),
+      allocationsFetched: 0,
+      allocationsUpserted: numberSetting(settings, 'trDoneAllocations'),
+      hoursFetched: 0,
+      hoursUpserted: numberSetting(settings, 'trDoneHours'),
+      skipped: [],
+      timedOut: running,
+      cycleDone,
+      running,
+      currentStep: cursor.step,
+      steps: buildTargetRecruitStepProgress({
+        settings,
+        currentStep: cursor.step,
+        cycleDone,
+        skipped: [],
+      }),
+      message: settings.lastSyncMessage || (running ? 'Sync all is running in the background.' : ''),
+    };
+  }
+
   async syncTargetRecruit(
     organizationId: string,
     actorUserId: string | null,
-    options: { reset?: boolean } = {},
+    options: { reset?: boolean; enqueue?: boolean } = {},
   ): Promise<TargetRecruitSyncResult> {
     const inflight = this.targetRecruitSyncInflight.get(organizationId);
     if (inflight) {
@@ -461,7 +521,7 @@ export class IntegrationsService {
   private async runTargetRecruitSync(
     organizationId: string,
     actorUserId: string | null,
-    options: { reset?: boolean } = {},
+    options: { reset?: boolean; enqueue?: boolean } = {},
   ): Promise<TargetRecruitSyncResult> {
     const empty: TargetRecruitSyncResult = {
       ok: false,
@@ -479,6 +539,7 @@ export class IntegrationsService {
       skipped: [],
       timedOut: false,
       cycleDone: false,
+      running: false,
       currentStep: 'accounts',
       steps: buildTargetRecruitStepProgress({
         settings: {},
@@ -523,13 +584,20 @@ export class IntegrationsService {
     let allocationsUpserted = 0;
     let hoursFetched = 0;
     let hoursUpserted = 0;
+    let candidatesFetched = 0;
+    let candidatesUpserted = 0;
+    const unchangedSteps: string[] = [];
     let timedOut = false;
-    const [existingAccounts, existingProjects] = await Promise.all([
+    const [existingAccounts, existingProjects, existingJobs] = await Promise.all([
       this.prisma.account.findMany({
         where: { organizationId, externalId: { not: null }, deletedAt: null },
         select: { id: true, externalId: true },
       }),
       this.prisma.deliveryProject.findMany({
+        where: { organizationId, externalId: { not: null }, deletedAt: null },
+        select: { id: true, externalId: true },
+      }),
+      this.prisma.job.findMany({
         where: { organizationId, externalId: { not: null }, deletedAt: null },
         select: { id: true, externalId: true },
       }),
@@ -541,6 +609,11 @@ export class IntegrationsService {
     );
     const projectIds = new Map(
       existingProjects
+        .filter((row): row is { id: string; externalId: string } => Boolean(row.externalId))
+        .map((row) => [row.externalId, row.id]),
+    );
+    const jobIds = new Map(
+      existingJobs
         .filter((row): row is { id: string; externalId: string } => Boolean(row.externalId))
         .map((row) => [row.externalId, row.id]),
     );
@@ -569,19 +642,19 @@ export class IntegrationsService {
       ...(options.reset ? { step: 'accounts' as const, afterId: '' } : parseTargetRecruitCursor(settings)),
       cycleDone: false,
     };
+    if (options.reset || options.enqueue) {
+      settings.trSyncRunning = 'true';
+    }
     if (options.reset) {
       settings.trCursorStep = 'accounts';
       settings.trCursorAfterId = '';
-      for (const meta of Object.values(TR_SYNC_STEP_META)) {
-        settings[meta.doneKey] = '0';
-      }
       await this.prisma.organizationIntegration.update({
         where: { id: row.id },
         data: {
           settings: {
             ...settings,
             instanceUrl,
-            lastSyncMessage: 'Sync all started. Counting Salesforce records…',
+            lastSyncMessage: 'Sync all queued. Counting Salesforce records…',
           },
         },
       });
@@ -612,6 +685,7 @@ export class IntegrationsService {
         const needCounts =
           options.reset ||
           !settings.trTotalJobs ||
+          !settings.trTotalApplicants ||
           !settings.trTotalAllocations ||
           !settings.trTotalHours ||
           !settings.trTotalAccounts;
@@ -628,6 +702,10 @@ export class IntegrationsService {
             client,
             timesheetHourSobjects(summary, describedSobjects),
           );
+          const applicantsCount = await countSalesforceRecords(
+            client,
+            applicantSobjects(summary, describedSobjects),
+          );
           const accountsCount = await countSalesforceRecords(client, ['Account']);
           const applyCount = (
             step: TargetRecruitSyncStep,
@@ -640,6 +718,7 @@ export class IntegrationsService {
             settings[meta.totalKey] = counted.total == null ? '' : String(counted.total);
           };
           applyCount('jobs', jobsCount);
+          applyCount('applicants', applicantsCount);
           applyCount('allocations', allocationsCount);
           applyCount('hours', hoursCount);
           applyCount('accounts', accountsCount);
@@ -648,6 +727,22 @@ export class IntegrationsService {
         let stepsThisRun = 0;
         while (withinBudget()) {
           const step: TargetRecruitSyncStep = cursor.step;
+          if (!cursor.afterId) {
+            const meta = TR_SYNC_STEP_META[step];
+            const sobject = settings[meta.sobjectKey];
+            const completedAt = settings[meta.completedKey];
+            if (sobject && completedAt && isSameArtDay(completedAt)) {
+              const changed = await countSalesforceRecordsChangedSince(client, sobject, completedAt);
+              if (changed === 0) {
+                unchangedSteps.push(meta.label);
+                cursor = nextTargetRecruitCursor(step, 0, '');
+                if (cursor.cycleDone) {
+                  break;
+                }
+                continue;
+              }
+            }
+          }
           let fetched = 0;
           let lastId = cursor.afterId;
           try {
@@ -681,6 +776,13 @@ export class IntegrationsService {
                     draft,
                     accountId,
                   );
+                  const savedJob = await this.prisma.job.findFirst({
+                    where: { organizationId, externalId: draft.externalId, deletedAt: null },
+                    select: { id: true },
+                  });
+                  if (savedJob) {
+                    jobIds.set(draft.externalId, savedJob.id);
+                  }
                 } catch (error) {
                   skipped.push({
                     externalId: draft.externalId,
@@ -723,6 +825,92 @@ export class IntegrationsService {
                 jobsFetched += 1;
                 lastId = draft.externalId;
               }
+            } else if (step === 'applicants') {
+              const page = await fetchApplicants(
+                client,
+                summary,
+                deadline,
+                cursor.afterId,
+                describedSobjects,
+              );
+              fetched = page.fetched;
+              timedOut = timedOut || page.timedOut;
+              lastId = lastSalesforceId(page.records) || lastId;
+              const firstStage = DEFAULT_SUBMISSION_STAGES[0]?.key ?? 'SOURCED';
+              const pipeline = await this.prisma.submissionPipelineStage.findMany({
+                where: { organizationId },
+                select: { key: true },
+              });
+              const stageKeys = new Set(pipeline.map((item) => item.key));
+              for (const raw of page.records) {
+                const draft = mapTargetRecruitApplicant(raw);
+                if (!draft) {
+                  if (skipped.filter((item) => item.reason.startsWith('Applicant ')).length < 8) {
+                    skipped.push({
+                      externalId: lastSalesforceId([raw]) || 'applicant',
+                      reason: describeMissingTalentEmail(raw).replace(/^Placement /, 'Applicant '),
+                    });
+                  }
+                  continue;
+                }
+                if (!withinBudget()) {
+                  timedOut = true;
+                  lastId = draft.externalId;
+                  break;
+                }
+                candidatesFetched += 1;
+                lastId = draft.externalId;
+                const upserted = await upsertTargetRecruitCandidate(
+                  this.prisma as never,
+                  organizationId,
+                  actor,
+                  draft.candidate,
+                );
+                if (upserted === 'skipped-employee') {
+                  skipped.push({
+                    email: draft.candidate.email,
+                    externalId: draft.externalId,
+                    reason: 'Applicant email already belongs to talent; skipped recruiting candidate.',
+                  });
+                  continue;
+                }
+                const candidate = await this.prisma.candidate.findFirst({
+                  where: { organizationId, email: draft.candidate.email, deletedAt: null },
+                  select: { id: true },
+                });
+                const jobId = draft.jobExternalId ? jobIds.get(draft.jobExternalId) ?? null : null;
+                if (!candidate) {
+                  skipped.push({
+                    email: draft.candidate.email,
+                    externalId: draft.externalId,
+                    reason: 'Could not upsert recruiting candidate.',
+                  });
+                  continue;
+                }
+                if (!jobId) {
+                  candidatesUpserted += 1;
+                  continue;
+                }
+                const stageKey = stageKeys.has(draft.stageKey) ? draft.stageKey : firstStage;
+                const existing = await this.prisma.submission.findFirst({
+                  where: { organizationId, candidateId: candidate.id, jobId, deletedAt: null },
+                  select: { id: true },
+                });
+                if (!existing) {
+                  await this.prisma.submission.create({
+                    data: {
+                      id: newId(),
+                      organizationId,
+                      candidateId: candidate.id,
+                      jobId,
+                      stageKey,
+                      createdBy: actor,
+                      updatedBy: actor,
+                    },
+                  });
+                }
+                candidatesUpserted += 1;
+              }
             } else if (step === 'allocations') {
               const emails = await loadTalentIndex();
               const reports = await fetchClosingReports(
@@ -735,7 +923,11 @@ export class IntegrationsService {
               fetched = reports.fetched;
               timedOut = timedOut || reports.timedOut;
               lastId = lastSalesforceId(reports.records) || lastId;
-              for (const draft of mapAllocationRecords(reports.records)) {
+              for (const raw of reports.records) {
+                const draft = mapTargetRecruitAllocation(raw);
+                if (!draft) {
+                  continue;
+                }
                 if (!withinBudget()) {
                   timedOut = true;
                   lastId = draft.externalId;
@@ -744,10 +936,12 @@ export class IntegrationsService {
                 allocationsFetched += 1;
                 lastId = draft.externalId;
                 if (!draft.talentEmail) {
-                  skipped.push({
-                    externalId: draft.externalId,
-                    reason: 'Placement has no talent email.',
-                  });
+                  if (skipped.filter((item) => item.reason.startsWith('Placement ')).length < 8) {
+                    skipped.push({
+                      externalId: draft.externalId,
+                      reason: describeMissingTalentEmail(raw),
+                    });
+                  }
                   continue;
                 }
                 const talentProfileId = await this.ensureTalentFromSalesforcePlacement(
@@ -798,7 +992,11 @@ export class IntegrationsService {
               fetched = hours.fetched;
               timedOut = timedOut || hours.timedOut;
               lastId = lastSalesforceId(hours.records) || lastId;
-              for (const draft of mapHourRecords(hours.records)) {
+              for (const raw of hours.records) {
+                const draft = mapTargetRecruitHour(raw);
+                if (!draft) {
+                  continue;
+                }
                 if (!withinBudget()) {
                   timedOut = true;
                   lastId = draft.externalId;
@@ -807,10 +1005,12 @@ export class IntegrationsService {
                 hoursFetched += 1;
                 lastId = draft.externalId;
                 if (!draft.talentEmail) {
-                  skipped.push({
-                    externalId: draft.externalId,
-                    reason: 'Hour row has no talent email.',
-                  });
+                  if (skipped.filter((item) => item.reason.startsWith('Timesheet ')).length < 8) {
+                    skipped.push({
+                      externalId: draft.externalId,
+                      reason: describeMissingTalentEmail(raw).replace(/^Placement /, 'Timesheet '),
+                    });
+                  }
                   continue;
                 }
                 const talentProfileId = await this.ensureTalentFromSalesforcePlacement(
@@ -869,30 +1069,36 @@ export class IntegrationsService {
           } catch (error) {
             const labels: Record<TargetRecruitSyncStep, [string, string]> = {
               jobs: ['AVTRRT__Job__c', 'Job query failed.'],
+              applicants: ['AVTRRT__Job_Applicant__c', 'Job applicant query failed.'],
               allocations: ['AVTRRT__Placement__c', 'Placement query failed.'],
               hours: ['TMS__Timesheet__c', 'Timesheet query failed or no timesheet object in Salesforce.'],
               accounts: ['Account', 'Account query failed.'],
             };
             failStep(labels[step][0], error, labels[step][1]);
-            cursor = { step, afterId: cursor.afterId, cycleDone: false };
-            timedOut = true;
-            break;
+            cursor = nextTargetRecruitCursor(step, 0, '');
+            if (cursor.cycleDone) {
+              break;
+            }
+            continue;
           }
 
           if (timedOut) {
             cursor = { step, afterId: lastId || cursor.afterId, cycleDone: false };
           } else {
             cursor = nextTargetRecruitCursor(step, fetched, lastId);
+            if (cursor.step !== step || cursor.cycleDone) {
+              settings[TR_SYNC_STEP_META[step].completedKey] = new Date().toISOString();
+            }
           }
           stepsThisRun += 1;
           if (cursor.cycleDone) {
             break;
           }
-          if (onVercel || !withinBudget()) {
+          if (!withinBudget()) {
             timedOut = true;
             break;
           }
-          if (stepsThisRun >= 4) {
+          if (stepsThisRun >= 4 && !onVercel) {
             break;
           }
         }
@@ -900,15 +1106,21 @@ export class IntegrationsService {
 
       await this.persistMigrationIssues(organizationId, actor, cursor.step, skipped);
       settings.trDoneJobs = String(numberSetting(settings, 'trDoneJobs') + jobsUpserted);
+      settings.trDoneApplicants = String(numberSetting(settings, 'trDoneApplicants') + candidatesUpserted);
       settings.trDoneAllocations = String(numberSetting(settings, 'trDoneAllocations') + allocationsUpserted);
       settings.trDoneHours = String(numberSetting(settings, 'trDoneHours') + hoursUpserted);
       settings.trDoneAccounts = String(numberSetting(settings, 'trDoneAccounts') + accountsUpserted);
-      const skipHint = skipped[0]?.reason ? ` First issue: ${skipped[0].reason}` : '';
+      if (cursor.cycleDone) {
+        settings.trSyncRunning = 'false';
+      }
+      const skipHint = formatSyncSkipHint(skipped);
+      const unchangedHint =
+        unchangedSteps.length > 0 ? ` Skipped unchanged today: ${unchangedSteps.join(', ')}.` : '';
       const lastSyncMessage = cursor.cycleDone
-        ? `TargetRecruit cycle finished: ${settings.trDoneJobs} jobs, ${settings.trDoneAllocations} placements, ${settings.trDoneHours} hours, ${settings.trDoneAccounts} accounts.${skipHint}`
+        ? `TargetRecruit cycle finished: ${settings.trDoneJobs} jobs, ${settings.trDoneApplicants} applicants, ${settings.trDoneAllocations} placements, ${settings.trDoneHours} hours, ${settings.trDoneAccounts} accounts.${unchangedHint}${skipHint}`
         : timedOut
-          ? `Partial sync (continues on next pass): ${jobsUpserted} jobs, ${allocationsUpserted} allocations, ${hoursUpserted} hours, ${accountsUpserted} accounts this pass (${cursor.step}).${skipHint}`
-          : `Synced ${accountsUpserted} account(s), ${jobsUpserted} job(s), ${allocationsUpserted} placement(s), ${hoursUpserted} timesheet row(s) this pass. Applicants are not imported yet.${skipHint}`;
+          ? `Partial sync (continues in background): ${jobsUpserted} jobs, ${candidatesUpserted} applicants, ${allocationsUpserted} allocations, ${hoursUpserted} hours, ${accountsUpserted} accounts this pass (${cursor.step}).${unchangedHint}${skipHint}`
+          : `Synced ${accountsUpserted} account(s), ${jobsUpserted} job(s), ${candidatesUpserted} applicant(s), ${allocationsUpserted} placement(s), ${hoursUpserted} timesheet row(s).${unchangedHint}${skipHint}`;
 
       await this.prisma.organizationIntegration.update({
         where: { id: row.id },
@@ -937,6 +1149,8 @@ export class IntegrationsService {
         skipped,
         jobsFetched,
         jobsUpserted,
+        candidatesFetched,
+        candidatesUpserted,
         accountsFetched,
         accountsUpserted,
         allocationsFetched,
@@ -945,6 +1159,7 @@ export class IntegrationsService {
         hoursUpserted,
         currentStep: cursor.step,
         cycleDone: Boolean(cursor.cycleDone),
+        running: settings.trSyncRunning === 'true' && !cursor.cycleDone,
         steps: buildTargetRecruitStepProgress({
           settings,
           currentStep: cursor.step,
@@ -955,12 +1170,14 @@ export class IntegrationsService {
       };
     }
 
-    const skipHint = skipped[0]?.reason ? ` First issue: ${skipped[0].reason}` : '';
+    const skipHint = formatSyncSkipHint(skipped);
+    const unchangedHint =
+      unchangedSteps.length > 0 ? ` Skipped unchanged today: ${unchangedSteps.join(', ')}.` : '';
     const message = cursor.cycleDone
-      ? `TargetRecruit cycle finished: ${settings.trDoneJobs} jobs, ${settings.trDoneAllocations} placements, ${settings.trDoneHours} hours, ${settings.trDoneAccounts} accounts.${skipHint}`
+      ? `TargetRecruit cycle finished: ${settings.trDoneJobs} jobs, ${settings.trDoneApplicants} applicants, ${settings.trDoneAllocations} placements, ${settings.trDoneHours} hours, ${settings.trDoneAccounts} accounts.${unchangedHint}${skipHint}`
       : timedOut
-        ? `Partial TargetRecruit sync this pass (${jobsUpserted} jobs, ${allocationsUpserted} allocations, ${hoursUpserted} hours, ${accountsUpserted} accounts). Sync all continues automatically.${skipHint}`
-        : `TargetRecruit synced ${accountsUpserted} account(s), ${jobsUpserted} job(s), ${allocationsUpserted} allocation(s), ${hoursUpserted} hour row(s) this pass. Recruiting is paused.${skipHint}`;
+        ? `Partial TargetRecruit sync this pass (${jobsUpserted} jobs, ${candidatesUpserted} applicants, ${allocationsUpserted} allocations, ${hoursUpserted} hours, ${accountsUpserted} accounts). Continues in background.${unchangedHint}${skipHint}`
+        : `TargetRecruit synced ${accountsUpserted} account(s), ${jobsUpserted} job(s), ${candidatesUpserted} applicant(s), ${allocationsUpserted} placement(s), ${hoursUpserted} timesheet row(s).${unchangedHint}${skipHint}`;
 
     await this.audit.record({
       organizationId,
@@ -982,8 +1199,8 @@ export class IntegrationsService {
       organizationId,
       jobsFetched,
       jobsUpserted,
-      candidatesFetched: 0,
-      candidatesUpserted: 0,
+      candidatesFetched,
+      candidatesUpserted,
       accountsFetched,
       accountsUpserted,
       allocationsFetched,
@@ -993,6 +1210,7 @@ export class IntegrationsService {
       skipped: skipped.slice(0, 50),
       timedOut,
       cycleDone: Boolean(cursor.cycleDone),
+      running: settings.trSyncRunning === 'true' && !cursor.cycleDone,
       currentStep: cursor.step,
       steps: buildTargetRecruitStepProgress({
         settings,
@@ -1138,13 +1356,27 @@ export class IntegrationsService {
         'AVTRRT__Job_Status__c',
         'AVTRRT__Job__c',
         'AVTRRT__Account__c',
+        'AVTRRT__Candidate__c',
+        'AVTRRT__Contact__c',
+        'AVTRRT__Applicant__c',
+        'AVTRRT__Email__c',
+        'AVTRRT__Candidate_Email__c',
         'TMS__Total_Hours__c',
         'TMS__Week_Start_Date__c',
         'TR1__Status__c',
         'TR1__Job__c',
         'TR1__Account__c',
       ];
-      const sampleFields = prefer.filter((name) => fieldSet.has(name)).slice(0, 6);
+      const personFields = described.fields.filter((name) =>
+        /email|candidate|contact|applicant|employee/i.test(name),
+      );
+      const sampleFields = [
+        ...prefer.filter((name) => fieldSet.has(name)),
+        ...personFields,
+        ...described.lookups
+          .filter((lookup) => /contact|candidate|applicant|employee|person/i.test(`${lookup.name} ${lookup.relationshipName}`))
+          .map((lookup) => `${lookup.relationshipName}.Email`),
+      ].filter((name, index, all) => all.indexOf(name) === index).slice(0, 10);
       if (sampleFields.length === 0) {
         sampleFields.push(...described.fields.slice(0, 4));
       }

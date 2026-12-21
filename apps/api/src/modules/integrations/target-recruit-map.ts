@@ -1,11 +1,14 @@
 import {
   ACCOUNT_CORE_SOQL_FIELDS,
+  APPLICANT_CORE_SOQL_FIELDS,
+  APPLICANT_SOBJECT_CANDIDATES,
   CLOSING_REPORT_SOBJECT_CANDIDATES,
   CLOSING_REPORT_CORE_SOQL_FIELDS,
   CONTACT_CORE_SOQL_FIELDS,
   DOCUMENTED_TR1_REST_PATHS,
   JOB_CORE_SOQL_FIELDS,
   JOB_SOBJECT_CANDIDATES,
+  OPTIONAL_APPLICANT_FIELDS,
   OPTIONAL_ACCOUNT_FIELDS,
   OPTIONAL_CLOSING_REPORT_FIELDS,
   OPTIONAL_CONTACT_FIELDS,
@@ -92,6 +95,13 @@ export type TargetRecruitAllocationDraft = {
   billingRate: number | null;
   costRate: number | null;
   status: 'ACTIVE' | 'ENDED';
+};
+
+export type TargetRecruitApplicantDraft = {
+  externalId: string;
+  jobExternalId: string | null;
+  stageKey: string;
+  candidate: TargetRecruitCandidateDraft;
 };
 
 export type TargetRecruitHourDraft = {
@@ -220,6 +230,13 @@ export function soqlFieldsForAccount(summary: TargetRecruitOasSummary | null): s
   return selectSoqlFields([...ACCOUNT_CORE_SOQL_FIELDS], OPTIONAL_ACCOUNT_FIELDS, summary, 'Account');
 }
 
+export function soqlFieldsForApplicant(
+  summary: TargetRecruitOasSummary | null,
+  sobject = 'AVTRRT__Job_Applicant__c',
+): string[] {
+  return selectSoqlFields([...APPLICANT_CORE_SOQL_FIELDS], OPTIONAL_APPLICANT_FIELDS, summary, sobject);
+}
+
 export function soqlFieldsForClosingReport(
   summary: TargetRecruitOasSummary | null,
   sobject = 'TR1__Closing_Report__c',
@@ -285,6 +302,16 @@ function isJobLikeSobject(name: string): boolean {
   );
 }
 
+function isApplicantLikeSobject(name: string): boolean {
+  if (isNoiseSobject(name) || /timesheet|placement|closing/i.test(name)) {
+    return false;
+  }
+  return (
+    name === 'AVTRRT__Job_Applicant__c' ||
+    /job.?applicant|__Application__c$/i.test(name)
+  );
+}
+
 function isClosingReportLikeSobject(name: string): boolean {
   if (isNoiseSobject(name) || /timesheet/i.test(name)) {
     return false;
@@ -307,6 +334,17 @@ export function jobSobjects(summary: TargetRecruitOasSummary | null, described: 
   const fromDescribed = described.filter(isJobLikeSobject);
   const fromOas = (summary?.objects ?? []).filter(isJobLikeSobject);
   const merged = unique([...JOB_SOBJECT_CANDIDATES, ...fromDescribed, ...fromOas]);
+  const available = sobjectsAvailableInOrg(merged, described);
+  return available.length > 0 ? available : fromDescribed;
+}
+
+export function applicantSobjects(
+  summary: TargetRecruitOasSummary | null,
+  described: string[] = [],
+): string[] {
+  const fromDescribed = described.filter(isApplicantLikeSobject);
+  const fromOas = (summary?.objects ?? []).filter(isApplicantLikeSobject);
+  const merged = unique([...APPLICANT_SOBJECT_CANDIDATES, ...fromDescribed, ...fromOas]);
   const available = sobjectsAvailableInOrg(merged, described);
   return available.length > 0 ? available : fromDescribed;
 }
@@ -342,26 +380,101 @@ function selectSoqlFields(
   return unique([...core, ...extra]);
 }
 
+export type SalesforceDescribeLite = {
+  fields: string[];
+  relationshipNames?: string[];
+  lookups?: Array<{ name: string; relationshipName: string; referenceTo: string[] }>;
+};
+
 export function filterSoqlFieldsForDescribedObject(
   fields: string[],
-  described: { fields: string[]; relationshipNames?: string[] },
+  described: SalesforceDescribeLite,
 ): string[] {
   if (described.fields.length === 0) {
     return fields;
   }
   const fieldSet = new Set(described.fields);
-  const relationshipSet = new Set(described.relationshipNames ?? []);
-  return fields.filter((field) => {
+  const lookups = described.lookups ?? [];
+  const relationshipByLookup = new Map(lookups.map((item) => [item.name, item.relationshipName]));
+  const relationshipSet = new Set([
+    ...(described.relationshipNames ?? []),
+    ...lookups.map((item) => item.relationshipName),
+  ]);
+  const rewritten = fields.flatMap((field) => {
     if (!field.includes('.')) {
-      return fieldSet.has(field);
+      return fieldSet.has(field) ? [field] : [];
     }
-    const relationship = field.slice(0, field.indexOf('.'));
-    if (relationshipSet.has(relationship)) {
-      return true;
-    }
+    const dot = field.indexOf('.');
+    const relationship = field.slice(0, dot);
+    const rest = field.slice(dot + 1);
     const lookup = relationship.endsWith('__r') ? `${relationship.slice(0, -3)}__c` : `${relationship}Id`;
-    return fieldSet.has(lookup) || fieldSet.has(relationship);
+    const actual = relationshipByLookup.get(lookup) ?? relationshipByLookup.get(relationship);
+    if (actual) {
+      return [`${actual}.${rest}`];
+    }
+    if (relationshipSet.has(relationship) || fieldSet.has(lookup)) {
+      return [field];
+    }
+    return [];
   });
+  const extras: string[] = [];
+  for (const lookup of lookups) {
+    if (!isPersonLookup(lookup.referenceTo, lookup.name, lookup.relationshipName)) {
+      continue;
+    }
+    extras.push(
+      `${lookup.relationshipName}.Email`,
+      `${lookup.relationshipName}.AVTRRT__Email__c`,
+      `${lookup.relationshipName}.FirstName`,
+      `${lookup.relationshipName}.LastName`,
+      `${lookup.relationshipName}.Name`,
+    );
+  }
+  return unique([...rewritten, ...extras]);
+}
+
+export async function expandRelatedPersonEmailFields(
+  client: { describeSobject: (name: string) => Promise<SalesforceDescribeLite> },
+  fields: string[],
+  described: SalesforceDescribeLite,
+): Promise<string[]> {
+  const extras: string[] = [];
+  const emailFieldsByObject = new Map<string, string[]>();
+  for (const lookup of described.lookups ?? []) {
+    if (!isPersonLookup(lookup.referenceTo, lookup.name, lookup.relationshipName)) {
+      continue;
+    }
+    const target = lookup.referenceTo[0];
+    if (target && !emailFieldsByObject.has(target)) {
+      try {
+        const related = await client.describeSobject(target);
+        emailFieldsByObject.set(
+          target,
+          related.fields.filter((name) => /email/i.test(name)).slice(0, 8),
+        );
+      } catch {
+        emailFieldsByObject.set(target, ['Email', 'AVTRRT__Email__c']);
+      }
+    }
+    const relatedEmails = (target ? emailFieldsByObject.get(target) : null) ?? [
+      'Email',
+      'AVTRRT__Email__c',
+    ];
+    if (relatedEmails.length === 0) {
+      relatedEmails.push('Email', 'AVTRRT__Email__c');
+    }
+    for (const name of relatedEmails) {
+      extras.push(`${lookup.relationshipName}.${name}`);
+    }
+  }
+  return unique([...fields, ...extras]);
+}
+
+function isPersonLookup(referenceTo: string[], fieldName: string, relationshipName: string): boolean {
+  if (referenceTo.some((item) => /^(Contact|User)$/i.test(item) || /candidate|applicant|employee|consultant/i.test(item))) {
+    return true;
+  }
+  return /contact|candidate|applicant|employee|consultant|person/i.test(`${fieldName} ${relationshipName}`);
 }
 
 export function stripInvalidSoqlField(fields: string[], errorMessage: string): string[] | null {
@@ -501,6 +614,75 @@ export function mapTargetRecruitDeliveryJob(raw: unknown): TargetRecruitDelivery
   };
 }
 
+export function mapTargetRecruitApplicant(raw: unknown): TargetRecruitApplicantDraft | null {
+  const row = asRecord(raw);
+  if (!row) {
+    return null;
+  }
+  const fromContact = mapTargetRecruitCandidate(raw);
+  const related = relatedPerson(row, [
+    'AVTRRT__Contact__r',
+    'AVTRRT__Candidate__r',
+    'AVTRRT__Applicant__r',
+    'TR1__Applicant__r',
+    'TR1__Candidate__r',
+    'Contact__r',
+  ]);
+  const email = fromContact?.email ?? related.email;
+  const externalId = salesforceId(row.Id) ?? asString(row.Id);
+  if (!externalId || !email?.includes('@')) {
+    return null;
+  }
+  const name = asString(row.Name) ?? '';
+  const [fallbackFirst, ...rest] = name.split(/\s+/);
+  return {
+    externalId,
+    jobExternalId: salesforceId(row.AVTRRT__Job__c) ?? salesforceId(row.TR1__Job__c),
+    stageKey: mapApplicantStage(firstString(row, ['AVTRRT__Status__c', 'AVTRRT__Stage__c', 'TR1__Status__c'])),
+    candidate: {
+      externalId:
+        salesforceId(row.AVTRRT__Contact__c) ??
+        salesforceId(row.AVTRRT__Candidate__c) ??
+        fromContact?.externalId ??
+        externalId,
+      firstName: fromContact?.firstName ?? related.firstName ?? fallbackFirst ?? 'Unknown',
+      lastName: fromContact?.lastName ?? related.lastName ?? (rest.join(' ') || 'Candidate'),
+      email,
+      phone: fromContact?.phone ?? null,
+      location: fromContact?.location ?? null,
+      currentTitle: fromContact?.currentTitle ?? null,
+      linkedinUrl: fromContact?.linkedinUrl ?? null,
+      source: 'TARGET_RECRUIT',
+    },
+  };
+}
+
+function mapApplicantStage(status: string | null): string {
+  const folded = fold(status ?? '');
+  if (/HIRE|PLACED|ACCEPT/.test(folded)) {
+    return 'HIRED';
+  }
+  if (/REJECT|DECLIN/.test(folded)) {
+    return 'REJECTED';
+  }
+  if (/WITHDRAW/.test(folded)) {
+    return 'WITHDRAWN';
+  }
+  if (/OFFER/.test(folded)) {
+    return 'OFFER';
+  }
+  if (/INTERVIEW/.test(folded)) {
+    return 'INTERVIEW';
+  }
+  if (/SUBMIT/.test(folded)) {
+    return 'SUBMITTED';
+  }
+  if (/SCREEN/.test(folded)) {
+    return 'SCREENING';
+  }
+  return 'SOURCED';
+}
+
 export function mapTargetRecruitAllocation(raw: unknown): TargetRecruitAllocationDraft | null {
   const row = asRecord(raw);
   if (!row) {
@@ -524,6 +706,7 @@ export function mapTargetRecruitAllocation(raw: unknown): TargetRecruitAllocatio
   const related = relatedPerson(row, [
     'AVTRRT__Contact__r',
     'AVTRRT__Candidate__r',
+    'AVTRRT__Applicant__r',
     'TR1__Candidate__r',
     'TR1__Person_Placed__r',
     'Contact__r',
@@ -693,17 +876,100 @@ function relatedPerson(
   keys: string[],
 ): { email: string | null; firstName: string | null; lastName: string | null } {
   for (const key of keys) {
-    const nested = asRecord(row[key]);
-    const email =
-      asString(nested?.Email)?.toLowerCase() ?? asString(row[`${key}.Email`])?.toLowerCase();
-    if (!email?.includes('@')) {
+    const fromKey = personFromValue(row[key], asString(row[`${key}.Email`]));
+    if (fromKey.email) {
+      return {
+        email: fromKey.email,
+        firstName: fromKey.firstName ?? asString(row[`${key}.FirstName`]),
+        lastName: fromKey.lastName ?? asString(row[`${key}.LastName`]),
+      };
+    }
+  }
+  for (const [key, value] of Object.entries(row)) {
+    if (key === 'attributes' || keys.includes(key)) {
       continue;
     }
-    const firstName = asString(nested?.FirstName) ?? asString(row[`${key}.FirstName`]);
-    const lastName = asString(nested?.LastName) ?? asString(row[`${key}.LastName`]);
-    return { email, firstName, lastName };
+    const nested = personFromValue(value, null);
+    if (nested.email) {
+      return nested;
+    }
+    if (/email/i.test(key)) {
+      const email = asString(value)?.toLowerCase();
+      if (email?.includes('@')) {
+        return { email, firstName: null, lastName: null };
+      }
+    }
   }
   return { email: null, firstName: null, lastName: null };
+}
+
+export function describeMissingTalentEmail(raw: unknown): string {
+  const row = asRecord(raw);
+  if (!row) {
+    return 'Placement has no talent email (unreadable Salesforce row).';
+  }
+  const id = asString(row.Id) ?? '?';
+  const keys = Object.keys(row).filter((key) => key !== 'attributes');
+  const clues: string[] = [];
+  for (const [key, value] of Object.entries(row)) {
+    if (key === 'attributes' || !/email|contact|candidate|applicant|employee|consultant|person/i.test(key)) {
+      continue;
+    }
+    const nested = asRecord(value);
+    if (nested) {
+      const nestedKeys = Object.keys(nested).filter((item) => item !== 'attributes');
+      const email = asString(nested.Email);
+      clues.push(
+        `${key}{${nestedKeys.join(', ') || 'empty'}${email ? '' : '; Email empty'}}`,
+      );
+      continue;
+    }
+    if (value == null || value === '') {
+      clues.push(`${key}=empty`);
+      continue;
+    }
+    clues.push(`${key}=${String(value).slice(0, 18)}`);
+  }
+  if (clues.length === 0) {
+    return `Placement ${id} has no talent email. SELECT had no person/email fields (keys: ${keys.slice(0, 24).join(', ') || 'none'}).`;
+  }
+  return `Placement ${id} has no talent email. ${clues.slice(0, 12).join('; ')}`;
+}
+
+function personFromValue(
+  value: unknown,
+  fallbackEmail: string | null,
+): { email: string | null; firstName: string | null; lastName: string | null } {
+  const nested = asRecord(value);
+  const email = (emailFromRecord(nested) ?? fallbackEmail)?.toLowerCase() ?? null;
+  if (!email?.includes('@')) {
+    return { email: null, firstName: null, lastName: null };
+  }
+  return {
+    email,
+    firstName: asString(nested?.FirstName) ?? asString(nested?.Name),
+    lastName: asString(nested?.LastName),
+  };
+}
+
+function emailFromRecord(row: Record<string, unknown> | null): string | null {
+  if (!row) {
+    return null;
+  }
+  const direct = asString(row.Email);
+  if (direct?.includes('@')) {
+    return direct;
+  }
+  for (const [key, value] of Object.entries(row)) {
+    if (!/email/i.test(key)) {
+      continue;
+    }
+    const email = asString(value);
+    if (email?.includes('@')) {
+      return email;
+    }
+  }
+  return null;
 }
 
 function firstString(row: Record<string, unknown>, keys: string[]): string | null {

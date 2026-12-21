@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   buildTargetRecruitStepProgress,
+  isSameArtDay,
   nextTargetRecruitCursor,
   soqlPagedFrom,
   upsertTargetRecruitCandidate,
@@ -250,6 +251,13 @@ describe('buildTargetRecruitStepProgress', () => {
   });
 });
 
+describe('isSameArtDay', () => {
+  it('treats timestamps on the same Argentina calendar day as unchanged', () => {
+    expect(isSameArtDay('2026-12-21T03:00:00.000Z', new Date('2026-12-21T18:00:00.000Z'))).toBe(true);
+    expect(isSameArtDay('2026-12-20T23:00:00.000Z', new Date('2026-12-21T18:00:00.000Z'))).toBe(false);
+  });
+});
+
 describe('nextTargetRecruitCursor', () => {
   it('stays on the same step while a full page remains', () => {
     expect(nextTargetRecruitCursor('jobs', 50, 'a0Bxx0000000001')).toEqual({
@@ -259,9 +267,10 @@ describe('nextTargetRecruitCursor', () => {
     });
   });
 
-  it('advances accounts → jobs → allocations → hours then wraps', () => {
+  it('advances accounts → jobs → applicants → allocations → hours then wraps', () => {
     expect(nextTargetRecruitCursor('accounts', 3, 'x')).toMatchObject({ step: 'jobs', afterId: '' });
-    expect(nextTargetRecruitCursor('jobs', 3, 'x')).toMatchObject({ step: 'allocations', afterId: '' });
+    expect(nextTargetRecruitCursor('jobs', 3, 'x')).toMatchObject({ step: 'applicants', afterId: '' });
+    expect(nextTargetRecruitCursor('applicants', 3, 'x')).toMatchObject({ step: 'allocations', afterId: '' });
     expect(nextTargetRecruitCursor('hours', 2, 'x')).toEqual({
       step: 'accounts',
       afterId: '',

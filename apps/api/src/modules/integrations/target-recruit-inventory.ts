@@ -23,7 +23,7 @@ export const TARGET_RECRUIT_OBJECTS = {
   AVTRRT__Job__c: { qrew: 'Recruiting job + delivery project', sync: true },
   AVTRRT__Placement__c: { qrew: 'Allocation / placement', sync: true },
   TMS__Timesheet__c: { qrew: 'Timesheet hours', sync: true },
-  AVTRRT__Job_Applicant__c: { qrew: 'Job applicant (not synced yet)', sync: false },
+  AVTRRT__Job_Applicant__c: { qrew: 'Job applicant / submission', sync: true },
   Contact: { qrew: 'Contact (via placement/job lookups)', sync: false },
   TR1__Job__c: { qrew: 'Delivery project (TR1 orgs)', sync: true },
   TR1__Closing_Report__c: { qrew: 'Allocation (TR1 orgs)', sync: true },
@@ -68,6 +68,19 @@ export const OPTIONAL_CLOSING_REPORT_FIELDS = [
   'AVTRRT__Salary__c',
   'AVTRRT__Percent__c',
   'AVTRRT__Percent_Allocated__c',
+  'Email',
+  'AVTRRT__Email__c',
+  'AVTRRT__Candidate_Email__c',
+  'AVTRRT__Work_Email__c',
+  'AVTRRT__Applicant__c',
+  'AVTRRT__Applicant__r.Email',
+  'AVTRRT__Applicant__r.AVTRRT__Email__c',
+  'AVTRRT__Applicant__r.FirstName',
+  'AVTRRT__Applicant__r.LastName',
+  'AVTRRT__Job_Applicant__c',
+  'AVTRRT__Job_Applicant__r.Email',
+  'AVTRRT__Job_Applicant__r.AVTRRT__Email__c',
+  'AVTRRT__Candidate__r.AVTRRT__Email__c',
   'AVTRRT__Contact__r.Email',
   'AVTRRT__Contact__r.FirstName',
   'AVTRRT__Contact__r.LastName',
@@ -100,6 +113,40 @@ export const JOB_SOBJECT_CANDIDATES = [
   'Job__c',
   'TR1__Vacancy__c',
 ] as const;
+
+export const APPLICANT_SOBJECT_CANDIDATES = [
+  'AVTRRT__Job_Applicant__c',
+  'TR1__Application__c',
+  'Application__c',
+  'TR1__Job_Applicant__c',
+] as const;
+
+export const OPTIONAL_APPLICANT_FIELDS = [
+  'AVTRRT__Job__c',
+  'AVTRRT__Contact__c',
+  'AVTRRT__Candidate__c',
+  'AVTRRT__Applicant__c',
+  'AVTRRT__Status__c',
+  'AVTRRT__Stage__c',
+  'AVTRRT__Email__c',
+  'Email',
+  'AVTRRT__Contact__r.Email',
+  'AVTRRT__Contact__r.FirstName',
+  'AVTRRT__Contact__r.LastName',
+  'AVTRRT__Candidate__r.Email',
+  'AVTRRT__Candidate__r.AVTRRT__Email__c',
+  'AVTRRT__Candidate__r.FirstName',
+  'AVTRRT__Candidate__r.LastName',
+  'AVTRRT__Applicant__r.Email',
+  'TR1__Job__c',
+  'TR1__Applicant__c',
+  'TR1__Candidate__c',
+  'TR1__Status__c',
+  'TR1__Applicant__r.Email',
+  'TR1__Candidate__r.Email',
+] as const;
+
+export const APPLICANT_CORE_SOQL_FIELDS = ['Id', 'Name', 'LastModifiedDate'] as const;
 
 export const CLOSING_REPORT_SOBJECT_CANDIDATES = [
   'AVTRRT__Placement__c',

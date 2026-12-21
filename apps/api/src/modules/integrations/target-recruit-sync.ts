@@ -1,5 +1,6 @@
 import { newId } from '../../common/ids.js';
 import {
+  applicantSobjects,
   mapTargetRecruitAccount,
   mapTargetRecruitAllocation,
   mapTargetRecruitCandidate,
@@ -7,17 +8,20 @@ import {
   mapTargetRecruitHour,
   mapTargetRecruitJob,
   soqlFieldsForAccount,
+  soqlFieldsForApplicant,
   soqlFieldsForClosingReport,
   soqlFieldsForContact,
   soqlFieldsForJob,
   soqlFieldsForTimesheetHours,
   stripInvalidSoqlField,
   filterSoqlFieldsForDescribedObject,
+  expandRelatedPersonEmailFields,
   timesheetHourSobjects,
   jobSobjects,
   closingReportSobjects,
   type TargetRecruitAccountDraft,
   type TargetRecruitAllocationDraft,
+  type TargetRecruitApplicantDraft,
   type TargetRecruitCandidateDraft,
   type TargetRecruitDeliveryJobDraft,
   type TargetRecruitHourDraft,
@@ -152,36 +156,47 @@ export async function upsertTargetRecruitCandidate(
 
 export const TR_SYNC_PAGE_SIZE = 50;
 
-const STEPS = ['accounts', 'jobs', 'allocations', 'hours'] as const;
+const STEPS = ['accounts', 'jobs', 'applicants', 'allocations', 'hours'] as const;
 export type TargetRecruitSyncStep = (typeof STEPS)[number];
 
 export const TR_SYNC_STEP_META: Record<
   TargetRecruitSyncStep,
-  { label: string; totalKey: string; doneKey: string; sobjectKey: string }
+  { label: string; totalKey: string; doneKey: string; sobjectKey: string; completedKey: string }
 > = {
   accounts: {
     label: 'Accounts',
     totalKey: 'trTotalAccounts',
     doneKey: 'trDoneAccounts',
     sobjectKey: 'trSobjectAccounts',
+    completedKey: 'trCompletedAtAccounts',
   },
   jobs: {
     label: 'Jobs / delivery projects',
     totalKey: 'trTotalJobs',
     doneKey: 'trDoneJobs',
     sobjectKey: 'trSobjectJobs',
+    completedKey: 'trCompletedAtJobs',
+  },
+  applicants: {
+    label: 'Applicants / submissions',
+    totalKey: 'trTotalApplicants',
+    doneKey: 'trDoneApplicants',
+    sobjectKey: 'trSobjectApplicants',
+    completedKey: 'trCompletedAtApplicants',
   },
   allocations: {
     label: 'Placements / allocations',
     totalKey: 'trTotalAllocations',
     doneKey: 'trDoneAllocations',
     sobjectKey: 'trSobjectAllocations',
+    completedKey: 'trCompletedAtAllocations',
   },
   hours: {
     label: 'Timesheet hours',
     totalKey: 'trTotalHours',
     doneKey: 'trDoneHours',
     sobjectKey: 'trSobjectHours',
+    completedKey: 'trCompletedAtHours',
   },
 };
 
@@ -196,6 +211,52 @@ export function optionalNumberSetting(settings: Record<string, string>, key: str
   }
   const value = Number(settings[key]);
   return Number.isFinite(value) && value >= 0 ? Math.floor(value) : null;
+}
+
+export function calendarDateArt(value: Date | string = new Date()): string {
+  const date = typeof value === 'string' ? new Date(value) : value;
+  if (Number.isNaN(date.getTime())) {
+    return '';
+  }
+  return new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'America/Argentina/Buenos_Aires',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  }).format(date);
+}
+
+export function isSameArtDay(iso: string, now = new Date()): boolean {
+  const left = calendarDateArt(iso);
+  const right = calendarDateArt(now);
+  return Boolean(left && right && left === right);
+}
+
+export function toSoqlDateTime(iso: string): string | null {
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) {
+    return null;
+  }
+  return date.toISOString().replace('Z', '+0000');
+}
+
+export async function countSalesforceRecordsChangedSince(
+  client: TargetRecruitClient,
+  sobject: string,
+  sinceIso: string,
+): Promise<number | null> {
+  const stamp = toSoqlDateTime(sinceIso);
+  if (!sobject || !stamp) {
+    return null;
+  }
+  try {
+    const page = await client.query(
+      `SELECT COUNT() FROM ${sobject} WHERE LastModifiedDate > ${stamp}`,
+    );
+    return page.totalSize;
+  } catch {
+    return null;
+  }
 }
 
 export async function countSalesforceRecords(
@@ -339,6 +400,7 @@ async function queryFirstAvailableSobject(
       try {
         const described = await client.describeSobject(sobject);
         fields = filterSoqlFieldsForDescribedObject(fields, described);
+        fields = await expandRelatedPersonEmailFields(client, fields, described);
       } catch {
         // Query retry still strips unknown columns and relationships.
       }
@@ -380,6 +442,26 @@ export async function fetchJobs(
           described.filter((name) => name.includes('__c')).slice(0, 12).join(', ') || 'none'
         }. Grant the connected Salesforce user access to AVTRRT__Job__c.`
       : `No queryable Job sObject. Tried: ${names.join(', ')}.`,
+  );
+}
+
+export async function fetchApplicants(
+  client: TargetRecruitClient,
+  summary: TargetRecruitOasSummary | null,
+  deadline: number,
+  afterId?: string,
+  described: string[] = [],
+) {
+  const names = applicantSobjects(summary, described);
+  return queryFirstAvailableSobject(
+    client,
+    names,
+    (sobject) => soqlFieldsForApplicant(summary, sobject),
+    deadline,
+    afterId,
+    names.length === 0
+      ? 'No queryable Job Applicant sObject. Grant the connected user access to AVTRRT__Job_Applicant__c.'
+      : `No queryable Job Applicant sObject. Tried: ${names.join(', ')}.`,
   );
 }
 

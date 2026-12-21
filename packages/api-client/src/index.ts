@@ -298,11 +298,12 @@ export function createApiClient(baseUrl: string) {
         method: 'POST',
         body: JSON.stringify(body),
       }),
-    syncTargetRecruit: (body: { reset?: boolean } = {}) =>
+    syncTargetRecruit: (body: { reset?: boolean; enqueue?: boolean } = {}) =>
       request<TargetRecruitSyncResult>('/integrations/TARGET_RECRUIT/sync', {
         method: 'POST',
         body: JSON.stringify(body),
       }),
+    targetRecruitProgress: () => request<TargetRecruitSyncResult>('/integrations/TARGET_RECRUIT/progress'),
     inspectTargetRecruit: () =>
       request<TargetRecruitInspectResult>('/integrations/TARGET_RECRUIT/inspect', {
         method: 'POST',

@@ -71,7 +71,7 @@ function patchPrismaMigrationTypeImports(migrationsRoot) {
       }
       const source = readFileSync(path, 'utf8');
       const next = source.replace(
-        /from '(\.\.\/snapshots\/[^']+\/contract)'/g,
+        /from '((?:\.\.\/)+snapshots\/[^']+\/contract)'/g,
         "from '$1.js'",
       );
       if (next !== source) {

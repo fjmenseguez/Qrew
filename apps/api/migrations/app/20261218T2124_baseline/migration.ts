@@ -1,5 +1,5 @@
 #!/usr/bin/env -S node
-import type { Contract as End } from '../../snapshots/2f941f85ec61503b8afa61c8110cd541da0209935d025c483bb6e2608e6b613f/contract';
+import type { Contract as End } from '../../snapshots/2f941f85ec61503b8afa61c8110cd541da0209935d025c483bb6e2608e6b613f/contract.js';
 import endContract from '../../snapshots/2f941f85ec61503b8afa61c8110cd541da0209935d025c483bb6e2608e6b613f/contract.json' with { type: 'json' };
 import {
   Migration,

@@ -28,7 +28,7 @@ const prisma = new PrismaClient();
 const CONFIRM = 'WIPE_OPERATIONAL_DATA';
 
 const PROGRESS_SETTING =
-  /^(trDone|trTotal|trCursor|trCompletedAt|trSyncRunning|trUnchanged|lastSync|humandCursor|humandEmployees|humandTimeOff|humandIdToEmail|humandReportsTo)/i;
+  /^(trDone|trTotal|trCursor|trCompletedAt|trSyncRunning|trUnchanged|lastSync|humandCursor|humandEmployees|humandTimeOff|humandIdToEmail|humandReportsTo|humandSyncRunning)/i;
 
 function parseArgs(argv: string[]) {
   let all = false;

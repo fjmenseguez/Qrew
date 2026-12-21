@@ -372,7 +372,7 @@ export function IntegrationsSettingsCard() {
     setError(null);
     try {
       const payload = search?.trim() ? { search: search.trim() } : {};
-      for (let pass = 0; pass < 24; pass += 1) {
+      for (let pass = 0; pass < 40; pass += 1) {
         try {
           const result = await api.syncHumand(payload);
           setHumandSync(result);
@@ -383,6 +383,23 @@ export function IntegrationsSettingsCard() {
           if (!vercelSyncCutShort(cause)) {
             throw cause;
           }
+          const list = await api.listIntegrations().catch(() => null);
+          const humand = list?.find((row) => row.provider === INTEGRATION_PROVIDERS.HUMAND);
+          if (humand?.settings.lastSyncMessage) {
+            setHumandSync((current) => ({
+              ok: true,
+              organizationId: current?.organizationId ?? '',
+              usersFetched: current?.usersFetched ?? 0,
+              usersUpserted: current?.usersUpserted ?? 0,
+              timeOffFetched: current?.timeOffFetched ?? 0,
+              leaveDaysImported: current?.leaveDaysImported ?? 0,
+              affectedTimesheets: current?.affectedTimesheets ?? 0,
+              skipped: current?.skipped ?? [],
+              timedOut: true,
+              message: humand.settings.lastSyncMessage,
+            }));
+          }
+          await new Promise((resolve) => setTimeout(resolve, 2000));
         }
       }
     } catch (cause) {

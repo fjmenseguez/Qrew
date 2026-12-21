@@ -223,10 +223,20 @@ export class IntegrationsService {
   async syncAllHumandTenants(): Promise<HumandSyncResult[]> {
     const rows = await this.prisma.organizationIntegration.findMany({
       where: { provider: INTEGRATION_PROVIDERS.HUMAND, enabled: true },
-      select: { organizationId: true },
+      select: { organizationId: true, settings: true },
     });
     const results: HumandSyncResult[] = [];
     for (const row of rows) {
+      const settings = this.asStringMap(row.settings);
+      const running = settings.humandSyncRunning === 'true';
+      const midCycle =
+        settings.humandCursorStep === 'timeoff' ||
+        Number.parseInt(settings.humandEmployeesPage ?? '1', 10) > 1;
+      const last = Date.parse(settings.lastSyncAt ?? '');
+      const stale = !Number.isFinite(last) || Date.now() - last > 20 * 60 * 60 * 1000;
+      if (!running && !midCycle && !stale) {
+        continue;
+      }
       results.push(await this.syncHumand(row.organizationId, null, { scheduled: true }));
     }
     return results;
@@ -264,7 +274,7 @@ export class IntegrationsService {
     const client = new HumandClient(normalizeHumandBaseUrl(settings.baseUrl), apiKey);
     const deadline = invocationDeadlineMs();
     const onVercel = Boolean(process.env.VERCEL);
-    const pageSize = onVercel ? 20 : 50;
+    const pageSize = onVercel ? 5 : 50;
     const search = options.search?.trim() || '';
     const oneOff = Boolean(search);
     const runEmployees = oneOff || this.jobEnabled(settings, 'jobEmployeesEnabled');
@@ -298,19 +308,22 @@ export class IntegrationsService {
       cursorStep = 'employees';
     }
 
-    const persistCursor = async (message: string) => {
+    const persistCursor = async (message: string, running = true) => {
       Object.assign(settings, {
         lastSyncAt: new Date().toISOString(),
         lastSyncMessage: message,
         humandCursorStep: cursorStep,
         humandEmployeesPage: String(employeesPage),
         humandTimeOffPage: String(timeOffPage),
+        humandSyncRunning: running ? 'true' : 'false',
       });
       await this.prisma.organizationIntegration.update({
         where: { id: row.id },
         data: { settings },
       });
     };
+
+    await persistCursor('Humand sync in progress…');
 
     try {
       const syncedEmails: string[] = [];
@@ -329,6 +342,11 @@ export class IntegrationsService {
             await this.upsertHumandTalent(organizationId, actor, draft, calendars, settings);
             usersUpserted += 1;
             syncedEmails.push(draft.employeeInternalId ?? draft.email);
+            if (usersUpserted % 3 === 0) {
+              await persistCursor(
+                `Partial Humand sync this pass (${usersUpserted} employees). Continues in the background.`,
+              );
+            }
           }
           const employeesDone =
             batch.users.length === 0 || employeesPage * pageSize >= batch.count || batch.users.length < pageSize;
@@ -350,7 +368,7 @@ export class IntegrationsService {
             break;
           }
           employeesPage += 1;
-          if (onVercel || !withinBudget()) {
+          if (!withinBudget()) {
             timedOut = true;
             break;
           }
@@ -421,13 +439,13 @@ export class IntegrationsService {
       }
 
       const lastSyncMessage = timedOut
-        ? `Partial Humand sync this pass (${usersUpserted} employees, ${leaveDaysImported} leave days). Click Sync again to continue.`
+        ? `Partial Humand sync this pass (${usersUpserted} employees, ${leaveDaysImported} leave days). Continues in the background.`
         : `Synced ${usersUpserted} employees and ${leaveDaysImported} leave day(s).`;
-      await persistCursor(lastSyncMessage);
+      await persistCursor(lastSyncMessage, timedOut);
     } catch (error) {
       const message = error instanceof Error ? error.message : 'Humand sync failed.';
       const retryable = /timed out|abort|network|ECONNRESET|ETIMEDOUT/i.test(message);
-      await persistCursor(`Humand sync stopped: ${message}. Click Sync again to continue.`).catch(() => undefined);
+      await persistCursor(`Humand sync stopped: ${message}.`, retryable).catch(() => undefined);
       return {
         ...empty,
         skipped,
@@ -441,7 +459,7 @@ export class IntegrationsService {
     }
 
     const message = timedOut
-      ? `Partial Humand sync (${usersUpserted} employees, ${leaveDaysImported} leave days) this pass. Click Sync again to continue.`
+      ? `Partial Humand sync (${usersUpserted} employees, ${leaveDaysImported} leave days) this pass. Continues in the background.`
       : `Humand synced ${usersUpserted} employees and ${leaveDaysImported} leave day(s) across ${touchedSheets.size} timesheet(s).`;
 
     await this.audit.record({

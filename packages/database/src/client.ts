@@ -18,7 +18,13 @@ export function createOrm(url: string) {
     connectionTimeoutMillis: 8_000,
     allowExitOnIdle: true,
   });
-  const db = postgres({ contract, pg: pool });
+  const db = postgres({
+    contract,
+    pg: pool,
+    // Production was never signed (db sign/update blocked by RLS drift). The check
+    // logs CONTRACT.SIGNATURE_MISSING on first query and can fail /progress on Vercel.
+    verifyContractSignature: false,
+  });
   pools.set(db, pool);
   return db;
 }

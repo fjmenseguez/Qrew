@@ -12,7 +12,11 @@ import {
   type TargetRecruitSyncResult,
 } from '@qrew/types';
 import { validationError } from '../../common/app.exception.js';
-import { hasWorkBudget, invocationDeadlineMs } from '../../common/invocation-deadline.js';
+import {
+  hasWorkBudget,
+  invocationDeadlineMs,
+  isServerlessInvocation,
+} from '../../common/invocation-deadline.js';
 import { newId } from '../../common/ids.js';
 import { PrismaService } from '../../infrastructure/prisma.service.js';
 import { AuditService } from '../audit/audit.service.js';
@@ -242,10 +246,31 @@ export class IntegrationsService {
     return results;
   }
 
+  async progressHumand(organizationId: string): Promise<HumandSyncResult> {
+    const row = await this.prisma.organizationIntegration.findUnique({
+      where: { organizationId_provider: { organizationId, provider: INTEGRATION_PROVIDERS.HUMAND } },
+    });
+    const settings = this.asStringMap(row?.settings);
+    const running = settings.humandSyncRunning === 'true';
+    return {
+      ok: Boolean(row?.enabled),
+      organizationId,
+      usersFetched: 0,
+      usersUpserted: numberSetting(settings, 'humandCycleEmployees'),
+      timeOffFetched: 0,
+      leaveDaysImported: numberSetting(settings, 'humandCycleLeaveDays'),
+      affectedTimesheets: 0,
+      skipped: [],
+      timedOut: running,
+      running,
+      message: settings.lastSyncMessage || (running ? 'Humand sync is running in the background.' : ''),
+    };
+  }
+
   async syncHumand(
     organizationId: string,
     actorUserId: string | null,
-    options: { search?: string; scheduled?: boolean } = {},
+    options: { search?: string; scheduled?: boolean; enqueue?: boolean; reset?: boolean } = {},
   ): Promise<HumandSyncResult> {
     const empty: HumandSyncResult = {
       ok: false,
@@ -257,6 +282,7 @@ export class IntegrationsService {
       affectedTimesheets: 0,
       skipped: [],
       timedOut: false,
+      running: false,
       message: '',
     };
     const row = await this.prisma.organizationIntegration.findUnique({
@@ -273,14 +299,40 @@ export class IntegrationsService {
     }
     const client = new HumandClient(normalizeHumandBaseUrl(settings.baseUrl), apiKey);
     const deadline = invocationDeadlineMs();
-    const onVercel = Boolean(process.env.VERCEL);
+    const onVercel = isServerlessInvocation();
     const pageSize = 50;
     const search = options.search?.trim() || '';
     const oneOff = Boolean(search);
     const runEmployees = oneOff || this.jobEnabled(settings, 'jobEmployeesEnabled');
     const runTimeOff = oneOff || this.jobEnabled(settings, 'jobTimeOffEnabled');
     if (!runEmployees && !runTimeOff) {
+      if (settings.humandSyncRunning === 'true') {
+        settings.humandSyncRunning = 'false';
+        settings.lastSyncMessage = 'Humand jobs are disabled. Enable employee or time-off sync in Settings.';
+        await this.prisma.organizationIntegration.update({
+          where: { id: row.id },
+          data: { settings },
+        });
+      }
       return { ...empty, ok: true, message: 'Humand jobs are disabled. Enable employee or time-off sync in Settings.' };
+    }
+    if (options.enqueue) {
+      if (options.reset && !oneOff) {
+        settings.humandCursorStep = 'employees';
+        settings.humandEmployeesPage = '1';
+        settings.humandTimeOffPage = '1';
+        settings.humandCycleEmployees = '0';
+        settings.humandCycleLeaveDays = '0';
+      }
+      settings.humandSyncRunning = 'true';
+      settings.lastSyncAt = new Date().toISOString();
+      settings.lastSyncMessage = 'Humand sync queued. Continues in the background.';
+      await this.prisma.organizationIntegration.update({
+        where: { id: row.id },
+        data: { settings },
+      });
+      await this.kickHumandCron();
+      return this.progressHumand(organizationId);
     }
     const actor = actorUserId ?? row.updatedBy ?? row.createdBy ?? null;
     const calendars = await this.prisma.organizationHolidayCalendar.findMany({
@@ -292,6 +344,8 @@ export class IntegrationsService {
     let usersUpserted = 0;
     let timeOffFetched = 0;
     let leaveDaysImported = 0;
+    let cycleEmployees = numberSetting(settings, 'humandCycleEmployees');
+    let cycleLeaveDays = numberSetting(settings, 'humandCycleLeaveDays');
     const touchedSheets = new Set<string>();
     let timedOut = false;
     const withinBudget = () => hasWorkBudget(deadline);
@@ -315,6 +369,8 @@ export class IntegrationsService {
         humandCursorStep: cursorStep,
         humandEmployeesPage: String(employeesPage),
         humandTimeOffPage: String(timeOffPage),
+        humandCycleEmployees: String(cycleEmployees),
+        humandCycleLeaveDays: String(cycleLeaveDays),
         humandSyncRunning: running ? 'true' : 'false',
       });
       await this.prisma.organizationIntegration.update({
@@ -328,7 +384,6 @@ export class IntegrationsService {
     try {
       const syncedEmails: string[] = [];
       if (runEmployees && cursorStep === 'employees') {
-        await this.resolveHumandManagers(organizationId, actor, settings);
         while (withinBudget()) {
           const batch = await client.getUsers(employeesPage, pageSize, search || undefined);
           usersFetched += batch.users.length;
@@ -341,18 +396,17 @@ export class IntegrationsService {
             if (!draft) continue;
             await this.upsertHumandTalent(organizationId, actor, draft, calendars, settings);
             usersUpserted += 1;
+            cycleEmployees += 1;
             syncedEmails.push(draft.employeeInternalId ?? draft.email);
-            if (usersUpserted % 3 === 0) {
-              await persistCursor(
-                `Partial Humand sync this pass (${usersUpserted} employees). Continues in the background.`,
-              );
+            if (onVercel && usersUpserted >= 8) {
+              timedOut = true;
+              break;
             }
           }
           const employeesDone =
             batch.users.length === 0 || employeesPage * pageSize >= batch.count || batch.users.length < pageSize;
           if (employeesDone) {
             if (withinBudget()) {
-              await this.resolveHumandManagers(organizationId, actor, settings);
               const orphans = await this.prisma.talentProfile.findMany({
                 where: { organizationId, deletedAt: null, userId: null },
                 select: { email: true, firstName: true, lastName: true, userId: true, status: true },
@@ -367,13 +421,17 @@ export class IntegrationsService {
             }
             break;
           }
-          employeesPage += 1;
-          if (!withinBudget()) {
+          if (timedOut || !withinBudget()) {
             timedOut = true;
             break;
           }
+          employeesPage += 1;
         }
-        await this.resolveHumandManagers(organizationId, actor, settings);
+        if (withinBudget()) {
+          await this.resolveHumandManagers(organizationId, actor, settings, withinBudget);
+        } else {
+          timedOut = true;
+        }
         if (search && usersFetched === 0) {
           skipped.push({ email: search, reason: 'No Humand users matched this search.' });
           if (search.includes('@')) {
@@ -407,6 +465,7 @@ export class IntegrationsService {
               }
               const applied = await this.timesheets.applyLeaveRange(organizationId, actor, draft);
               leaveDaysImported += applied.importedDays;
+              cycleLeaveDays += applied.importedDays;
               for (const id of applied.timesheetIds) {
                 touchedSheets.add(id);
               }
@@ -439,8 +498,8 @@ export class IntegrationsService {
       }
 
       const lastSyncMessage = timedOut
-        ? `Partial Humand sync this pass (${usersUpserted} employees, ${leaveDaysImported} leave days). Continues in the background.`
-        : `Synced ${usersUpserted} employees and ${leaveDaysImported} leave day(s).`;
+        ? `Partial Humand sync this pass (${cycleEmployees} employees, ${cycleLeaveDays} leave days). Continues in the background.`
+        : `Synced ${cycleEmployees} employees and ${cycleLeaveDays} leave day(s).`;
       await persistCursor(lastSyncMessage, timedOut);
     } catch (error) {
       const message = error instanceof Error ? error.message : 'Humand sync failed.';
@@ -454,13 +513,14 @@ export class IntegrationsService {
         timeOffFetched,
         leaveDaysImported,
         timedOut: retryable,
+        running: retryable,
         message,
       };
     }
 
     const message = timedOut
-      ? `Partial Humand sync (${usersUpserted} employees, ${leaveDaysImported} leave days) this pass. Continues in the background.`
-      : `Humand synced ${usersUpserted} employees and ${leaveDaysImported} leave day(s) across ${touchedSheets.size} timesheet(s).`;
+      ? `Partial Humand sync (${cycleEmployees} employees, ${cycleLeaveDays} leave days) this pass. Continues in the background.`
+      : `Humand synced ${cycleEmployees} employees and ${cycleLeaveDays} leave day(s) across ${touchedSheets.size} timesheet(s).`;
 
     await this.audit.record({
       organizationId,
@@ -481,6 +541,7 @@ export class IntegrationsService {
       affectedTimesheets: touchedSheets.size,
       skipped: skipped.slice(0, 50),
       timedOut,
+      running: timedOut,
       message,
     };
   }
@@ -1530,7 +1591,6 @@ export class IntegrationsService {
   ) {
     const holidayCalendarId = matchHolidayCalendarId(draft.holidayCalendarHint, draft.country, calendars);
     const hireDate = draft.hireDate ? new Date(`${draft.hireDate}T00:00:00.000Z`) : null;
-    const userId = await this.ensureHumandLoginUser(organizationId, actorUserId, draft);
     const existing = await this.prisma.talentProfile.findFirst({
       where: {
         organizationId,
@@ -1544,6 +1604,9 @@ export class IntegrationsService {
       },
       select: { id: true, userId: true },
     });
+    const userId = existing?.userId
+      ? existing.userId
+      : await this.ensureHumandLoginUser(organizationId, actorUserId, draft);
     const directory = {
       firstName: draft.firstName,
       lastName: draft.lastName,
@@ -1585,7 +1648,6 @@ export class IntegrationsService {
     }
     if (settings) {
       this.rememberHumandReportsTo(settings, draft);
-      await this.linkHumandManager(organizationId, draft.email, draft.managerInternalId, settings);
     }
   }
 
@@ -1611,9 +1673,13 @@ export class IntegrationsService {
     organizationId: string,
     _actorUserId: string | null,
     settings: Record<string, string>,
+    withinBudget?: () => boolean,
   ) {
     const reportsTo = parseStringMap(settings.humandReportsTo);
     for (const [email, bossId] of Object.entries(reportsTo)) {
+      if (withinBudget && !withinBudget()) {
+        return;
+      }
       await this.linkHumandManager(organizationId, email, bossId, settings);
     }
   }
@@ -1856,6 +1922,30 @@ export class IntegrationsService {
       });
     }
     return user.id;
+  }
+
+  private async kickHumandCron(): Promise<void> {
+    const secret = loadEnv().CRON_SECRET.trim();
+    const base = loadEnv().WEB_ORIGIN.replace(/\/$/, '');
+    if (!secret || !base.startsWith('http')) {
+      return;
+    }
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 2_000);
+    try {
+      await fetch(`${base}/api/v1/cron/humand-sync`, {
+        method: 'POST',
+        headers: {
+          accept: 'application/json',
+          Authorization: `Bearer ${secret}`,
+        },
+        signal: controller.signal,
+      });
+    } catch {
+      // Abort is expected: this request must return. Cron keeps running on its own invocation.
+    } finally {
+      clearTimeout(timer);
+    }
   }
 
   async sendDistibotReminder(organizationId: string, text: string): Promise<boolean> {

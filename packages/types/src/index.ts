@@ -1758,6 +1758,7 @@ export interface HumandSyncResult {
   affectedTimesheets: number;
   skipped: Array<{ email: string; reason: string }>;
   timedOut: boolean;
+  running: boolean;
   message: string;
 }
 

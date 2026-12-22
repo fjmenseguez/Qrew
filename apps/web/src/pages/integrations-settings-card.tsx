@@ -370,41 +370,45 @@ export function IntegrationsSettingsCard() {
     }
     setSyncing(INTEGRATION_PROVIDERS.HUMAND);
     setError(null);
+    const query = search?.trim() ?? '';
+    setHumandSync({
+      ok: true,
+      organizationId: '',
+      usersFetched: 0,
+      usersUpserted: 0,
+      timeOffFetched: 0,
+      leaveDaysImported: 0,
+      affectedTimesheets: 0,
+      skipped: [],
+      timedOut: true,
+      running: true,
+      message: query ? `Syncing ${query}…` : 'Queueing Humand sync…',
+    });
     try {
-      const payload = search?.trim() ? { search: search.trim() } : {};
-      for (let pass = 0; pass < 40; pass += 1) {
-        try {
-          const result = await api.syncHumand(payload);
-          setHumandSync(result);
-          if (!result.timedOut) {
-            break;
-          }
-        } catch (cause) {
-          if (!vercelSyncCutShort(cause)) {
-            throw cause;
-          }
-          const list = await api.listIntegrations().catch(() => null);
-          const humand = list?.find((row) => row.provider === INTEGRATION_PROVIDERS.HUMAND);
-          const lastMessage = humand?.settings.lastSyncMessage?.trim() ?? '';
-          if (lastMessage) {
-            setHumandSync((current) => ({
-              ok: true,
-              organizationId: current?.organizationId ?? '',
-              usersFetched: current?.usersFetched ?? 0,
-              usersUpserted: current?.usersUpserted ?? 0,
-              timeOffFetched: current?.timeOffFetched ?? 0,
-              leaveDaysImported: current?.leaveDaysImported ?? 0,
-              affectedTimesheets: current?.affectedTimesheets ?? 0,
-              skipped: current?.skipped ?? [],
-              timedOut: true,
-              message: lastMessage,
-            }));
-          }
-          await new Promise((resolve) => setTimeout(resolve, 2000));
+      if (query) {
+        const result = await api.syncHumand({ search: query });
+        setHumandSync(result);
+        return;
+      }
+      let last = await api.syncHumand({ enqueue: true, reset: true });
+      setHumandSync(last);
+      for (let pass = 0; pass < 800 && last.running; pass += 1) {
+        await new Promise((resolve) => setTimeout(resolve, 2000));
+        last = await api.humandProgress();
+        setHumandSync(last);
+        if (!last.running) {
+          break;
         }
       }
     } catch (cause) {
-      setError(cause instanceof ApiClientError ? cause.message : 'Unable to sync Humand.');
+      if (vercelSyncCutShort(cause)) {
+        const last = await api.humandProgress().catch(() => null);
+        if (last) {
+          setHumandSync(last);
+        }
+      } else {
+        setError(cause instanceof ApiClientError ? cause.message : 'Unable to sync Humand.');
+      }
     } finally {
       setSyncing(null);
     }

@@ -61,9 +61,12 @@ export class IntegrationsController {
     @Body() body: { search?: string; reset?: boolean; enqueue?: boolean; steps?: unknown },
   ) {
     if (provider === 'HUMAND') {
+      const search = typeof body?.search === 'string' ? body.search.trim() : '';
       return {
         data: await this.integrations.syncHumand(context.organizationId, context.userId, {
-          search: typeof body?.search === 'string' ? body.search : undefined,
+          search: search || undefined,
+          reset: body?.reset === true,
+          enqueue: !search,
         }),
       };
     }
@@ -81,12 +84,15 @@ export class IntegrationsController {
 
   @Get(':provider/progress')
   @RequirePermission(PERMISSIONS.SETTINGS_API_KEYS)
-  @ApiOperation({ summary: 'Live TargetRecruit Sync all progress (totals vs migrated).' })
+  @ApiOperation({ summary: 'Live Humand or TargetRecruit sync progress.' })
   async progress(@CurrentContext() context: RequestContext, @Param('provider') provider: string) {
-    if (provider !== 'TARGET_RECRUIT') {
-      throw validationError('Only TargetRecruit supports progress.');
+    if (provider === 'HUMAND') {
+      return { data: await this.integrations.progressHumand(context.organizationId) };
     }
-    return { data: await this.integrations.progressTargetRecruit(context.organizationId) };
+    if (provider === 'TARGET_RECRUIT') {
+      return { data: await this.integrations.progressTargetRecruit(context.organizationId) };
+    }
+    throw validationError('Only Humand and TargetRecruit support progress.');
   }
 
   @Post(':provider/inspect')

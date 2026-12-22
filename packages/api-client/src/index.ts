@@ -294,11 +294,12 @@ export function createApiClient(baseUrl: string) {
       }),
     testIntegration: (provider: IntegrationProviderKey) =>
       request<IntegrationTestResult>(`/integrations/${provider}/test`, { method: 'POST' }),
-    syncHumand: (body: { search?: string } = {}) =>
+    syncHumand: (body: { search?: string; enqueue?: boolean; reset?: boolean } = {}) =>
       request<HumandSyncResult>('/integrations/HUMAND/sync', {
         method: 'POST',
         body: JSON.stringify(body),
       }),
+    humandProgress: () => request<HumandSyncResult>('/integrations/HUMAND/progress'),
     syncTargetRecruit: (body: {
       reset?: boolean;
       enqueue?: boolean;

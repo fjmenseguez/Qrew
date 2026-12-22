@@ -19,6 +19,7 @@ import type {
   IntegrationRecord,
   IntegrationSaveInput,
   IntegrationTestResult,
+  MigrationSkipDownload,
   OrganizationHolidayRecord,
   TimesheetMonthGrid,
   TimesheetMonthSummary,
@@ -310,6 +311,8 @@ export function createApiClient(baseUrl: string) {
         body: JSON.stringify(body),
       }),
     targetRecruitProgress: () => request<TargetRecruitSyncResult>('/integrations/TARGET_RECRUIT/progress'),
+    downloadMigrationSkipReport: (provider: 'HUMAND' | 'TARGET_RECRUIT') =>
+      request<MigrationSkipDownload>(`/integrations/${provider}/skip-report`),
     inspectTargetRecruit: () =>
       request<TargetRecruitInspectResult>('/integrations/TARGET_RECRUIT/inspect', {
         method: 'POST',

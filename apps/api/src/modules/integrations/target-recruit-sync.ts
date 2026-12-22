@@ -105,10 +105,11 @@ export async function upsertTargetRecruitCandidate(
   actorUserId: string | null,
   draft: TargetRecruitCandidateDraft,
 ): Promise<'created' | 'updated' | 'skipped-employee'> {
+  const email = draft.email.trim().toLowerCase();
   const employee = await db.talentProfile.findFirst({
     where: {
       organizationId,
-      OR: [{ email: draft.email }, { personalEmail: draft.email }],
+      OR: [{ email }, { personalEmail: email }],
     },
     select: { id: true },
   });
@@ -124,14 +125,14 @@ export async function upsertTargetRecruitCandidate(
       return byExternal;
     }
     return db.candidate.findFirst({
-      where: { organizationId, email: draft.email },
+      where: { organizationId, email },
       select: { id: true },
     });
   };
   const data = {
     firstName: draft.firstName,
     lastName: draft.lastName,
-    email: draft.email,
+    email,
     phone: draft.phone,
     location: draft.location,
     currentTitle: draft.currentTitle,

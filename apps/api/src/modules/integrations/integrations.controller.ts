@@ -95,6 +95,13 @@ export class IntegrationsController {
     throw validationError('Only Humand and TargetRecruit support progress.');
   }
 
+  @Get(':provider/skip-report')
+  @RequirePermission(PERMISSIONS.SETTINGS_API_KEYS)
+  @ApiOperation({ summary: 'CSV of records that did not migrate in the current Humand or TargetRecruit cycle.' })
+  async skipReport(@CurrentContext() context: RequestContext, @Param('provider') provider: string) {
+    return { data: await this.integrations.downloadSkipReport(context.organizationId, provider) };
+  }
+
   @Post(':provider/inspect')
   @RequirePermission(PERMISSIONS.SETTINGS_API_KEYS)
   @ApiOperation({

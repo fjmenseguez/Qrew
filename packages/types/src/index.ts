@@ -1402,6 +1402,12 @@ export interface AnalyticsExportDownload {
   csv: string;
 }
 
+export interface MigrationSkipDownload {
+  filename: string;
+  csv: string;
+  count: number;
+}
+
 export interface MatchScoreComponent {
   key: string;
   label: string;
@@ -1748,6 +1754,17 @@ export interface IntegrationTestResult {
   message: string;
 }
 
+export type HumandSyncStepKey = 'employees' | 'timeoff';
+
+export interface HumandSyncStepProgress {
+  key: HumandSyncStepKey;
+  label: string;
+  total: number | null;
+  upserted: number;
+  included?: boolean;
+  status: 'pending' | 'running' | 'done' | 'error';
+}
+
 export interface HumandSyncResult {
   ok: boolean;
   organizationId: string;
@@ -1757,8 +1774,12 @@ export interface HumandSyncResult {
   leaveDaysImported: number;
   affectedTimesheets: number;
   skipped: Array<{ email: string; reason: string }>;
+  skipCount: number;
   timedOut: boolean;
   running: boolean;
+  cycleDone: boolean;
+  currentStep: HumandSyncStepKey;
+  steps: HumandSyncStepProgress[];
   message: string;
 }
 
@@ -1812,6 +1833,7 @@ export interface TargetRecruitSyncResult {
   hoursFetched: number;
   hoursUpserted: number;
   skipped: Array<{ email?: string; externalId: string; reason: string }>;
+  skipCount: number;
   timedOut: boolean;
   cycleDone: boolean;
   running: boolean;

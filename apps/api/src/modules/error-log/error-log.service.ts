@@ -52,6 +52,66 @@ export class ErrorLogService {
     }
   }
 
+  async recordMany(
+    entries: Array<{
+      organizationId: string;
+      actorUserId?: string | null;
+      section: string;
+      message: string;
+      payload?: unknown;
+    }>,
+  ): Promise<void> {
+    const rows = entries.slice(0, 2_000).filter((entry) => entry.organizationId.trim());
+    if (rows.length === 0) {
+      return;
+    }
+    try {
+      await this.prisma.errorLog.createMany({
+        data: rows.map((entry) => ({
+          id: newId(),
+          organizationId: entry.organizationId,
+          actorUserId: entry.actorUserId ?? null,
+          section: clip(entry.section || 'app', MAX_SECTION),
+          message: clip(entry.message || 'Unknown error.', MAX_MESSAGE),
+          payload: sanitizePayload(entry.payload) as never,
+        })),
+      });
+    } catch (error) {
+      this.logger.warn(
+        `Could not persist error log batch: ${error instanceof Error ? error.message : String(error)}`,
+      );
+    }
+  }
+
+  async listBySectionPrefix(
+    organizationId: string,
+    sectionPrefix: string,
+    since?: Date | null,
+    take = 5_000,
+  ): Promise<ErrorLogRecord[]> {
+    const prefix = sectionPrefix.trim();
+    if (!prefix) {
+      return [];
+    }
+    try {
+      const rows = await this.prisma.errorLog.findMany({
+        where: {
+          organizationId,
+          section: { startsWith: prefix },
+          ...(since ? { createdAt: { gte: since } } : {}),
+        },
+        orderBy: { createdAt: 'asc' },
+        take,
+      });
+      return rows.map((row) => this.toRecord(row));
+    } catch (error) {
+      this.logger.warn(
+        `Could not list error logs: ${error instanceof Error ? error.message : String(error)}`,
+      );
+      return [];
+    }
+  }
+
   async list(
     organizationId: string,
     query: Record<string, string | undefined>,

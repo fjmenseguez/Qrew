@@ -4,6 +4,7 @@ import {
   INTEGRATION_PROVIDERS,
   PERMISSIONS,
   type HumandSyncResult,
+  type HumandSyncStepProgress,
   type TargetRecruitSyncResult,
   type TargetRecruitSyncStepProgress,
   type IntegrationProviderKey,
@@ -115,6 +116,58 @@ function stepsFromSettings(settings: Record<string, string>): TargetRecruitSyncS
       status,
     };
   });
+}
+
+function HumandProgress({
+  steps,
+  running,
+}: {
+  steps: HumandSyncStepProgress[];
+  running: boolean;
+}) {
+  if (steps.length === 0) {
+    return null;
+  }
+  return (
+    <div className="mt-3 space-y-2 rounded-[16px] border border-border bg-surface p-3">
+      {steps.map((step) => {
+        const total = step.total == null ? null : Math.max(step.total, step.upserted);
+        const percent =
+          total && total > 0 ? Math.min(100, Math.round((step.upserted / total) * 100)) : 0;
+        const statusClass =
+          step.status === 'done'
+            ? 'text-success'
+            : step.status === 'running'
+              ? 'text-brand'
+              : 'text-fg-muted';
+        return (
+          <div key={step.key}>
+            <div className="flex items-baseline justify-between gap-3 text-[13px]">
+              <span className="text-fg">{step.label}</span>
+              <span className={`tabular-nums ${statusClass}`}>
+                {formatCount(step.upserted)} / {formatCount(total)}
+              </span>
+            </div>
+            <div className="mt-1 h-1.5 overflow-hidden rounded-full bg-muted">
+              <div
+                className="h-full rounded-full bg-brand"
+                style={{ width: `${total == null && running && step.status === 'running' ? 8 : percent}%` }}
+              />
+            </div>
+            <p className={`mt-1 text-[12px] ${statusClass}`}>
+              {step.status === 'running' && running
+                ? `Migrating ${formatCount(step.upserted)} of ${formatCount(total)}`
+                : step.status === 'done'
+                  ? `Migrated ${formatCount(step.upserted)} of ${formatCount(total)}`
+                  : total == null
+                    ? 'Waiting to count records'
+                    : `${formatCount(total)} records to migrate`}
+            </p>
+          </div>
+        );
+      })}
+    </div>
+  );
 }
 
 function TargetRecruitProgress({
@@ -318,6 +371,47 @@ export function IntegrationsSettingsCard() {
     };
   }, [rows, canManage]);
 
+  useEffect(() => {
+    if (!canManage || !rows) {
+      return;
+    }
+    const humand = rows.find((row) => row.provider === INTEGRATION_PROVIDERS.HUMAND);
+    if (!humand) {
+      return;
+    }
+    let cancelled = false;
+    const running = humand.settings.humandSyncRunning === 'true';
+    void (async () => {
+      try {
+        if (running) {
+          setSyncing(INTEGRATION_PROVIDERS.HUMAND);
+        }
+        let last = await api.humandProgress();
+        if (cancelled) {
+          return;
+        }
+        setHumandSync(last);
+        while (!cancelled && last.running) {
+          await new Promise((resolve) => setTimeout(resolve, 2000));
+          last = await api.humandProgress();
+          if (cancelled) {
+            return;
+          }
+          setHumandSync(last);
+        }
+      } catch {
+        // Keep last progress if a poll fails; cron still runs.
+      } finally {
+        if (!cancelled && running) {
+          setSyncing(null);
+        }
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [rows, canManage]);
+
   async function onSave(event: FormEvent, provider: IntegrationProviderKey) {
     event.preventDefault();
     if (!canManage) {
@@ -380,8 +474,29 @@ export function IntegrationsSettingsCard() {
       leaveDaysImported: 0,
       affectedTimesheets: 0,
       skipped: [],
+      skipCount: 0,
       timedOut: true,
       running: true,
+      cycleDone: false,
+      currentStep: 'employees',
+      steps: [
+        {
+          key: 'employees',
+          label: 'Employees',
+          total: null,
+          upserted: 0,
+          included: true,
+          status: 'running',
+        },
+        {
+          key: 'timeoff',
+          label: 'Approved time-off',
+          total: null,
+          upserted: 0,
+          included: true,
+          status: 'pending',
+        },
+      ],
       message: query ? `Syncing ${query}…` : 'Queueing Humand sync…',
     });
     try {
@@ -414,6 +529,25 @@ export function IntegrationsSettingsCard() {
     }
   }
 
+  async function onDownloadSkipReport(provider: 'HUMAND' | 'TARGET_RECRUIT') {
+    if (!canManage) {
+      return;
+    }
+    setError(null);
+    try {
+      const file = await api.downloadMigrationSkipReport(provider);
+      const blob = new Blob([file.csv], { type: 'text/csv;charset=utf-8' });
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = file.filename;
+      link.click();
+      URL.revokeObjectURL(url);
+    } catch (cause) {
+      setError(cause instanceof ApiClientError ? cause.message : 'Unable to download skipped records.');
+    }
+  }
+
   async function onSyncTargetRecruitAll() {
     if (!canManage || trSteps.length === 0) {
       return;
@@ -434,6 +568,7 @@ export function IntegrationsSettingsCard() {
       hoursFetched: 0,
       hoursUpserted: 0,
       skipped: [],
+      skipCount: 0,
       timedOut: true,
       cycleDone: false,
       running: true,
@@ -634,13 +769,23 @@ export function IntegrationsSettingsCard() {
                     </div>
                   </div>
                 ) : null}
-                {item.provider === INTEGRATION_PROVIDERS.HUMAND && (row?.settings.lastSyncAt || humandSync) ? (
-                  <p className="mt-3 text-[13px] text-fg-secondary">
-                    {humandSync?.message ?? row?.settings.lastSyncMessage ?? 'Last Humand sync'}{' '}
-                    {row?.settings.lastSyncAt ? (
-                      <span className="text-fg-muted">({row.settings.lastSyncAt})</span>
+                {item.provider === INTEGRATION_PROVIDERS.HUMAND ? (
+                  <>
+                    <HumandProgress
+                      running={
+                        syncing === INTEGRATION_PROVIDERS.HUMAND || Boolean(humandSync?.running)
+                      }
+                      steps={humandSync?.steps ?? []}
+                    />
+                    {row?.settings.lastSyncAt || humandSync ? (
+                      <p className="mt-3 text-[13px] text-fg-secondary">
+                        {humandSync?.message ?? row?.settings.lastSyncMessage ?? 'Last Humand sync'}{' '}
+                        {row?.settings.lastSyncAt ? (
+                          <span className="text-fg-muted">({row.settings.lastSyncAt})</span>
+                        ) : null}
+                      </p>
                     ) : null}
-                  </p>
+                  </>
                 ) : null}
                 {item.provider === INTEGRATION_PROVIDERS.TARGET_RECRUIT ? (
                   <>
@@ -705,32 +850,69 @@ export function IntegrationsSettingsCard() {
                       {testing === item.provider ? 'Testing…' : 'Test connection'}
                     </Button>
                     {item.provider === INTEGRATION_PROVIDERS.HUMAND ? (
-                      <Button
-                        type="button"
-                        variant="secondary"
-                        disabled={saving === item.provider || testing === item.provider || Boolean(syncing)}
-                        onClick={() => void onSyncHumand()}
-                      >
-                        {syncing === INTEGRATION_PROVIDERS.HUMAND ? 'Syncing…' : 'Sync now'}
-                      </Button>
+                      <>
+                        <Button
+                          type="button"
+                          variant="secondary"
+                          disabled={saving === item.provider || testing === item.provider || Boolean(syncing)}
+                          onClick={() => void onSyncHumand()}
+                        >
+                          {syncing === INTEGRATION_PROVIDERS.HUMAND ? 'Syncing…' : 'Sync now'}
+                        </Button>
+                        <Button
+                          type="button"
+                          variant="secondary"
+                          disabled={
+                            saving === item.provider ||
+                            testing === item.provider ||
+                            (humandSync?.skipCount ?? 0) === 0 &&
+                              Number.parseInt(row?.settings.humandSkipCount ?? '0', 10) === 0
+                          }
+                          onClick={() => void onDownloadSkipReport(INTEGRATION_PROVIDERS.HUMAND)}
+                        >
+                          Download skipped
+                          {(humandSync?.skipCount ?? Number.parseInt(row?.settings.humandSkipCount ?? '0', 10)) > 0
+                            ? ` (${humandSync?.skipCount ?? row?.settings.humandSkipCount})`
+                            : ''}
+                        </Button>
+                      </>
                     ) : null}
                     {item.provider === INTEGRATION_PROVIDERS.TARGET_RECRUIT ? (
-                      <Button
-                        type="button"
-                        disabled={
-                          saving === item.provider ||
-                          testing === item.provider ||
-                          Boolean(syncing) ||
-                          trSteps.length === 0
-                        }
-                        onClick={() => void onSyncTargetRecruitAll()}
-                      >
-                        {syncing === INTEGRATION_PROVIDERS.TARGET_RECRUIT
-                          ? 'Syncing…'
-                          : trSteps.length === ALL_TR_STEPS.length
-                            ? 'Sync all'
-                            : 'Sync selected'}
-                      </Button>
+                      <>
+                        <Button
+                          type="button"
+                          disabled={
+                            saving === item.provider ||
+                            testing === item.provider ||
+                            Boolean(syncing) ||
+                            trSteps.length === 0
+                          }
+                          onClick={() => void onSyncTargetRecruitAll()}
+                        >
+                          {syncing === INTEGRATION_PROVIDERS.TARGET_RECRUIT
+                            ? 'Syncing…'
+                            : trSteps.length === ALL_TR_STEPS.length
+                              ? 'Sync all'
+                              : 'Sync selected'}
+                        </Button>
+                        <Button
+                          type="button"
+                          variant="secondary"
+                          disabled={
+                            saving === item.provider ||
+                            testing === item.provider ||
+                            (targetRecruitSync?.skipCount ?? 0) === 0 &&
+                              Number.parseInt(row?.settings.trSkipCount ?? '0', 10) === 0
+                          }
+                          onClick={() => void onDownloadSkipReport(INTEGRATION_PROVIDERS.TARGET_RECRUIT)}
+                        >
+                          Download skipped
+                          {(targetRecruitSync?.skipCount ??
+                            Number.parseInt(row?.settings.trSkipCount ?? '0', 10)) > 0
+                            ? ` (${targetRecruitSync?.skipCount ?? row?.settings.trSkipCount})`
+                            : ''}
+                        </Button>
+                      </>
                     ) : null}
                   </div>
                 ) : null}

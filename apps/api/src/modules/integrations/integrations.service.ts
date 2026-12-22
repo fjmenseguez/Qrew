@@ -315,7 +315,7 @@ export class IntegrationsService {
         where: { id: row.id },
         data: { settings },
       });
-      await this.kickHumandCron();
+      this.continueHumandInBackground(organizationId, actorUserId);
       return this.progressHumand(organizationId);
     }
     const actor = actorUserId ?? row.updatedBy ?? row.createdBy ?? null;
@@ -358,6 +358,8 @@ export class IntegrationsService {
         humandCycleLeaveDays: String(cycleLeaveDays),
         humandCycleTimeOff: String(cycleTimeOff),
         humandSkipCount: settings.humandSkipCount ?? '0',
+        humandTotalEmployees: settings.humandTotalEmployees ?? '',
+        humandTotalTimeOff: settings.humandTotalTimeOff ?? '',
         humandSyncRunning: running ? 'true' : 'false',
         ...(complete ? { humandCycleCompletedAt: new Date().toISOString() } : {}),
       });
@@ -372,14 +374,28 @@ export class IntegrationsService {
     try {
       const syncedEmails: string[] = [];
       if (runEmployees && cursorStep === 'employees') {
-        while (withinBudget()) {
+        let fetchedAPage = false;
+        while (true) {
+          if (fetchedAPage && !withinBudget()) {
+            timedOut = true;
+            break;
+          }
           const batch = await client.getUsers(employeesPage, pageSize, search || undefined);
+          fetchedAPage = true;
           if (batch.count > 0) {
             settings.humandTotalEmployees = String(batch.count);
+          } else if (batch.users.length > 0) {
+            const seen = (employeesPage - 1) * pageSize + batch.users.length;
+            settings.humandTotalEmployees = String(
+              Math.max(numberSetting(settings, 'humandTotalEmployees'), seen),
+            );
           }
+          await persistCursor(
+            `Counted ${settings.humandTotalEmployees || batch.users.length} Humand employees. Migrating ${cycleEmployees}…`,
+          );
           usersFetched += batch.users.length;
           for (const raw of batch.users) {
-            if (!withinBudget()) {
+            if (usersUpserted > 0 && !withinBudget()) {
               timedOut = true;
               break;
             }
@@ -396,12 +412,12 @@ export class IntegrationsService {
             usersUpserted += 1;
             cycleEmployees += 1;
             syncedEmails.push(draft.employeeInternalId ?? draft.email);
-            if (usersUpserted % 4 === 0) {
+            if (usersUpserted % 2 === 0) {
               await persistCursor(
                 `Migrating employees ${cycleEmployees} of ${settings.humandTotalEmployees || '…'}.`,
               );
             }
-            if (onVercel && usersUpserted >= 8) {
+            if (onVercel && usersUpserted >= 25) {
               timedOut = true;
               break;
             }
@@ -1959,6 +1975,31 @@ export class IntegrationsService {
       });
     }
     return user.id;
+  }
+
+  private continueHumandInBackground(organizationId: string, actorUserId: string | null) {
+    const run = () =>
+      this.syncHumand(organizationId, actorUserId, { scheduled: true }).catch((error) => {
+        console.error(
+          '[humand] background sync failed',
+          error instanceof Error ? error.message : error,
+        );
+      });
+    void import('@vercel/functions')
+      .then((mod) => {
+        if (typeof mod.waitUntil === 'function') {
+          mod.waitUntil(run());
+          return true;
+        }
+        return false;
+      })
+      .then((registered) => {
+        if (!registered) {
+          return this.kickHumandCron();
+        }
+        return undefined;
+      })
+      .catch(() => this.kickHumandCron());
   }
 
   private async kickHumandCron(): Promise<void> {

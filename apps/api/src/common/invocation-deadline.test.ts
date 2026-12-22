@@ -26,11 +26,11 @@ describe('invocationDeadlineMs', () => {
     expect(isServerlessInvocation()).toBe(true);
     const started = Date.now();
     process.env.QREW_INVOKE_STARTED_MS = String(started);
-    expect(invocationDeadlineMs()).toBe(started + 22_000);
+    expect(invocationDeadlineMs()).toBe(started + 52_000);
   });
 
   it('leaves persist room so work stops well before the 60s platform kill', () => {
-    expect(hasWorkBudget(Date.now() + 11_000)).toBe(false);
+    expect(hasWorkBudget(Date.now() + 5_000)).toBe(false);
     expect(hasWorkBudget(Date.now() + 30_000)).toBe(true);
   });
 });

@@ -176,5 +176,6 @@ Upgrading an existing database: run `pnpm db:setup`. The seed syncs new permissi
 
 ## Documentation
 
+- [`docs/how-qrew-works.md`](./docs/how-qrew-works.md): how Qrew works today, and how Humand + Target Recruit (Salesforce) feed the data
 - [`AGENTS.md`](./AGENTS.md): contributor and agent guidance
 - [`workforce-platform-starter-pack/`](./workforce-platform-starter-pack): product vision, architecture, ADRs, module specs, and UI/UX guidelines

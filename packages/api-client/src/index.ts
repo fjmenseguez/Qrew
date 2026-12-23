@@ -311,6 +311,16 @@ export function createApiClient(baseUrl: string) {
         body: JSON.stringify(body),
       }),
     targetRecruitProgress: () => request<TargetRecruitSyncResult>('/integrations/TARGET_RECRUIT/progress'),
+    startIntegrationJob: (provider: 'HUMAND' | 'TARGET_RECRUIT', job: string) =>
+      request<HumandSyncResult | TargetRecruitSyncResult>(`/integrations/${provider}/jobs/${job}/start`, {
+        method: 'POST',
+        body: JSON.stringify({}),
+      }),
+    stopIntegrationJob: (provider: 'HUMAND' | 'TARGET_RECRUIT', job: string) =>
+      request<HumandSyncResult | TargetRecruitSyncResult>(`/integrations/${provider}/jobs/${job}/stop`, {
+        method: 'POST',
+        body: JSON.stringify({}),
+      }),
     downloadMigrationSkipReport: (provider: 'HUMAND' | 'TARGET_RECRUIT') =>
       request<MigrationSkipDownload>(`/integrations/${provider}/skip-report`),
     inspectTargetRecruit: () =>

@@ -19,7 +19,12 @@ function stepStatus(args: {
   running: boolean;
   current: HumandSyncStepKey;
   key: HumandSyncStepKey;
+  settings: Record<string, string>;
 }): HumandSyncStepProgress['status'] {
+  const runningKey = args.key === 'employees' ? 'humandEmployeesRunning' : 'humandTimeOffRunning';
+  if ((args.settings[runningKey] ?? '').toLowerCase() === 'true') {
+    return 'running';
+  }
   if (args.completed) {
     return 'done';
   }
@@ -38,28 +43,24 @@ export function buildHumandSteps(
 ): HumandSyncStepProgress[] {
   const current: HumandSyncStepKey = settings.humandCursorStep === 'timeoff' ? 'timeoff' : 'employees';
   const completed = Boolean(settings.humandCycleCompletedAt) && !running;
-  const steps: HumandSyncStepProgress[] = [];
-  if (jobOn(settings, 'jobEmployeesEnabled')) {
-    steps.push({
+  return [
+    {
       key: 'employees',
-      label: 'Employees',
+      label: 'Humand Import Employees',
       total: optionalCount(settings, 'humandTotalEmployees'),
       upserted: numberSetting(settings, 'humandCycleEmployees'),
-      included: true,
-      status: stepStatus({ completed, running, current, key: 'employees' }),
-    });
-  }
-  if (jobOn(settings, 'jobTimeOffEnabled')) {
-    steps.push({
+      included: jobOn(settings, 'jobEmployeesEnabled'),
+      status: stepStatus({ completed, running, current, key: 'employees', settings }),
+    },
+    {
       key: 'timeoff',
-      label: 'Approved time-off',
+      label: 'Humand Approved Time off',
       total: optionalCount(settings, 'humandTotalTimeOff'),
       upserted: numberSetting(settings, 'humandCycleTimeOff'),
-      included: true,
-      status: stepStatus({ completed, running, current, key: 'timeoff' }),
-    });
-  }
-  return steps;
+      included: jobOn(settings, 'jobTimeOffEnabled'),
+      status: stepStatus({ completed, running, current, key: 'timeoff', settings }),
+    },
+  ];
 }
 
 export function buildHumandProgress(
@@ -67,7 +68,11 @@ export function buildHumandProgress(
   settings: Record<string, string>,
   extras: Partial<HumandSyncResult> = {},
 ): HumandSyncResult {
-  const running = extras.running ?? settings.humandSyncRunning === 'true';
+  const running =
+    extras.running ??
+    (settings.humandEmployeesRunning === 'true' ||
+      settings.humandTimeOffRunning === 'true' ||
+      settings.humandSyncRunning === 'true');
   const currentStep: HumandSyncStepKey =
     extras.currentStep ?? (settings.humandCursorStep === 'timeoff' ? 'timeoff' : 'employees');
   return {

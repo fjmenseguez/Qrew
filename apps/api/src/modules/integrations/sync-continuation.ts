@@ -43,7 +43,7 @@ export async function waitUntilOrVoid(work: () => Promise<unknown>): Promise<boo
   return false;
 }
 
-export function kickCronPath(path: '/api/v1/cron/humand-sync' | '/api/v1/cron/target-recruit-sync'): void {
+export function kickCronPath(path: `/api/v1/cron/${string}`): void {
   const secret = loadEnv().CRON_SECRET.trim();
   const base = publicApiOrigin();
   if (!base.startsWith('http')) {

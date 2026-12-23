@@ -174,35 +174,35 @@ export const TR_SYNC_STEP_META: Record<
   { label: string; totalKey: string; doneKey: string; sobjectKey: string; completedKey: string }
 > = {
   accounts: {
-    label: 'Accounts',
+    label: 'TR Account',
     totalKey: 'trTotalAccounts',
     doneKey: 'trDoneAccounts',
     sobjectKey: 'trSobjectAccounts',
     completedKey: 'trCompletedAtAccounts',
   },
   jobs: {
-    label: 'Jobs / delivery projects',
+    label: 'TR Jobs',
     totalKey: 'trTotalJobs',
     doneKey: 'trDoneJobs',
     sobjectKey: 'trSobjectJobs',
     completedKey: 'trCompletedAtJobs',
   },
   applicants: {
-    label: 'Applicants / submissions',
+    label: 'TR Applicants',
     totalKey: 'trTotalApplicants',
     doneKey: 'trDoneApplicants',
     sobjectKey: 'trSobjectApplicants',
     completedKey: 'trCompletedAtApplicants',
   },
   allocations: {
-    label: 'Placements / allocations',
+    label: 'TR Placements',
     totalKey: 'trTotalAllocations',
     doneKey: 'trDoneAllocations',
     sobjectKey: 'trSobjectAllocations',
     completedKey: 'trCompletedAtAllocations',
   },
   hours: {
-    label: 'Timesheet hours',
+    label: 'TR Timesheets hours',
     totalKey: 'trTotalHours',
     doneKey: 'trDoneHours',
     sobjectKey: 'trSobjectHours',
@@ -381,10 +381,26 @@ export function buildTargetRecruitStepProgress(input: {
   return TARGET_RECRUIT_SYNC_STEPS.map((key) => {
     const meta = TR_SYNC_STEP_META[key];
     const includedIndex = included.indexOf(key);
+    const runningKey =
+      key === 'accounts'
+        ? 'trRunningAccounts'
+        : key === 'jobs'
+          ? 'trRunningJobs'
+          : key === 'applicants'
+            ? 'trRunningApplicants'
+            : key === 'allocations'
+              ? 'trRunningAllocations'
+              : 'trRunningHours';
     let status: TargetRecruitSyncStepProgress['status'] = 'pending';
-    if (includedIndex < 0) {
+    if (input.settings[runningKey] === 'true') {
+      status = 'running';
+    } else if (includedIndex < 0) {
       status = 'pending';
-    } else if (input.cycleDone || (currentIndex >= 0 && includedIndex < currentIndex)) {
+    } else if (
+      input.settings[TR_SYNC_STEP_META[key].completedKey] ||
+      input.cycleDone ||
+      (currentIndex >= 0 && includedIndex < currentIndex)
+    ) {
       status = 'done';
     } else if (key === input.currentStep) {
       status = 'running';

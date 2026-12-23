@@ -83,6 +83,30 @@ export class IntegrationsController {
     throw validationError('Only Humand and TargetRecruit support sync.');
   }
 
+  @Post(':provider/jobs/:job/start')
+  @RequirePermission(PERMISSIONS.SETTINGS_API_KEYS)
+  @ApiOperation({ summary: 'Queue one Humand or TargetRecruit job. Returns immediately.' })
+  async startJob(
+    @CurrentContext() context: RequestContext,
+    @Param('provider') provider: string,
+    @Param('job') job: string,
+  ) {
+    const key = provider === 'HUMAND' ? `humand.${job}` : `tr.${job}`;
+    return { data: await this.integrations.startIntegrationJob(context.organizationId, context.userId, key) };
+  }
+
+  @Post(':provider/jobs/:job/stop')
+  @RequirePermission(PERMISSIONS.SETTINGS_API_KEYS)
+  @ApiOperation({ summary: 'Stop a running Humand or TargetRecruit job.' })
+  async stopJob(
+    @CurrentContext() context: RequestContext,
+    @Param('provider') provider: string,
+    @Param('job') job: string,
+  ) {
+    const key = provider === 'HUMAND' ? `humand.${job}` : `tr.${job}`;
+    return { data: await this.integrations.stopIntegrationJob(context.organizationId, key) };
+  }
+
   @Get(':provider/progress')
   @NoStore()
   @RequirePermission(PERMISSIONS.SETTINGS_API_KEYS)

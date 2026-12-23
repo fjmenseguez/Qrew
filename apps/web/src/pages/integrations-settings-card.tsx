@@ -38,35 +38,35 @@ const TR_STEP_META: Array<{
 }> = [
   {
     key: 'accounts',
-    label: 'Accounts',
+    label: 'TR Account',
     totalKey: 'trTotalAccounts',
     doneKey: 'trDoneAccounts',
     sobjectKey: 'trSobjectAccounts',
   },
   {
     key: 'jobs',
-    label: 'Jobs / delivery projects',
+    label: 'TR Jobs',
     totalKey: 'trTotalJobs',
     doneKey: 'trDoneJobs',
     sobjectKey: 'trSobjectJobs',
   },
   {
     key: 'applicants',
-    label: 'Applicants / submissions',
+    label: 'TR Applicants',
     totalKey: 'trTotalApplicants',
     doneKey: 'trDoneApplicants',
     sobjectKey: 'trSobjectApplicants',
   },
   {
     key: 'allocations',
-    label: 'Placements / allocations',
+    label: 'TR Placements',
     totalKey: 'trTotalAllocations',
     doneKey: 'trDoneAllocations',
     sobjectKey: 'trSobjectAllocations',
   },
   {
     key: 'hours',
-    label: 'Timesheet hours',
+    label: 'TR Timesheets hours',
     totalKey: 'trTotalHours',
     doneKey: 'trDoneHours',
     sobjectKey: 'trSobjectHours',
@@ -74,12 +74,6 @@ const TR_STEP_META: Array<{
 ];
 
 const ALL_TR_STEPS = TR_STEP_META.map((step) => step.key);
-
-function parseSelectedTrSteps(value: string | undefined): TargetRecruitSyncStepProgress['key'][] {
-  const tokens = (value ?? '').split(/[,\s]+/).filter(Boolean);
-  const selected = ALL_TR_STEPS.filter((key) => tokens.includes(key));
-  return selected.length > 0 ? selected : [...ALL_TR_STEPS];
-}
 
 function parseCount(value: string | undefined): number | null {
   if (value == null || value === '') {
@@ -120,10 +114,14 @@ function stepsFromSettings(settings: Record<string, string>): TargetRecruitSyncS
 
 function HumandProgress({
   steps,
-  running,
+  canManage,
+  onStart,
+  onStop,
 }: {
   steps: HumandSyncStepProgress[];
-  running: boolean;
+  canManage: boolean;
+  onStart: (job: HumandSyncStepProgress['key']) => void;
+  onStop: (job: HumandSyncStepProgress['key']) => void;
 }) {
   if (steps.length === 0) {
     return null;
@@ -134,12 +132,12 @@ function HumandProgress({
         const total = step.total == null ? null : Math.max(step.total, step.upserted);
         const percent =
           total && total > 0 ? Math.min(100, Math.round((step.upserted / total) * 100)) : 0;
-        const statusClass =
-          step.status === 'done'
+        const running = step.status === 'running';
+        const statusClass = running
+          ? 'text-brand'
+          : step.status === 'done'
             ? 'text-success'
-            : step.status === 'running'
-              ? 'text-brand'
-              : 'text-fg-muted';
+            : 'text-fg-muted';
         return (
           <div key={step.key}>
             <div className="flex items-baseline justify-between gap-3 text-[13px]">
@@ -151,18 +149,39 @@ function HumandProgress({
             <div className="mt-1 h-1.5 overflow-hidden rounded-full bg-muted">
               <div
                 className="h-full rounded-full bg-brand"
-                style={{ width: `${total == null && running && step.status === 'running' ? 8 : percent}%` }}
+                style={{ width: `${total == null && running ? 8 : percent}%` }}
               />
             </div>
-            <p className={`mt-1 text-[12px] ${statusClass}`}>
-              {step.status === 'running' && running
-                ? `Migrating ${formatCount(step.upserted)} of ${formatCount(total)}`
-                : step.status === 'done'
-                  ? `Migrated ${formatCount(step.upserted)} of ${formatCount(total)}`
-                  : total == null
-                    ? 'Waiting to count records'
-                    : `${formatCount(total)} records to migrate`}
-            </p>
+            <div className="mt-1 flex items-center justify-between gap-3">
+              <p className={`text-[12px] ${statusClass}`}>
+                {running
+                  ? `Migrating ${formatCount(step.upserted)} of ${formatCount(total)}`
+                  : step.status === 'done'
+                    ? `Migrated ${formatCount(step.upserted)} of ${formatCount(total)}`
+                    : total == null
+                      ? 'Idle job — run when you want an import'
+                      : `${formatCount(total)} records to migrate`}
+              </p>
+              {canManage ? (
+                running ? (
+                  <button
+                    type="button"
+                    className="text-[12px] text-danger"
+                    onClick={() => onStop(step.key)}
+                  >
+                    Stop
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    className="text-[12px] text-brand"
+                    onClick={() => onStart(step.key)}
+                  >
+                    Run
+                  </button>
+                )
+              ) : null}
+            </div>
           </div>
         );
       })}
@@ -172,16 +191,14 @@ function HumandProgress({
 
 function TargetRecruitProgress({
   steps,
-  running,
-  selected,
-  onToggle,
-  canSelect,
+  canManage,
+  onStart,
+  onStop,
 }: {
   steps: TargetRecruitSyncStepProgress[];
-  running: boolean;
-  selected: TargetRecruitSyncStepProgress['key'][];
-  onToggle: (key: TargetRecruitSyncStepProgress['key']) => void;
-  canSelect: boolean;
+  canManage: boolean;
+  onStart: (job: TargetRecruitSyncStepProgress['key']) => void;
+  onStop: (job: TargetRecruitSyncStepProgress['key']) => void;
 }) {
   return (
     <div className="mt-3 space-y-2 rounded-[16px] border border-border bg-surface p-3">
@@ -189,33 +206,24 @@ function TargetRecruitProgress({
         const total = step.total == null ? null : Math.max(step.total, step.upserted);
         const percent =
           total && total > 0 ? Math.min(100, Math.round((step.upserted / total) * 100)) : 0;
-        const checked = selected.includes(step.key);
+        const running = step.status === 'running';
         const statusClass =
-          step.status === 'done'
-            ? 'text-success'
-            : step.status === 'error'
-              ? 'text-danger'
-              : step.status === 'running'
-                ? 'text-brand'
+          step.status === 'error'
+            ? 'text-danger'
+            : running
+              ? 'text-brand'
+              : step.status === 'done'
+                ? 'text-success'
                 : 'text-fg-muted';
         return (
           <div key={step.key}>
             <div className="flex items-baseline justify-between gap-3 text-[13px]">
-              <label className="flex min-w-0 items-center gap-2 text-fg">
-                <input
-                  type="checkbox"
-                  className="size-3.5 shrink-0 accent-[var(--brand)]"
-                  checked={checked}
-                  disabled={!canSelect || running}
-                  onChange={() => onToggle(step.key)}
-                />
-                <span>
-                  {step.label}
-                  {step.sobject ? (
-                    <span className="ml-2 text-[12px] text-fg-muted">{step.sobject}</span>
-                  ) : null}
-                </span>
-              </label>
+              <span className="text-fg">
+                {step.label}
+                {step.sobject ? (
+                  <span className="ml-2 text-[12px] text-fg-muted">{step.sobject}</span>
+                ) : null}
+              </span>
               <span className={`tabular-nums ${statusClass}`}>
                 {formatCount(step.upserted)} / {formatCount(total)}
               </span>
@@ -223,22 +231,33 @@ function TargetRecruitProgress({
             <div className="mt-1 h-1.5 overflow-hidden rounded-full bg-muted">
               <div
                 className={`h-full rounded-full ${step.status === 'error' ? 'bg-danger' : 'bg-brand'}`}
-                style={{ width: `${total == null && running && step.status === 'running' ? 8 : percent}%` }}
+                style={{ width: `${total == null && running ? 8 : percent}%` }}
               />
             </div>
-            <p className={`mt-1 text-[12px] ${statusClass}`}>
-              {step.status === 'running' && running
-                ? `Migrating ${formatCount(step.upserted)} of ${formatCount(total)} records`
-                : step.status === 'done'
-                  ? `Migrated ${formatCount(step.upserted)} of ${formatCount(total)}`
-                  : step.status === 'error'
-                    ? (step.error ?? 'This endpoint failed.')
-                    : !checked
-                    ? 'Not included in this run'
-                    : total == null
-                      ? 'Waiting to count records'
-                      : `${formatCount(total)} records to migrate`}
-            </p>
+            <div className="mt-1 flex items-center justify-between gap-3">
+              <p className={`text-[12px] ${statusClass}`}>
+                {running
+                  ? `Migrating ${formatCount(step.upserted)} of ${formatCount(total)} records`
+                  : step.status === 'done'
+                    ? `Migrated ${formatCount(step.upserted)} of ${formatCount(total)}`
+                    : step.status === 'error'
+                      ? (step.error ?? 'This endpoint failed.')
+                      : total == null
+                        ? 'Idle job — run when you want an import'
+                        : `${formatCount(total)} records to migrate`}
+              </p>
+              {canManage ? (
+                running ? (
+                  <button type="button" className="text-[12px] text-danger" onClick={() => onStop(step.key)}>
+                    Stop
+                  </button>
+                ) : (
+                  <button type="button" className="text-[12px] text-brand" onClick={() => onStart(step.key)}>
+                    Run
+                  </button>
+                )
+              ) : null}
+            </div>
           </div>
         );
       })}
@@ -256,7 +275,7 @@ const CATALOG: Array<{
   {
     provider: INTEGRATION_PROVIDERS.HUMAND,
     title: 'Humand',
-    help: 'Daily 08:00 ART cron. Employees (including monthly salary) and approved time-off can be toggled separately. Salary is visible only to Admin, Manager, and Recruiter.',
+    help: 'Independent jobs: Import Employees and Approved Time off. Run starts a background job; Stop cancels it. Daily checkboxes still let the minute cron pick up a stale tenant.',
     settings: [
       {
         name: 'baseUrl',
@@ -269,7 +288,7 @@ const CATALOG: Array<{
   {
     provider: INTEGRATION_PROVIDERS.TARGET_RECRUIT,
     title: 'Salesforce recruiting (Avature / TargetRecruit)',
-    help: 'Check the Salesforce objects to migrate, then Sync selected. Cron continues if you leave this page. Uncheck accounts/jobs to run only applicants, placements, or timesheet hours. Each pass reads 200 rows. Unchanged objects from today are skipped unless you start a new run.',
+    help: 'Independent jobs: Account, Jobs, Applicants, Placements, Timesheet hours. Run queues that object only. Stop cancels the running job without blocking Settings.',
     settings: [
       {
         name: 'instanceUrl',
@@ -313,7 +332,6 @@ export function IntegrationsSettingsCard() {
   const [humandSync, setHumandSync] = useState<HumandSyncResult | null>(null);
   const [targetRecruitSync, setTargetRecruitSync] = useState<TargetRecruitSyncResult | null>(null);
   const [employeeSearch, setEmployeeSearch] = useState('');
-  const [trSteps, setTrSteps] = useState<TargetRecruitSyncStepProgress['key'][]>([...ALL_TR_STEPS]);
 
   useEffect(() => {
     void api
@@ -325,10 +343,6 @@ export function IntegrationsSettingsCard() {
           next[row.provider] = { settings: { ...row.settings }, secrets: {}, enabled: row.enabled };
         }
         setDrafts(next);
-        const tr = list.find((row) => row.provider === INTEGRATION_PROVIDERS.TARGET_RECRUIT);
-        if (tr?.settings.trSyncSteps) {
-          setTrSteps(parseSelectedTrSteps(tr.settings.trSyncSteps));
-        }
       })
       .catch((cause) => {
         setError(cause instanceof ApiClientError ? cause.message : 'Unable to load integrations.');
@@ -336,89 +350,36 @@ export function IntegrationsSettingsCard() {
   }, []);
 
   useEffect(() => {
-    if (!canManage || !rows) {
-      return;
-    }
-    const tr = rows.find((row) => row.provider === INTEGRATION_PROVIDERS.TARGET_RECRUIT);
-    if (tr?.settings.trSyncRunning !== 'true') {
+    if (!canManage) {
       return;
     }
     let cancelled = false;
-    setSyncing(INTEGRATION_PROVIDERS.TARGET_RECRUIT);
     void (async () => {
-      try {
-        while (!cancelled) {
-          try {
-            const last = await api.targetRecruitProgress();
-            if (cancelled) {
-              return;
-            }
-            setTargetRecruitSync(last);
-            if (!last.running || last.cycleDone) {
-              break;
-            }
-          } catch {
-            // Keep polling; a single failed request must not freeze the bar.
+      while (!cancelled) {
+        try {
+          const [humand, tr] = await Promise.all([
+            api.humandProgress().catch(() => null),
+            api.targetRecruitProgress().catch(() => null),
+          ]);
+          if (cancelled) {
+            return;
           }
-          await new Promise((resolve) => setTimeout(resolve, 3000));
+          if (humand) {
+            setHumandSync(humand);
+          }
+          if (tr) {
+            setTargetRecruitSync(tr);
+          }
+        } catch {
+          // Keep last progress if a poll fails; jobs still run.
         }
-      } catch {
-        // Keep last progress if the first poll fails; cron still runs.
-      } finally {
-        if (!cancelled) {
-          setSyncing(null);
-        }
+        await new Promise((resolve) => setTimeout(resolve, 3000));
       }
     })();
     return () => {
       cancelled = true;
     };
-  }, [rows, canManage]);
-
-  useEffect(() => {
-    if (!canManage || !rows) {
-      return;
-    }
-    const humand = rows.find((row) => row.provider === INTEGRATION_PROVIDERS.HUMAND);
-    if (!humand) {
-      return;
-    }
-    let cancelled = false;
-    const running = humand.settings.humandSyncRunning === 'true';
-    void (async () => {
-      try {
-        if (running) {
-          setSyncing(INTEGRATION_PROVIDERS.HUMAND);
-        }
-        let last = await api.humandProgress();
-        if (cancelled) {
-          return;
-        }
-        setHumandSync(last);
-        while (!cancelled && last.running) {
-          await new Promise((resolve) => setTimeout(resolve, 2000));
-          try {
-            last = await api.humandProgress();
-            if (cancelled) {
-              return;
-            }
-            setHumandSync(last);
-          } catch {
-            // Keep polling; a single failed request must not freeze the bar.
-          }
-        }
-      } catch {
-        // Keep last progress if the first poll fails; cron still runs.
-      } finally {
-        if (!cancelled && running) {
-          setSyncing(null);
-        }
-      }
-    })();
-    return () => {
-      cancelled = true;
-    };
-  }, [rows, canManage]);
+  }, [canManage]);
 
   async function onSave(event: FormEvent, provider: IntegrationProviderKey) {
     event.preventDefault();
@@ -466,67 +427,19 @@ export function IntegrationsSettingsCard() {
     }
   }
 
-  async function onSyncHumand(search?: string) {
+  async function onSyncOneEmployee() {
     if (!canManage) {
+      return;
+    }
+    const query = employeeSearch.trim();
+    if (!query) {
       return;
     }
     setSyncing(INTEGRATION_PROVIDERS.HUMAND);
     setError(null);
-    const query = search?.trim() ?? '';
-    setHumandSync({
-      ok: true,
-      organizationId: '',
-      usersFetched: 0,
-      usersUpserted: 0,
-      timeOffFetched: 0,
-      leaveDaysImported: 0,
-      affectedTimesheets: 0,
-      skipped: [],
-      skipCount: 0,
-      timedOut: true,
-      running: true,
-      cycleDone: false,
-      currentStep: 'employees',
-      steps: [
-        {
-          key: 'employees',
-          label: 'Employees',
-          total: null,
-          upserted: 0,
-          included: true,
-          status: 'running',
-        },
-        {
-          key: 'timeoff',
-          label: 'Approved time-off',
-          total: null,
-          upserted: 0,
-          included: true,
-          status: 'pending',
-        },
-      ],
-      message: query ? `Syncing ${query}…` : 'Queueing Humand sync…',
-    });
     try {
-      if (query) {
-        const result = await api.syncHumand({ search: query });
-        setHumandSync(result);
-        return;
-      }
-      let last = await api.syncHumand({ enqueue: true, reset: true });
-      setHumandSync(last);
-      for (let pass = 0; pass < 800 && last.running; pass += 1) {
-        await new Promise((resolve) => setTimeout(resolve, 2000));
-        try {
-          last = await api.humandProgress();
-          setHumandSync(last);
-        } catch {
-          continue;
-        }
-        if (!last.running) {
-          break;
-        }
-      }
+      const result = await api.syncHumand({ search: query });
+      setHumandSync(result);
     } catch (cause) {
       if (vercelSyncCutShort(cause)) {
         const last = await api.humandProgress().catch(() => null);
@@ -538,6 +451,40 @@ export function IntegrationsSettingsCard() {
       }
     } finally {
       setSyncing(null);
+    }
+  }
+
+  async function onStartJob(provider: 'HUMAND' | 'TARGET_RECRUIT', job: string) {
+    if (!canManage) {
+      return;
+    }
+    setError(null);
+    try {
+      const last = await api.startIntegrationJob(provider, job);
+      if (provider === 'HUMAND') {
+        setHumandSync(last as HumandSyncResult);
+      } else {
+        setTargetRecruitSync(last as TargetRecruitSyncResult);
+      }
+    } catch (cause) {
+      setError(cause instanceof ApiClientError ? cause.message : 'Unable to start job.');
+    }
+  }
+
+  async function onStopJob(provider: 'HUMAND' | 'TARGET_RECRUIT', job: string) {
+    if (!canManage) {
+      return;
+    }
+    setError(null);
+    try {
+      const last = await api.stopIntegrationJob(provider, job);
+      if (provider === 'HUMAND') {
+        setHumandSync(last as HumandSyncResult);
+      } else {
+        setTargetRecruitSync(last as TargetRecruitSyncResult);
+      }
+    } catch (cause) {
+      setError(cause instanceof ApiClientError ? cause.message : 'Unable to stop job.');
     }
   }
 
@@ -560,70 +507,10 @@ export function IntegrationsSettingsCard() {
     }
   }
 
-  async function onSyncTargetRecruitAll() {
-    if (!canManage || trSteps.length === 0) {
-      return;
-    }
-    setSyncing(INTEGRATION_PROVIDERS.TARGET_RECRUIT);
-    setError(null);
-    setTargetRecruitSync({
-      ok: true,
-      organizationId: '',
-      jobsFetched: 0,
-      jobsUpserted: 0,
-      candidatesFetched: 0,
-      candidatesUpserted: 0,
-      accountsFetched: 0,
-      accountsUpserted: 0,
-      allocationsFetched: 0,
-      allocationsUpserted: 0,
-      hoursFetched: 0,
-      hoursUpserted: 0,
-      skipped: [],
-      skipCount: 0,
-      timedOut: true,
-      cycleDone: false,
-      running: true,
-      currentStep: trSteps[0] ?? 'accounts',
-      steps: TR_STEP_META.map((meta) => ({
-        key: meta.key,
-        label: meta.label,
-        sobject: null,
-        total: null,
-        fetched: 0,
-        upserted: 0,
-        included: trSteps.includes(meta.key),
-        status: meta.key === trSteps[0] ? 'running' : 'pending',
-      })),
-      message: 'Queueing selected Salesforce objects…',
-    });
-    try {
-      let last = await api.syncTargetRecruit({ reset: true, enqueue: true, steps: trSteps });
-      setTargetRecruitSync(last);
-      for (let pass = 0; pass < 800 && !last.cycleDone; pass += 1) {
-        await new Promise((resolve) => setTimeout(resolve, 2000));
-        try {
-          last = await api.targetRecruitProgress();
-          setTargetRecruitSync(last);
-        } catch {
-          continue;
-        }
-        if (!last.running || last.cycleDone) {
-          break;
-        }
-      }
-    } catch (cause) {
-      if (vercelSyncCutShort(cause)) {
-        const last = await api.targetRecruitProgress().catch(() => null);
-        if (last) {
-          setTargetRecruitSync(last);
-        }
-      } else {
-        setError(cause instanceof ApiClientError ? cause.message : 'Unable to sync TargetRecruit.');
-      }
-    } finally {
-      setSyncing(null);
-    }
+  async function onStopAll(provider: 'HUMAND' | 'TARGET_RECRUIT') {
+    const jobs =
+      provider === 'HUMAND' ? ['employees', 'timeoff'] : ALL_TR_STEPS;
+    await Promise.all(jobs.map((job) => onStopJob(provider, job)));
   }
 
   function jobOn(settings: Record<string, string>, key: string) {
@@ -777,7 +664,7 @@ export function IntegrationsSettingsCard() {
                         type="button"
                         variant="secondary"
                         disabled={!canManage || Boolean(syncing) || !employeeSearch.trim()}
-                        onClick={() => void onSyncHumand(employeeSearch)}
+                        onClick={() => void onSyncOneEmployee()}
                       >
                         {syncing ? 'Syncing…' : 'Sync this employee'}
                       </Button>
@@ -787,9 +674,9 @@ export function IntegrationsSettingsCard() {
                 {item.provider === INTEGRATION_PROVIDERS.HUMAND ? (
                   <>
                     <HumandProgress
-                      running={
-                        syncing === INTEGRATION_PROVIDERS.HUMAND || Boolean(humandSync?.running)
-                      }
+                      canManage={canManage}
+                      onStart={(job) => void onStartJob('HUMAND', job)}
+                      onStop={(job) => void onStopJob('HUMAND', job)}
                       steps={humandSync?.steps ?? []}
                     />
                     {row?.settings.lastSyncAt || humandSync ? (
@@ -805,19 +692,9 @@ export function IntegrationsSettingsCard() {
                 {item.provider === INTEGRATION_PROVIDERS.TARGET_RECRUIT ? (
                   <>
                     <TargetRecruitProgress
-                      running={
-                        syncing === INTEGRATION_PROVIDERS.TARGET_RECRUIT ||
-                        Boolean(targetRecruitSync?.running)
-                      }
-                      selected={trSteps}
-                      canSelect={canManage}
-                      onToggle={(key) => {
-                        setTrSteps((current) =>
-                          current.includes(key)
-                            ? current.filter((item) => item !== key)
-                            : ALL_TR_STEPS.filter((item) => item === key || current.includes(item)),
-                        );
-                      }}
+                      canManage={canManage}
+                      onStart={(job) => void onStartJob('TARGET_RECRUIT', job)}
+                      onStop={(job) => void onStopJob('TARGET_RECRUIT', job)}
                       steps={
                         targetRecruitSync?.steps?.length
                           ? targetRecruitSync.steps
@@ -852,14 +729,14 @@ export function IntegrationsSettingsCard() {
                       variant={
                         item.provider === INTEGRATION_PROVIDERS.TARGET_RECRUIT ? 'secondary' : 'primary'
                       }
-                      disabled={saving === item.provider || testing === item.provider || Boolean(syncing)}
+                      disabled={saving === item.provider || testing === item.provider}
                     >
                       {saving === item.provider ? 'Saving…' : 'Save'}
                     </Button>
                     <Button
                       type="button"
                       variant="secondary"
-                      disabled={saving === item.provider || testing === item.provider || Boolean(syncing)}
+                      disabled={saving === item.provider || testing === item.provider}
                       onClick={() => void onTest(item.provider)}
                     >
                       {testing === item.provider ? 'Testing…' : 'Test connection'}
@@ -869,10 +746,10 @@ export function IntegrationsSettingsCard() {
                         <Button
                           type="button"
                           variant="secondary"
-                          disabled={saving === item.provider || testing === item.provider || Boolean(syncing)}
-                          onClick={() => void onSyncHumand()}
+                          disabled={!humandSync?.running}
+                          onClick={() => void onStopAll('HUMAND')}
                         >
-                          {syncing === INTEGRATION_PROVIDERS.HUMAND ? 'Syncing…' : 'Sync now'}
+                          Stop running jobs
                         </Button>
                         <Button
                           type="button"
@@ -896,19 +773,11 @@ export function IntegrationsSettingsCard() {
                       <>
                         <Button
                           type="button"
-                          disabled={
-                            saving === item.provider ||
-                            testing === item.provider ||
-                            Boolean(syncing) ||
-                            trSteps.length === 0
-                          }
-                          onClick={() => void onSyncTargetRecruitAll()}
+                          variant="secondary"
+                          disabled={!targetRecruitSync?.running}
+                          onClick={() => void onStopAll('TARGET_RECRUIT')}
                         >
-                          {syncing === INTEGRATION_PROVIDERS.TARGET_RECRUIT
-                            ? 'Syncing…'
-                            : trSteps.length === ALL_TR_STEPS.length
-                              ? 'Sync all'
-                              : 'Sync selected'}
+                          Stop running jobs
                         </Button>
                         <Button
                           type="button"

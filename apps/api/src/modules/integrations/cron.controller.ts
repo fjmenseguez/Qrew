@@ -16,33 +16,111 @@ export class CronController {
   @Get('humand-sync')
   @Post('humand-sync')
   @NoStore()
-  @ApiOperation({ summary: 'Daily Humand employee + approved time-off sync. Authorized with CRON_SECRET.' })
+  @ApiOperation({ summary: 'Tick Humand employee + time-off jobs. Authorized with CRON_SECRET.' })
   async humandSync(
     @Headers('authorization') authorization?: string,
     @Headers('x-vercel-cron') vercelCron?: string,
   ) {
     this.assertCron(authorization, vercelCron);
-    if (isServerlessInvocation()) {
-      await waitUntilOrVoid(() => this.integrations.syncAllHumandTenants());
-      return { data: { started: true } };
-    }
-    return { data: await this.integrations.syncAllHumandTenants() };
+    return this.runJobs(['humand.employees', 'humand.timeoff']);
   }
 
   @Get('target-recruit-sync')
   @Post('target-recruit-sync')
   @NoStore()
-  @ApiOperation({ summary: 'TargetRecruit jobs + candidates sync. Authorized with CRON_SECRET.' })
+  @ApiOperation({ summary: 'Tick TargetRecruit jobs. Authorized with CRON_SECRET.' })
   async targetRecruitSync(
     @Headers('authorization') authorization?: string,
     @Headers('x-vercel-cron') vercelCron?: string,
   ) {
     this.assertCron(authorization, vercelCron);
+    return this.runJobs(['tr.accounts', 'tr.jobs', 'tr.applicants', 'tr.allocations', 'tr.hours']);
+  }
+
+  @Get('humand-employees')
+  @Post('humand-employees')
+  @NoStore()
+  async humandEmployees(
+    @Headers('authorization') authorization?: string,
+    @Headers('x-vercel-cron') vercelCron?: string,
+  ) {
+    this.assertCron(authorization, vercelCron);
+    return this.runJobs(['humand.employees']);
+  }
+
+  @Get('humand-timeoff')
+  @Post('humand-timeoff')
+  @NoStore()
+  async humandTimeOff(
+    @Headers('authorization') authorization?: string,
+    @Headers('x-vercel-cron') vercelCron?: string,
+  ) {
+    this.assertCron(authorization, vercelCron);
+    return this.runJobs(['humand.timeoff']);
+  }
+
+  @Get('tr-accounts')
+  @Post('tr-accounts')
+  @NoStore()
+  async trAccounts(
+    @Headers('authorization') authorization?: string,
+    @Headers('x-vercel-cron') vercelCron?: string,
+  ) {
+    this.assertCron(authorization, vercelCron);
+    return this.runJobs(['tr.accounts']);
+  }
+
+  @Get('tr-jobs')
+  @Post('tr-jobs')
+  @NoStore()
+  async trJobs(
+    @Headers('authorization') authorization?: string,
+    @Headers('x-vercel-cron') vercelCron?: string,
+  ) {
+    this.assertCron(authorization, vercelCron);
+    return this.runJobs(['tr.jobs']);
+  }
+
+  @Get('tr-applicants')
+  @Post('tr-applicants')
+  @NoStore()
+  async trApplicants(
+    @Headers('authorization') authorization?: string,
+    @Headers('x-vercel-cron') vercelCron?: string,
+  ) {
+    this.assertCron(authorization, vercelCron);
+    return this.runJobs(['tr.applicants']);
+  }
+
+  @Get('tr-allocations')
+  @Post('tr-allocations')
+  @NoStore()
+  async trAllocations(
+    @Headers('authorization') authorization?: string,
+    @Headers('x-vercel-cron') vercelCron?: string,
+  ) {
+    this.assertCron(authorization, vercelCron);
+    return this.runJobs(['tr.allocations']);
+  }
+
+  @Get('tr-hours')
+  @Post('tr-hours')
+  @NoStore()
+  async trHours(
+    @Headers('authorization') authorization?: string,
+    @Headers('x-vercel-cron') vercelCron?: string,
+  ) {
+    this.assertCron(authorization, vercelCron);
+    return this.runJobs(['tr.hours']);
+  }
+
+  private async runJobs(keys: string[]) {
+    const work = () => this.integrations.tickIntegrationJobs(keys);
     if (isServerlessInvocation()) {
-      await waitUntilOrVoid(() => this.integrations.syncAllTargetRecruitTenants());
-      return { data: { started: true } };
+      await waitUntilOrVoid(work);
+      return { data: { started: true, jobs: keys } };
     }
-    return { data: await this.integrations.syncAllTargetRecruitTenants() };
+    return { data: await work() };
   }
 
   private assertCron(authorization: string | undefined, vercelCron: string | undefined) {

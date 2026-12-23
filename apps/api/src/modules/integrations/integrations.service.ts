@@ -27,6 +27,19 @@ import { ErrorLogService } from '../error-log/error-log.service.js';
 import { HumandClient, normalizeHumandBaseUrl } from './humand-client.js';
 import { buildHumandProgress } from './humand-progress.js';
 import {
+  anyJobRunning,
+  jobFlagOn,
+  jobForHumand,
+  jobForTrStep,
+  jobShouldTick,
+  parseIntegrationJobKey,
+  startJobPatch,
+  stopJobPatch,
+  type HumandJobName,
+  type IntegrationJobDef,
+  type TrJobName,
+} from './integration-jobs.js';
+import {
   kickCronPath,
   nextSyncLockUntil,
   syncLockHeld,
@@ -233,25 +246,97 @@ export class IntegrationsService {
   }
 
   async syncAllHumandTenants(): Promise<HumandSyncResult[]> {
-    const rows = await this.prisma.organizationIntegration.findMany({
-      where: { provider: INTEGRATION_PROVIDERS.HUMAND, enabled: true },
-      select: { organizationId: true, settings: true },
-    });
-    const results: HumandSyncResult[] = [];
-    for (const row of rows) {
-      const settings = this.asStringMap(row.settings);
-      const running = settings.humandSyncRunning === 'true';
-      const midCycle =
-        settings.humandCursorStep === 'timeoff' ||
-        Number.parseInt(settings.humandEmployeesPage ?? '1', 10) > 1;
-      const last = Date.parse(settings.lastSyncAt ?? '');
-      const stale = !Number.isFinite(last) || Date.now() - last > 20 * 60 * 60 * 1000;
-      if (!running && !midCycle && !stale) {
+    const data = await this.tickIntegrationJobs(['humand.employees', 'humand.timeoff']);
+    return data.filter((item): item is HumandSyncResult => 'usersFetched' in item);
+  }
+
+  async tickIntegrationJobs(keys: string[]): Promise<Array<HumandSyncResult | TargetRecruitSyncResult>> {
+    const results: Array<HumandSyncResult | TargetRecruitSyncResult> = [];
+    for (const raw of keys) {
+      const job = parseIntegrationJobKey(raw);
+      if (!job) {
         continue;
       }
-      results.push(await this.syncHumand(row.organizationId, null, { scheduled: true }));
+      const rows = await this.prisma.organizationIntegration.findMany({
+        where: { provider: job.provider, enabled: true },
+        select: { organizationId: true, settings: true },
+      });
+      for (const row of rows) {
+        const settings = this.asStringMap(row.settings);
+        if (!jobShouldTick(settings, job, true)) {
+          continue;
+        }
+        results.push(await this.runIntegrationJob(row.organizationId, null, job, { scheduled: true }));
+      }
     }
     return results;
+  }
+
+  async startIntegrationJob(
+    organizationId: string,
+    actorUserId: string | null,
+    jobKey: string,
+  ): Promise<HumandSyncResult | TargetRecruitSyncResult> {
+    const job = parseIntegrationJobKey(jobKey);
+    if (!job) {
+      throw validationError('Unknown integration job.');
+    }
+    return this.runIntegrationJob(organizationId, actorUserId, job, { enqueue: true, reset: true });
+  }
+
+  async stopIntegrationJob(
+    organizationId: string,
+    jobKey: string,
+  ): Promise<HumandSyncResult | TargetRecruitSyncResult> {
+    const job = parseIntegrationJobKey(jobKey);
+    if (!job) {
+      throw validationError('Unknown integration job.');
+    }
+    const row = await this.prisma.organizationIntegration.findUnique({
+      where: { organizationId_provider: { organizationId, provider: job.provider } },
+    });
+    if (!row) {
+      throw validationError('Integration is not configured.');
+    }
+    const settings = { ...this.asStringMap(row.settings), ...stopJobPatch(job) };
+    if (job.provider === 'HUMAND') {
+      settings.humandSyncRunning = anyJobRunning(settings, 'HUMAND') ? 'true' : 'false';
+      settings.humandSyncLockUntil = '';
+    } else {
+      settings.trSyncRunning = anyJobRunning(settings, 'TARGET_RECRUIT') ? 'true' : 'false';
+      settings.trSyncLockUntil = '';
+    }
+    settings.lastSyncMessage = `${job.label} stopped.`;
+    settings.lastSyncAt = new Date().toISOString();
+    await this.prisma.organizationIntegration.update({
+      where: { id: row.id },
+      data: { settings },
+    });
+    return job.provider === 'HUMAND'
+      ? this.progressHumand(organizationId)
+      : this.progressTargetRecruit(organizationId);
+  }
+
+  private async runIntegrationJob(
+    organizationId: string,
+    actorUserId: string | null,
+    job: IntegrationJobDef,
+    options: { scheduled?: boolean; enqueue?: boolean; reset?: boolean },
+  ): Promise<HumandSyncResult | TargetRecruitSyncResult> {
+    if (job.provider === 'HUMAND') {
+      return this.syncHumand(organizationId, actorUserId, {
+        scheduled: options.scheduled,
+        enqueue: options.enqueue,
+        reset: options.reset,
+        job: job.humandJob,
+      });
+    }
+    return this.syncTargetRecruit(organizationId, actorUserId, {
+      enqueue: options.enqueue,
+      reset: options.reset,
+      steps: job.trStep ? [job.trStep] : undefined,
+      job: job.trStep,
+    });
   }
 
   async progressHumand(organizationId: string): Promise<HumandSyncResult> {
@@ -265,7 +350,13 @@ export class IntegrationsService {
   async syncHumand(
     organizationId: string,
     actorUserId: string | null,
-    options: { search?: string; scheduled?: boolean; enqueue?: boolean; reset?: boolean } = {},
+    options: {
+      search?: string;
+      scheduled?: boolean;
+      enqueue?: boolean;
+      reset?: boolean;
+      job?: HumandJobName;
+    } = {},
   ): Promise<HumandSyncResult> {
     const empty: HumandSyncResult = buildHumandProgress(organizationId, {}, { ok: false, message: '' });
     const row = await this.prisma.organizationIntegration.findUnique({
@@ -286,12 +377,23 @@ export class IntegrationsService {
     const pageSize = 50;
     const search = options.search?.trim() || '';
     const oneOff = Boolean(search);
-    const runEmployees = oneOff || this.jobEnabled(settings, 'jobEmployeesEnabled');
-    const runTimeOff = oneOff || this.jobEnabled(settings, 'jobTimeOffEnabled');
+    const activeJob = options.job ?? null;
+    const employeesJob = jobForHumand('employees');
+    const timeOffJob = jobForHumand('timeoff');
+    const runEmployees =
+      oneOff ||
+      activeJob === 'employees' ||
+      (!activeJob && this.jobEnabled(settings, 'jobEmployeesEnabled'));
+    const runTimeOff =
+      oneOff ||
+      activeJob === 'timeoff' ||
+      (!activeJob && this.jobEnabled(settings, 'jobTimeOffEnabled'));
     if (!runEmployees && !runTimeOff) {
-      if (settings.humandSyncRunning === 'true') {
-        settings.humandSyncRunning = 'false';
-        settings.lastSyncMessage = 'Humand jobs are disabled. Enable employee or time-off sync in Settings.';
+      if (anyJobRunning(settings, 'HUMAND')) {
+        Object.assign(settings, stopJobPatch(employeesJob), stopJobPatch(timeOffJob), {
+          humandSyncRunning: 'false',
+          lastSyncMessage: 'Humand jobs are disabled. Enable employee or time-off sync in Settings.',
+        });
         await this.prisma.organizationIntegration.update({
           where: { id: row.id },
           data: { settings },
@@ -300,34 +402,54 @@ export class IntegrationsService {
       return { ...empty, ok: true, message: 'Humand jobs are disabled. Enable employee or time-off sync in Settings.' };
     }
     if (options.enqueue) {
-      const alreadyLocked = syncLockHeld(settings, 'humandSyncLockUntil');
-      if (options.reset && !oneOff) {
-        settings.humandCursorStep = 'employees';
-        settings.humandEmployeesPage = '1';
-        settings.humandTimeOffPage = '1';
-        settings.humandCycleEmployees = '0';
-        settings.humandCycleLeaveDays = '0';
-        settings.humandCycleTimeOff = '0';
-        settings.humandTotalEmployees = '';
-        settings.humandTotalTimeOff = '';
-        settings.humandCycleCompletedAt = '';
-        settings.humandSkipCount = '0';
+      const jobsToQueue = activeJob
+        ? [jobForHumand(activeJob)]
+        : [employeesJob, timeOffJob].filter(
+            (job) =>
+              (job.humandJob === 'employees' && runEmployees) ||
+              (job.humandJob === 'timeoff' && runTimeOff),
+          );
+      for (const job of jobsToQueue) {
+        Object.assign(settings, startJobPatch(job));
+        if (options.reset && !oneOff) {
+          if (job.humandJob === 'employees') {
+            settings.humandCursorStep = 'employees';
+            settings.humandEmployeesPage = '1';
+            settings.humandCycleEmployees = '0';
+            settings.humandTotalEmployees = '';
+          } else {
+            settings.humandTimeOffPage = '1';
+            settings.humandCycleLeaveDays = '0';
+            settings.humandCycleTimeOff = '0';
+            settings.humandTotalTimeOff = '';
+          }
+        }
+      }
+      settings.humandCycleCompletedAt = '';
+      settings.humandSkipCount = options.reset ? '0' : (settings.humandSkipCount ?? '0');
+      if (options.reset) {
         settings.humandSkipCycleAt = new Date().toISOString();
-        settings.humandSyncLockUntil = '';
       }
       settings.humandSyncRunning = 'true';
       settings.lastSyncAt = new Date().toISOString();
-      settings.lastSyncMessage = 'Humand sync queued. Continues in the background.';
+      settings.lastSyncMessage = `${jobsToQueue.map((job) => job.label).join(', ')} queued.`;
       await this.prisma.organizationIntegration.update({
         where: { id: row.id },
         data: { settings },
       });
-      if (options.reset || !alreadyLocked) {
-        this.continueHumandInBackground(organizationId, actorUserId);
+      for (const job of jobsToQueue) {
+        this.continueHumandInBackground(organizationId, actorUserId, job.humandJob);
       }
       return this.progressHumand(organizationId);
     }
-    if (syncLockHeld(settings, 'humandSyncLockUntil')) {
+    const thisJob = activeJob ? jobForHumand(activeJob) : runEmployees ? employeesJob : timeOffJob;
+    if (jobFlagOn(settings, thisJob.cancelKey)) {
+      Object.assign(settings, stopJobPatch(thisJob));
+      settings.humandSyncRunning = anyJobRunning(settings, 'HUMAND') ? 'true' : 'false';
+      await this.prisma.organizationIntegration.update({ where: { id: row.id }, data: { settings } });
+      return this.progressHumand(organizationId);
+    }
+    if (syncLockHeld(settings, thisJob.lockKey)) {
       return this.progressHumand(organizationId);
     }
     const actor = actorUserId ?? row.updatedBy ?? row.createdBy ?? null;
@@ -345,10 +467,11 @@ export class IntegrationsService {
     let cycleTimeOff = numberSetting(settings, 'humandCycleTimeOff');
     const touchedSheets = new Set<string>();
     let timedOut = false;
-    const withinBudget = () => hasWorkBudget(deadline);
-    let cursorStep = oneOff
+    let halted = false;
+    const withinBudget = () => !halted && hasWorkBudget(deadline);
+    let cursorStep: 'employees' | 'timeoff' = oneOff
       ? 'employees'
-      : settings.humandCursorStep === 'timeoff'
+      : activeJob === 'timeoff' || (!activeJob && settings.humandCursorStep === 'timeoff')
         ? 'timeoff'
         : 'employees';
     let employeesPage = Math.max(1, Number.parseInt(settings.humandEmployeesPage ?? '1', 10) || 1);
@@ -358,9 +481,38 @@ export class IntegrationsService {
       timeOffPage = 1;
       cursorStep = 'employees';
     }
+    if (activeJob === 'employees') {
+      cursorStep = 'employees';
+    }
+    if (activeJob === 'timeoff') {
+      cursorStep = 'timeoff';
+    }
 
     const persistCursor = async (message: string, running = true, complete = false, lock = running) => {
-      Object.assign(settings, {
+      const fresh = this.asStringMap(
+        (
+          await this.prisma.organizationIntegration.findUnique({
+            where: { id: row.id },
+            select: { settings: true },
+          })
+        )?.settings,
+      );
+      if (jobFlagOn(fresh, thisJob.cancelKey)) {
+        halted = true;
+        Object.assign(settings, fresh, stopJobPatch(thisJob), {
+          lastSyncAt: new Date().toISOString(),
+          lastSyncMessage: `${thisJob.label} stopped.`,
+          humandSyncRunning: anyJobRunning({ ...fresh, ...stopJobPatch(thisJob) }, 'HUMAND')
+            ? 'true'
+            : 'false',
+        });
+        await this.prisma.organizationIntegration.update({
+          where: { id: row.id },
+          data: { settings },
+        });
+        return;
+      }
+      Object.assign(settings, fresh, {
         lastSyncAt: new Date().toISOString(),
         lastSyncMessage: message,
         humandCursorStep: cursorStep,
@@ -369,12 +521,21 @@ export class IntegrationsService {
         humandCycleEmployees: String(cycleEmployees),
         humandCycleLeaveDays: String(cycleLeaveDays),
         humandCycleTimeOff: String(cycleTimeOff),
-        humandSkipCount: settings.humandSkipCount ?? '0',
+        humandSkipCount: settings.humandSkipCount ?? fresh.humandSkipCount ?? '0',
         humandTotalEmployees: settings.humandTotalEmployees ?? '',
         humandTotalTimeOff: settings.humandTotalTimeOff ?? '',
-        humandSyncRunning: running ? 'true' : 'false',
-        humandSyncLockUntil: lock ? nextSyncLockUntil() : '',
-        ...(complete ? { humandCycleCompletedAt: new Date().toISOString() } : {}),
+        [thisJob.runningKey]: running && !complete ? 'true' : 'false',
+        [thisJob.lockKey]: lock && running && !complete ? nextSyncLockUntil() : '',
+        [thisJob.cancelKey]: 'false',
+        humandSyncRunning:
+          running && !complete
+            ? 'true'
+            : anyJobRunning({ ...fresh, [thisJob.runningKey]: 'false' }, 'HUMAND')
+              ? 'true'
+              : 'false',
+        ...(complete && activeJob !== 'employees' && activeJob !== 'timeoff'
+          ? { humandCycleCompletedAt: new Date().toISOString() }
+          : {}),
       });
       await this.prisma.organizationIntegration.update({
         where: { id: row.id },
@@ -442,10 +603,14 @@ export class IntegrationsService {
               });
               await this.ensureTalentLoginUsers(organizationId, actor, orphans);
             }
-            cursorStep = runTimeOff ? 'timeoff' : 'employees';
             employeesPage = 1;
-            if (onVercel && runTimeOff && !oneOff) {
-              timedOut = true;
+            if (activeJob === 'employees' || !runTimeOff || oneOff) {
+              cursorStep = 'employees';
+            } else {
+              cursorStep = 'timeoff';
+              if (onVercel) {
+                timedOut = true;
+              }
             }
             break;
           }
@@ -472,7 +637,11 @@ export class IntegrationsService {
       cutoff.setUTCDate(cutoff.getUTCDate() - 90);
       const cutoffIso = cutoff.toISOString().slice(0, 10);
       const timeOffSubjects = oneOff ? [...new Set(syncedEmails)] : [undefined];
-      if (runTimeOff && cursorStep === 'timeoff' && (!onVercel || oneOff || usersFetched === 0)) {
+      if (
+        runTimeOff &&
+        cursorStep === 'timeoff' &&
+        (activeJob === 'timeoff' || !onVercel || oneOff || usersFetched === 0)
+      ) {
         cursorStep = 'timeoff';
         subjectLoop: for (const employeeInternalId of timeOffSubjects) {
           let stalePages = 0;
@@ -535,13 +704,15 @@ export class IntegrationsService {
         timedOut = true;
       }
 
-      const lastSyncMessage = timedOut
-        ? `Partial Humand sync this pass (${cycleEmployees} employees, ${cycleLeaveDays} leave days). Continues in the background.`
-        : `Synced ${cycleEmployees} employees and ${cycleLeaveDays} leave day(s).`;
+      const lastSyncMessage = halted
+        ? `${thisJob.label} stopped.`
+        : timedOut
+          ? `Partial ${thisJob.label} this pass. Continues in the background.`
+          : `Synced ${cycleEmployees} employees and ${cycleLeaveDays} leave day(s).`;
       await this.persistMigrationIssues(organizationId, actor, 'humand', cursorStep, skipped, settings);
-      await persistCursor(lastSyncMessage, timedOut, !timedOut, false);
-      if (timedOut) {
-        kickCronPath('/api/v1/cron/humand-sync');
+      await persistCursor(lastSyncMessage, timedOut && !halted, !timedOut && !halted, false);
+      if (timedOut && !halted) {
+        kickCronPath(thisJob.cronPath);
       }
     } catch (error) {
       const message = error instanceof Error ? error.message : 'Humand sync failed.';
@@ -584,24 +755,20 @@ export class IntegrationsService {
       affectedTimesheets: touchedSheets.size,
       skipped: skipped.slice(0, 50),
       timedOut,
-      running: timedOut,
+      running: timedOut && !halted,
       message,
     });
   }
 
   async syncAllTargetRecruitTenants(): Promise<TargetRecruitSyncResult[]> {
-    const rows = await this.prisma.organizationIntegration.findMany({
-      where: { provider: INTEGRATION_PROVIDERS.TARGET_RECRUIT, enabled: true },
-    });
-    const results: TargetRecruitSyncResult[] = [];
-    for (const row of rows) {
-      const settings = this.asStringMap(row.settings);
-      if (settings.trSyncRunning !== 'true') {
-        continue;
-      }
-      results.push(await this.syncTargetRecruit(row.organizationId, null));
-    }
-    return results;
+    const data = await this.tickIntegrationJobs([
+      'tr.accounts',
+      'tr.jobs',
+      'tr.applicants',
+      'tr.allocations',
+      'tr.hours',
+    ]);
+    return data.filter((item): item is TargetRecruitSyncResult => 'jobsFetched' in item);
   }
 
   async progressTargetRecruit(organizationId: string): Promise<TargetRecruitSyncResult> {
@@ -610,7 +777,7 @@ export class IntegrationsService {
     });
     const settings = this.asStringMap(row?.settings);
     const cursor = parseTargetRecruitCursor(settings);
-    const running = settings.trSyncRunning === 'true';
+    const running = anyJobRunning(settings, 'TARGET_RECRUIT') || settings.trSyncRunning === 'true';
     const stepsToRun = parseTargetRecruitSteps(settings.trSyncSteps);
     const lastStep = stepsToRun[stepsToRun.length - 1] ?? 'hours';
     const cycleDone = !running && Boolean(settings[TR_SYNC_STEP_META[lastStep].completedKey]);
@@ -646,23 +813,24 @@ export class IntegrationsService {
   async syncTargetRecruit(
     organizationId: string,
     actorUserId: string | null,
-    options: { reset?: boolean; enqueue?: boolean; steps?: string[] } = {},
+    options: { reset?: boolean; enqueue?: boolean; steps?: string[]; job?: TrJobName } = {},
   ): Promise<TargetRecruitSyncResult> {
-    const inflight = this.targetRecruitSyncInflight.get(organizationId);
+    const inflightKey = `${organizationId}:${options.job ?? options.steps?.join(',') ?? 'all'}`;
+    const inflight = this.targetRecruitSyncInflight.get(inflightKey);
     if (inflight) {
       return inflight;
     }
     const run = this.runTargetRecruitSync(organizationId, actorUserId, options).finally(() => {
-      this.targetRecruitSyncInflight.delete(organizationId);
+      this.targetRecruitSyncInflight.delete(inflightKey);
     });
-    this.targetRecruitSyncInflight.set(organizationId, run);
+    this.targetRecruitSyncInflight.set(inflightKey, run);
     return run;
   }
 
   private async runTargetRecruitSync(
     organizationId: string,
     actorUserId: string | null,
-    options: { reset?: boolean; enqueue?: boolean; steps?: string[] } = {},
+    options: { reset?: boolean; enqueue?: boolean; steps?: string[]; job?: TrJobName } = {},
   ): Promise<TargetRecruitSyncResult> {
     const empty: TargetRecruitSyncResult = {
       ok: false,
@@ -793,59 +961,71 @@ export class IntegrationsService {
       });
     };
 
-    const withinBudget = () => hasWorkBudget(deadline);
-    const stepsToRun = parseTargetRecruitSteps(options.reset ? (options.steps ?? settings.trSyncSteps) : settings.trSyncSteps);
-    settings.trSyncSteps = stepsToRun.join(',');
+    let halted = false;
+    const withinBudget = () => !halted && hasWorkBudget(deadline);
+    const thisTrJob = options.job ? jobForTrStep(options.job) : null;
+    const stepsToRun = thisTrJob
+      ? [thisTrJob.trStep!]
+      : parseTargetRecruitSteps(options.steps ?? options.job ?? settings.trSyncSteps);
+    if (!thisTrJob) {
+      settings.trSyncSteps = stepsToRun.join(',');
+    }
     let cursor: { step: TargetRecruitSyncStep; afterId: string; cycleDone?: boolean } = {
-      ...(options.reset
-        ? { step: stepsToRun[0] ?? 'accounts', afterId: '' }
+      ...(options.reset || thisTrJob
+        ? {
+            step: thisTrJob?.trStep ?? stepsToRun[0] ?? 'accounts',
+            afterId: options.reset ? '' : parseTargetRecruitCursor(settings).afterId,
+          }
         : parseTargetRecruitCursor(settings)),
       cycleDone: false,
     };
-    if (options.reset || options.enqueue) {
-      settings.trSyncRunning = 'true';
+    if (thisTrJob && parseTargetRecruitCursor(settings).step !== thisTrJob.trStep) {
+      cursor.afterId = options.reset ? '' : settings[`trCursorAfterId_${thisTrJob.trStep}`] ?? '';
     }
-    const alreadyLocked = syncLockHeld(settings, 'trSyncLockUntil');
-    if (options.reset) {
-      settings.trCursorStep = cursor.step;
-      settings.trCursorAfterId = '';
-      settings.trSyncLockUntil = '';
-      for (const step of stepsToRun) {
-        const meta = TR_SYNC_STEP_META[step];
-        settings[meta.doneKey] = '0';
-        settings[meta.completedKey] = '';
-      }
-      settings.trSkipCount = '0';
-      settings.trSkipCycleAt = new Date().toISOString();
-      await this.prisma.organizationIntegration.update({
-        where: { id: row.id },
-        data: {
-          settings: {
-            ...settings,
-            instanceUrl,
-            lastSyncMessage: `Sync queued (${stepsToRun.join(', ')}). Continues in the background.`,
-          },
-        },
-      });
-    } else if (options.enqueue) {
-      await this.prisma.organizationIntegration.update({
-        where: { id: row.id },
-        data: {
-          settings: {
-            ...settings,
-            instanceUrl,
-            lastSyncMessage: settings.lastSyncMessage || 'Sync queued. Continues in the background.',
-          },
-        },
-      });
-    }
+    const jobsToQueue = options.enqueue
+      ? thisTrJob
+        ? [thisTrJob]
+        : stepsToRun.map((step) => jobForTrStep(step))
+      : [];
     if (options.enqueue) {
-      if (options.reset || !alreadyLocked) {
-        this.continueTargetRecruitInBackground(organizationId, actorUserId);
+      for (const job of jobsToQueue) {
+        Object.assign(settings, startJobPatch(job));
+        if (options.reset) {
+          const meta = TR_SYNC_STEP_META[job.trStep!];
+          settings[meta.doneKey] = '0';
+          settings[meta.completedKey] = '';
+          settings[meta.totalKey] = '';
+          settings[`trCursorAfterId_${job.trStep}`] = '';
+        }
+      }
+      settings.trSyncRunning = 'true';
+      if (options.reset) {
+        settings.trSkipCount = '0';
+        settings.trSkipCycleAt = new Date().toISOString();
+        cursor.afterId = '';
+      }
+      settings.lastSyncAt = new Date().toISOString();
+      settings.lastSyncMessage = `${jobsToQueue.map((job) => job.label).join(', ')} queued.`;
+      await this.prisma.organizationIntegration.update({
+        where: { id: row.id },
+        data: { settings: { ...settings, instanceUrl } },
+      });
+      for (const job of jobsToQueue) {
+        this.continueTargetRecruitInBackground(organizationId, actorUserId, job.trStep);
       }
       return this.progressTargetRecruit(organizationId);
     }
-    if (syncLockHeld(settings, 'trSyncLockUntil')) {
+    const activeTrJob = thisTrJob ?? jobForTrStep(cursor.step);
+    if (jobFlagOn(settings, activeTrJob.cancelKey)) {
+      Object.assign(settings, stopJobPatch(activeTrJob));
+      settings.trSyncRunning = anyJobRunning(settings, 'TARGET_RECRUIT') ? 'true' : 'false';
+      await this.prisma.organizationIntegration.update({
+        where: { id: row.id },
+        data: { settings },
+      });
+      return this.progressTargetRecruit(organizationId);
+    }
+    if (syncLockHeld(settings, activeTrJob.lockKey)) {
       return this.progressTargetRecruit(organizationId);
     }
     const startedDone = {
@@ -856,14 +1036,46 @@ export class IntegrationsService {
       accounts: numberSetting(settings, 'trDoneAccounts'),
     };
     const persistProgress = async (message: string, running = true, lock = running) => {
-      Object.assign(settings, {
+      const fresh = this.asStringMap(
+        (
+          await this.prisma.organizationIntegration.findUnique({
+            where: { id: row.id },
+            select: { settings: true },
+          })
+        )?.settings,
+      );
+      if (jobFlagOn(fresh, activeTrJob.cancelKey)) {
+        halted = true;
+        Object.assign(settings, fresh, stopJobPatch(activeTrJob), {
+          lastSyncAt: new Date().toISOString(),
+          lastSyncMessage: `${activeTrJob.label} stopped.`,
+          trSyncRunning: anyJobRunning({ ...fresh, ...stopJobPatch(activeTrJob) }, 'TARGET_RECRUIT')
+            ? 'true'
+            : 'false',
+        });
+        await this.prisma.organizationIntegration.update({
+          where: { id: row.id },
+          data: { settings },
+        });
+        return;
+      }
+      const still = running && !cursor.cycleDone && !halted;
+      Object.assign(settings, fresh, {
         trDoneJobs: String(startedDone.jobs + jobsUpserted),
         trDoneApplicants: String(startedDone.applicants + candidatesUpserted),
         trDoneAllocations: String(startedDone.allocations + allocationsUpserted),
         trDoneHours: String(startedDone.hours + hoursUpserted),
         trDoneAccounts: String(startedDone.accounts + accountsUpserted),
-        trSyncRunning: running && !cursor.cycleDone ? 'true' : 'false',
-        trSyncLockUntil: lock && running && !cursor.cycleDone ? nextSyncLockUntil() : '',
+        [activeTrJob.runningKey]: still ? 'true' : 'false',
+        [activeTrJob.lockKey]: lock && still ? nextSyncLockUntil() : '',
+        [activeTrJob.cancelKey]: 'false',
+        [`trCursorAfterId_${cursor.step}`]: cursor.afterId,
+        trSyncRunning: anyJobRunning(
+          { ...fresh, [activeTrJob.runningKey]: still ? 'true' : 'false' },
+          'TARGET_RECRUIT',
+        )
+          ? 'true'
+          : 'false',
         trCursorStep: cursor.step,
         trCursorAfterId: cursor.afterId,
         lastSyncAt: new Date().toISOString(),
@@ -875,7 +1087,7 @@ export class IntegrationsService {
         data: { settings },
       });
     };
-    await persistProgress('TargetRecruit sync in progress…');
+    await persistProgress(`${activeTrJob.label} in progress…`);
     let describedSobjects: string[] = (settings.trQueryableSobjects ?? '')
       .split(',')
       .map((name) => name.trim())
@@ -1359,9 +1571,9 @@ export class IntegrationsService {
           ? `Partial sync (continues in background): ${jobsUpserted} jobs, ${candidatesUpserted} applicants, ${allocationsUpserted} allocations, ${hoursUpserted} hours, ${accountsUpserted} accounts this pass (${cursor.step}).${unchangedHint}${skipHint}`
           : `Synced ${accountsUpserted} account(s), ${jobsUpserted} job(s), ${candidatesUpserted} applicant(s), ${allocationsUpserted} placement(s), ${hoursUpserted} timesheet row(s).${unchangedHint}${skipHint}`;
 
-      await persistProgress(lastSyncMessage, !cursor.cycleDone, false);
-      if (timedOut && !cursor.cycleDone) {
-        kickCronPath('/api/v1/cron/target-recruit-sync');
+      await persistProgress(lastSyncMessage, !halted && !cursor.cycleDone, false);
+      if (timedOut && !halted && !cursor.cycleDone) {
+        kickCronPath(activeTrJob.cronPath);
       }
     } catch (error) {
       const message = redactSecret(
@@ -2021,12 +2233,27 @@ export class IntegrationsService {
     return user.id;
   }
 
-  private continueHumandInBackground(organizationId: string, actorUserId: string | null) {
-    void waitUntilOrVoid(() => this.syncHumand(organizationId, actorUserId, { scheduled: true }));
+  private continueHumandInBackground(
+    organizationId: string,
+    actorUserId: string | null,
+    job?: HumandJobName,
+  ) {
+    void waitUntilOrVoid(() =>
+      this.syncHumand(organizationId, actorUserId, { scheduled: true, job }),
+    );
   }
 
-  private continueTargetRecruitInBackground(organizationId: string, actorUserId: string | null) {
-    void waitUntilOrVoid(() => this.runTargetRecruitSync(organizationId, actorUserId));
+  private continueTargetRecruitInBackground(
+    organizationId: string,
+    actorUserId: string | null,
+    step?: TrJobName,
+  ) {
+    void waitUntilOrVoid(() =>
+      this.runTargetRecruitSync(organizationId, actorUserId, {
+        steps: step ? [step] : undefined,
+        job: step,
+      }),
+    );
   }
 
   async sendDistibotReminder(organizationId: string, text: string): Promise<boolean> {

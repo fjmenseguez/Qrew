@@ -12,7 +12,7 @@ Este documento describe el producto **como está implementado hoy**, no el start
 | API (`apps/api`) | NestJS. Autorización, Prisma, syncs. |
 | Postgres (Supabase) | Fuente de verdad. Isolation por `organizationId`. |
 | Vercel | Sirve el front y la API serverless (`maxDuration` 60s). |
-| Cron Vercel | Cada minuto: `/api/v1/cron/humand-sync` y `/api/v1/cron/target-recruit-sync`. |
+| Cron Vercel | Cada minuto, un cron por job: Humand employees/time-off y TR accounts/jobs/applicants/placements/hours. |
 
 No hay worker ni Redis en Vercel. Los syncs largos **no caben en un request**: se encolan, el cron sigue el cursor, y la UI hace poll de progreso.
 

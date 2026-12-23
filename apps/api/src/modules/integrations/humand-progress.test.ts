@@ -15,7 +15,7 @@ describe('buildHumandSteps', () => {
     expect(steps).toEqual([
       {
         key: 'employees',
-        label: 'Employees',
+        label: 'Humand Import Employees',
         total: 288,
         upserted: 40,
         included: true,
@@ -23,7 +23,7 @@ describe('buildHumandSteps', () => {
       },
       {
         key: 'timeoff',
-        label: 'Approved time-off',
+        label: 'Humand Approved Time off',
         total: null,
         upserted: 0,
         included: true,

@@ -6,12 +6,25 @@ import { isServerlessInvocation } from '../../common/invocation-deadline.js';
 import { NoStore } from '../../common/http-cache.js';
 import { isCronAuthorized } from './humand-client.js';
 import { IntegrationsService } from './integrations.service.js';
+import { INTEGRATION_JOBS } from './integration-jobs.js';
 import { waitUntilOrVoid } from './sync-continuation.js';
 
 @ApiTags('cron')
 @Controller('cron')
 export class CronController {
   constructor(@Inject(IntegrationsService) private readonly integrations: IntegrationsService) {}
+
+  @Get('integrations')
+  @Post('integrations')
+  @NoStore()
+  @ApiOperation({ summary: 'Tick at most one running Humand or TargetRecruit job. Keeps Vercel concurrency free for the app.' })
+  async integrations(
+    @Headers('authorization') authorization?: string,
+    @Headers('x-vercel-cron') vercelCron?: string,
+  ) {
+    this.assertCron(authorization, vercelCron);
+    return this.runJobs(INTEGRATION_JOBS.map((job) => job.key));
+  }
 
   @Get('humand-sync')
   @Post('humand-sync')

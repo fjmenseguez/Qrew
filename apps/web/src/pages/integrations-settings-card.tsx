@@ -90,16 +90,17 @@ function formatCount(value: number | null): string {
   return value.toLocaleString();
 }
 
+const TR_RUNNING_KEYS: Record<TargetRecruitSyncStepProgress['key'], string> = {
+  accounts: 'trRunningAccounts',
+  jobs: 'trRunningJobs',
+  applicants: 'trRunningApplicants',
+  allocations: 'trRunningAllocations',
+  hours: 'trRunningHours',
+};
+
 function stepsFromSettings(settings: Record<string, string>): TargetRecruitSyncStepProgress[] {
-  const current = settings.trCursorStep ?? 'accounts';
-  const currentIndex = TR_STEP_META.findIndex((step) => step.key === current);
-  return TR_STEP_META.map((meta, index) => {
-    let status: TargetRecruitSyncStepProgress['status'] = 'pending';
-    if (currentIndex >= 0 && index < currentIndex) {
-      status = 'done';
-    } else if (meta.key === current) {
-      status = 'running';
-    }
+  return TR_STEP_META.map((meta) => {
+    const running = (settings[TR_RUNNING_KEYS[meta.key]] ?? '').toLowerCase() === 'true';
     return {
       key: meta.key,
       label: meta.label,
@@ -107,9 +108,25 @@ function stepsFromSettings(settings: Record<string, string>): TargetRecruitSyncS
       total: parseCount(settings[meta.totalKey]),
       fetched: parseCount(settings[meta.doneKey]) ?? 0,
       upserted: parseCount(settings[meta.doneKey]) ?? 0,
-      status,
+      status: running ? 'running' : 'pending',
     };
   });
+}
+
+function anyProgressRunning(
+  humand: HumandSyncResult | null,
+  tr: TargetRecruitSyncResult | null,
+  settingsRows: IntegrationRecord[],
+): boolean {
+  if (humand?.running || tr?.running) {
+    return true;
+  }
+  return settingsRows.some((row) =>
+    Object.entries(row.settings).some(
+      ([key, value]) =>
+        (key.endsWith('Running') || key.includes('Running')) && value.toLowerCase() === 'true',
+    ),
+  );
 }
 
 function HumandProgress({
@@ -350,36 +367,37 @@ export function IntegrationsSettingsCard() {
   }, []);
 
   useEffect(() => {
-    if (!canManage) {
+    if (!canManage || rows === null) {
       return;
     }
     let cancelled = false;
-    void (async () => {
-      while (!cancelled) {
-        try {
-          const [humand, tr] = await Promise.all([
-            api.humandProgress().catch(() => null),
-            api.targetRecruitProgress().catch(() => null),
-          ]);
-          if (cancelled) {
-            return;
-          }
-          if (humand) {
-            setHumandSync(humand);
-          }
-          if (tr) {
-            setTargetRecruitSync(tr);
-          }
-        } catch {
-          // Keep last progress if a poll fails; jobs still run.
+    const poll = async () => {
+      try {
+        const [humand, tr] = await Promise.all([
+          api.humandProgress().catch(() => null),
+          api.targetRecruitProgress().catch(() => null),
+        ]);
+        if (cancelled) {
+          return;
         }
-        await new Promise((resolve) => setTimeout(resolve, 3000));
+        if (humand) {
+          setHumandSync(humand);
+        }
+        if (tr) {
+          setTargetRecruitSync(tr);
+        }
+      } catch {
+        // Keep last progress if a poll fails; jobs still run.
       }
-    })();
+    };
+    void poll();
+    const delay = anyProgressRunning(humandSync, targetRecruitSync, rows) ? 4000 : 20000;
+    const timer = window.setInterval(() => void poll(), delay);
     return () => {
       cancelled = true;
+      window.clearInterval(timer);
     };
-  }, [canManage]);
+  }, [canManage, rows, humandSync?.running, targetRecruitSync?.running]);
 
   async function onSave(event: FormEvent, provider: IntegrationProviderKey) {
     event.preventDefault();

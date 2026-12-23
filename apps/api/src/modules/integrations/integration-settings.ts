@@ -16,6 +16,19 @@ export function asStringMap(value: unknown): Record<string, string> {
   return result;
 }
 
+const FORM_SETTING_KEYS = new Set([
+  'baseUrl',
+  'instanceUrl',
+  'clientId',
+  'webhookUrl',
+  'jobEmployeesEnabled',
+  'jobTimeOffEnabled',
+]);
+
+export function isFormSettingKey(key: string): boolean {
+  return FORM_SETTING_KEYS.has(key);
+}
+
 export function keepCount(preferred: string | undefined, fallback: string | undefined): string {
   const next = (preferred ?? '').trim();
   if (next !== '') {

@@ -3,6 +3,7 @@ import {
   INTEGRATION_JOBS,
   jobShouldTick,
   parseIntegrationJobKey,
+  siblingLockHeld,
   stopJobPatch,
 } from './integration-jobs.js';
 
@@ -18,6 +19,12 @@ describe('integration jobs', () => {
     expect(
       jobShouldTick({ humandEmployeesRunning: 'true', humandEmployeesCancel: 'true' }, employees, true),
     ).toBe(false);
+  });
+
+  it('does not start a sibling job while another lock on the same provider is held', () => {
+    const timeoff = parseIntegrationJobKey('humand-timeoff')!;
+    expect(siblingLockHeld({}, timeoff, (key) => key === 'humandEmployeesLockUntil')).toBe(true);
+    expect(siblingLockHeld({}, timeoff, () => false)).toBe(false);
   });
 
   it('stop patch clears running and sets cancel so a live worker can halt', () => {

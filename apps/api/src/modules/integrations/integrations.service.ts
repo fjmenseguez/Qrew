@@ -53,6 +53,7 @@ import {
   jobFlagOn,
   jobForHumand,
   jobForTrStep,
+  siblingLockHeld,
   jobShouldTick,
   parseIntegrationJobKey,
   startJobPatch,
@@ -61,7 +62,7 @@ import {
   type IntegrationJobDef,
   type TrJobName,
 } from './integration-jobs.js';
-import { asStringMap, keepCount } from './integration-settings.js';
+import { asStringMap, isFormSettingKey, keepCount } from './integration-settings.js';
 import {
   continueJobAfterEnqueue,
   kickCronPath,
@@ -284,6 +285,7 @@ export class IntegrationsService {
 
   async tickIntegrationJobs(keys: string[]): Promise<Array<HumandSyncResult | TargetRecruitSyncResult>> {
     const results: Array<HumandSyncResult | TargetRecruitSyncResult> = [];
+    const one = isServerlessInvocation();
     for (const raw of keys) {
       const job = parseIntegrationJobKey(raw);
       if (!job) {
@@ -298,7 +300,16 @@ export class IntegrationsService {
         if (!jobShouldTick(settings, job, true)) {
           continue;
         }
+        if (syncLockHeld(settings, job.lockKey)) {
+          continue;
+        }
+        if (siblingLockHeld(settings, job, (key) => syncLockHeld(settings, key))) {
+          continue;
+        }
         results.push(await this.runIntegrationJob(row.organizationId, null, job, { scheduled: true }));
+        if (one) {
+          return results;
+        }
       }
     }
     return results;
@@ -3535,6 +3546,9 @@ export class IntegrationsService {
     }
     const next = { ...current };
     for (const [key, value] of Object.entries(incoming)) {
+      if (!isFormSettingKey(key)) {
+        continue;
+      }
       next[key] = value.trim();
     }
     return next;

@@ -21,6 +21,8 @@ export type IntegrationJobDef = {
   humandJob?: HumandJobName;
 };
 
+export const INTEGRATION_DISPATCH_CRON = '/api/v1/cron/integrations' as const;
+
 export const INTEGRATION_JOBS: readonly IntegrationJobDef[] = [
   {
     key: 'humand.employees',
@@ -133,6 +135,16 @@ export function anyJobRunning(
   provider: 'HUMAND' | 'TARGET_RECRUIT',
 ): boolean {
   return jobsForProvider(provider).some((job) => jobFlagOn(settings, job.runningKey));
+}
+
+export function siblingLockHeld(
+  settings: Record<string, string>,
+  job: IntegrationJobDef,
+  lockHeld: (key: string) => boolean,
+): boolean {
+  return jobsForProvider(job.provider).some(
+    (other) => other.key !== job.key && lockHeld(other.lockKey),
+  );
 }
 
 export function jobShouldTick(

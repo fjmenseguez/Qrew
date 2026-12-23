@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { asStringMap, keepCount } from './integration-settings.js';
+import { asStringMap, isFormSettingKey, keepCount } from './integration-settings.js';
 import { buildHumandProgress } from './humand-progress.js';
 
 describe('asStringMap', () => {
@@ -21,6 +21,14 @@ describe('asStringMap', () => {
     });
     expect(progress.steps[1]?.status).toBe('pending');
     expect(progress.timedOut).toBe(false);
+  });
+});
+
+describe('isFormSettingKey', () => {
+  it('does not let Save overwrite live job counters', () => {
+    expect(isFormSettingKey('baseUrl')).toBe(true);
+    expect(isFormSettingKey('humandCycleEmployees')).toBe(false);
+    expect(isFormSettingKey('trRunningAccounts')).toBe(false);
   });
 });
 

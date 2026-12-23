@@ -26,6 +26,12 @@ import { TimesheetService } from '../timesheets/timesheet.service.js';
 import { ErrorLogService } from '../error-log/error-log.service.js';
 import { HumandClient, normalizeHumandBaseUrl } from './humand-client.js';
 import { buildHumandProgress } from './humand-progress.js';
+import {
+  kickCronPath,
+  nextSyncLockUntil,
+  syncLockHeld,
+  waitUntilOrVoid,
+} from './sync-continuation.js';
 import { migrationSkipCsv, type MigrationSkipItem } from './migration-skip-report.js';
 import {
   mapHumandTimeOff,
@@ -73,7 +79,6 @@ import {
   mapJobRecords,
   isSameArtDay,
   nextTargetRecruitCursor,
-  addDoneCount,
   markStepCountedComplete,
   numberSetting,
   parseTargetRecruitCursor,
@@ -295,6 +300,7 @@ export class IntegrationsService {
       return { ...empty, ok: true, message: 'Humand jobs are disabled. Enable employee or time-off sync in Settings.' };
     }
     if (options.enqueue) {
+      const alreadyLocked = syncLockHeld(settings, 'humandSyncLockUntil');
       if (options.reset && !oneOff) {
         settings.humandCursorStep = 'employees';
         settings.humandEmployeesPage = '1';
@@ -307,6 +313,7 @@ export class IntegrationsService {
         settings.humandCycleCompletedAt = '';
         settings.humandSkipCount = '0';
         settings.humandSkipCycleAt = new Date().toISOString();
+        settings.humandSyncLockUntil = '';
       }
       settings.humandSyncRunning = 'true';
       settings.lastSyncAt = new Date().toISOString();
@@ -315,7 +322,12 @@ export class IntegrationsService {
         where: { id: row.id },
         data: { settings },
       });
-      this.continueHumandInBackground(organizationId, actorUserId);
+      if (options.reset || !alreadyLocked) {
+        this.continueHumandInBackground(organizationId, actorUserId);
+      }
+      return this.progressHumand(organizationId);
+    }
+    if (syncLockHeld(settings, 'humandSyncLockUntil')) {
       return this.progressHumand(organizationId);
     }
     const actor = actorUserId ?? row.updatedBy ?? row.createdBy ?? null;
@@ -347,7 +359,7 @@ export class IntegrationsService {
       cursorStep = 'employees';
     }
 
-    const persistCursor = async (message: string, running = true, complete = false) => {
+    const persistCursor = async (message: string, running = true, complete = false, lock = running) => {
       Object.assign(settings, {
         lastSyncAt: new Date().toISOString(),
         lastSyncMessage: message,
@@ -361,6 +373,7 @@ export class IntegrationsService {
         humandTotalEmployees: settings.humandTotalEmployees ?? '',
         humandTotalTimeOff: settings.humandTotalTimeOff ?? '',
         humandSyncRunning: running ? 'true' : 'false',
+        humandSyncLockUntil: lock ? nextSyncLockUntil() : '',
         ...(complete ? { humandCycleCompletedAt: new Date().toISOString() } : {}),
       });
       await this.prisma.organizationIntegration.update({
@@ -412,14 +425,10 @@ export class IntegrationsService {
             usersUpserted += 1;
             cycleEmployees += 1;
             syncedEmails.push(draft.employeeInternalId ?? draft.email);
-            if (usersUpserted % 2 === 0) {
+            if (onVercel || usersUpserted % 2 === 0) {
               await persistCursor(
                 `Migrating employees ${cycleEmployees} of ${settings.humandTotalEmployees || '…'}.`,
               );
-            }
-            if (onVercel && usersUpserted >= 25) {
-              timedOut = true;
-              break;
             }
           }
           const employeesDone =
@@ -530,7 +539,10 @@ export class IntegrationsService {
         ? `Partial Humand sync this pass (${cycleEmployees} employees, ${cycleLeaveDays} leave days). Continues in the background.`
         : `Synced ${cycleEmployees} employees and ${cycleLeaveDays} leave day(s).`;
       await this.persistMigrationIssues(organizationId, actor, 'humand', cursorStep, skipped, settings);
-      await persistCursor(lastSyncMessage, timedOut, !timedOut);
+      await persistCursor(lastSyncMessage, timedOut, !timedOut, false);
+      if (timedOut) {
+        kickCronPath('/api/v1/cron/humand-sync');
+      }
     } catch (error) {
       const message = error instanceof Error ? error.message : 'Humand sync failed.';
       const retryable = /timed out|abort|network|ECONNRESET|ETIMEDOUT/i.test(message);
@@ -793,9 +805,11 @@ export class IntegrationsService {
     if (options.reset || options.enqueue) {
       settings.trSyncRunning = 'true';
     }
+    const alreadyLocked = syncLockHeld(settings, 'trSyncLockUntil');
     if (options.reset) {
       settings.trCursorStep = cursor.step;
       settings.trCursorAfterId = '';
+      settings.trSyncLockUntil = '';
       for (const step of stepsToRun) {
         const meta = TR_SYNC_STEP_META[step];
         settings[meta.doneKey] = '0';
@@ -826,8 +840,42 @@ export class IntegrationsService {
       });
     }
     if (options.enqueue) {
+      if (options.reset || !alreadyLocked) {
+        this.continueTargetRecruitInBackground(organizationId, actorUserId);
+      }
       return this.progressTargetRecruit(organizationId);
     }
+    if (syncLockHeld(settings, 'trSyncLockUntil')) {
+      return this.progressTargetRecruit(organizationId);
+    }
+    const startedDone = {
+      jobs: numberSetting(settings, 'trDoneJobs'),
+      applicants: numberSetting(settings, 'trDoneApplicants'),
+      allocations: numberSetting(settings, 'trDoneAllocations'),
+      hours: numberSetting(settings, 'trDoneHours'),
+      accounts: numberSetting(settings, 'trDoneAccounts'),
+    };
+    const persistProgress = async (message: string, running = true, lock = running) => {
+      Object.assign(settings, {
+        trDoneJobs: String(startedDone.jobs + jobsUpserted),
+        trDoneApplicants: String(startedDone.applicants + candidatesUpserted),
+        trDoneAllocations: String(startedDone.allocations + allocationsUpserted),
+        trDoneHours: String(startedDone.hours + hoursUpserted),
+        trDoneAccounts: String(startedDone.accounts + accountsUpserted),
+        trSyncRunning: running && !cursor.cycleDone ? 'true' : 'false',
+        trSyncLockUntil: lock && running && !cursor.cycleDone ? nextSyncLockUntil() : '',
+        trCursorStep: cursor.step,
+        trCursorAfterId: cursor.afterId,
+        lastSyncAt: new Date().toISOString(),
+        lastSyncMessage: message,
+        instanceUrl,
+      });
+      await this.prisma.organizationIntegration.update({
+        where: { id: row.id },
+        data: { settings },
+      });
+    };
+    await persistProgress('TargetRecruit sync in progress…');
     let describedSobjects: string[] = (settings.trQueryableSobjects ?? '')
       .split(',')
       .map((name) => name.trim())
@@ -916,6 +964,13 @@ export class IntegrationsService {
               );
             } else {
               applyCount(step, await countSalesforceRecords(client, ['Account']));
+            }
+            await persistProgress(
+              `Counted ${settings[TR_SYNC_STEP_META[step].totalKey] || '…'} ${TR_SYNC_STEP_META[step].label.toLowerCase()}.`,
+            );
+            if (!withinBudget()) {
+              timedOut = true;
+              break;
             }
           }
         }
@@ -1275,6 +1330,9 @@ export class IntegrationsService {
             }
           }
           stepsThisRun += 1;
+          await persistProgress(
+            `Migrating ${cursor.step} (${startedDone.jobs + jobsUpserted} jobs, ${startedDone.applicants + candidatesUpserted} applicants)…`,
+          );
           if (cursor.cycleDone) {
             break;
           }
@@ -1289,11 +1347,6 @@ export class IntegrationsService {
       }
 
       await this.persistMigrationIssues(organizationId, actor, 'target-recruit', cursor.step, skipped, settings);
-      addDoneCount(settings, TR_SYNC_STEP_META.jobs, jobsUpserted);
-      addDoneCount(settings, TR_SYNC_STEP_META.applicants, candidatesUpserted);
-      addDoneCount(settings, TR_SYNC_STEP_META.allocations, allocationsUpserted);
-      addDoneCount(settings, TR_SYNC_STEP_META.hours, hoursUpserted);
-      addDoneCount(settings, TR_SYNC_STEP_META.accounts, accountsUpserted);
       if (cursor.cycleDone) {
         settings.trSyncRunning = 'false';
       }
@@ -1301,24 +1354,15 @@ export class IntegrationsService {
       const unchangedHint =
         unchangedSteps.length > 0 ? ` Skipped unchanged today: ${unchangedSteps.join(', ')}.` : '';
       const lastSyncMessage = cursor.cycleDone
-        ? `TargetRecruit cycle finished: ${settings.trDoneJobs} jobs, ${settings.trDoneApplicants} applicants, ${settings.trDoneAllocations} placements, ${settings.trDoneHours} hours, ${settings.trDoneAccounts} accounts.${unchangedHint}${skipHint}`
+        ? `TargetRecruit cycle finished: ${startedDone.jobs + jobsUpserted} jobs, ${startedDone.applicants + candidatesUpserted} applicants, ${startedDone.allocations + allocationsUpserted} placements, ${startedDone.hours + hoursUpserted} hours, ${startedDone.accounts + accountsUpserted} accounts.${unchangedHint}${skipHint}`
         : timedOut
           ? `Partial sync (continues in background): ${jobsUpserted} jobs, ${candidatesUpserted} applicants, ${allocationsUpserted} allocations, ${hoursUpserted} hours, ${accountsUpserted} accounts this pass (${cursor.step}).${unchangedHint}${skipHint}`
           : `Synced ${accountsUpserted} account(s), ${jobsUpserted} job(s), ${candidatesUpserted} applicant(s), ${allocationsUpserted} placement(s), ${hoursUpserted} timesheet row(s).${unchangedHint}${skipHint}`;
 
-      await this.prisma.organizationIntegration.update({
-        where: { id: row.id },
-        data: {
-          settings: {
-            ...settings,
-            instanceUrl,
-            lastSyncAt: new Date().toISOString(),
-            lastSyncMessage,
-            trCursorStep: cursor.step,
-            trCursorAfterId: cursor.afterId,
-          },
-        },
-      });
+      await persistProgress(lastSyncMessage, !cursor.cycleDone, false);
+      if (timedOut && !cursor.cycleDone) {
+        kickCronPath('/api/v1/cron/target-recruit-sync');
+      }
     } catch (error) {
       const message = redactSecret(
         error instanceof Error ? error.message : 'TargetRecruit sync failed.',
@@ -1978,52 +2022,11 @@ export class IntegrationsService {
   }
 
   private continueHumandInBackground(organizationId: string, actorUserId: string | null) {
-    const run = () =>
-      this.syncHumand(organizationId, actorUserId, { scheduled: true }).catch((error) => {
-        console.error(
-          '[humand] background sync failed',
-          error instanceof Error ? error.message : error,
-        );
-      });
-    void import('@vercel/functions')
-      .then((mod) => {
-        if (typeof mod.waitUntil === 'function') {
-          mod.waitUntil(run());
-          return true;
-        }
-        return false;
-      })
-      .then((registered) => {
-        if (!registered) {
-          return this.kickHumandCron();
-        }
-        return undefined;
-      })
-      .catch(() => this.kickHumandCron());
+    void waitUntilOrVoid(() => this.syncHumand(organizationId, actorUserId, { scheduled: true }));
   }
 
-  private async kickHumandCron(): Promise<void> {
-    const secret = loadEnv().CRON_SECRET.trim();
-    const base = loadEnv().WEB_ORIGIN.replace(/\/$/, '');
-    if (!secret || !base.startsWith('http')) {
-      return;
-    }
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 2_000);
-    try {
-      await fetch(`${base}/api/v1/cron/humand-sync`, {
-        method: 'POST',
-        headers: {
-          accept: 'application/json',
-          Authorization: `Bearer ${secret}`,
-        },
-        signal: controller.signal,
-      });
-    } catch {
-      // Abort is expected: this request must return. Cron keeps running on its own invocation.
-    } finally {
-      clearTimeout(timer);
-    }
+  private continueTargetRecruitInBackground(organizationId: string, actorUserId: string | null) {
+    void waitUntilOrVoid(() => this.runTargetRecruitSync(organizationId, actorUserId));
   }
 
   async sendDistibotReminder(organizationId: string, text: string): Promise<boolean> {

@@ -29,7 +29,8 @@ export function defaultCachePolicy(method: string, path: string): HttpCachePolic
     pathname.endsWith('/auth/me') ||
     pathname.endsWith('/auth/profile') ||
     pathname.includes('/auth/invitations') ||
-    pathname.includes('/cron/')
+    pathname.includes('/cron/') ||
+    pathname.includes('/progress')
   ) {
     return { visibility: 'no-store' };
   }

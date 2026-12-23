@@ -6,13 +6,16 @@ export function isServerlessInvocation(): boolean {
 }
 
 export function invocationDeadlineMs(): number {
-  // Leave ~8s to persist and return. Origin includes Nest bootstrap on the same invoke.
-  const cap = isServerlessInvocation() ? 52_000 : 90_000;
-  const started = Number(process.env.QREW_INVOKE_STARTED_MS);
+  if (!isServerlessInvocation()) {
+    return Date.now() + 90_000;
+  }
+  // Wall clock from the HTTP request, including Nest bootstrap on cold start.
+  // Cap at 58s so a warm invoke still has ~50s of work; a 40s cold start still has ~18s.
+  const started = Number(process.env.QREW_REQUEST_STARTED_MS ?? process.env.QREW_INVOKE_STARTED_MS);
   const origin = Number.isFinite(started) && started > 0 ? started : Date.now();
-  return origin + cap;
+  return origin + 58_000;
 }
 
-export function hasWorkBudget(deadline: number, persistBufferMs = 6_000): boolean {
+export function hasWorkBudget(deadline: number, persistBufferMs = 4_000): boolean {
   return Date.now() + persistBufferMs < deadline;
 }

@@ -18,7 +18,14 @@ export function humandAuthorizationHeader(apiKey: string): string {
   return `Basic ${trimmed}`;
 }
 
-export function isCronAuthorized(authorization: string | undefined, secret: string): boolean {
+export function isCronAuthorized(
+  authorization: string | undefined,
+  secret: string,
+  extras: { vercelCron?: string } = {},
+): boolean {
+  if ((extras.vercelCron ?? '').trim() === '1') {
+    return true;
+  }
   const expected = secret.trim();
   if (!expected) {
     return false;

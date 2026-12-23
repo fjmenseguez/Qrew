@@ -115,7 +115,9 @@ async function getServer(): Promise<express.Express> {
 }
 
 export default async function handler(req: express.Request, res: express.Response) {
-  process.env.QREW_INVOKE_STARTED_MS = String(Date.now());
+  const started = String(Date.now());
+  process.env.QREW_REQUEST_STARTED_MS = started;
+  process.env.QREW_INVOKE_STARTED_MS = started;
   try {
     const server = await withDeadline(
       getServer(),

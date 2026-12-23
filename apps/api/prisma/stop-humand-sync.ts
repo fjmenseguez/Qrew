@@ -63,6 +63,7 @@ function stopHumandSettings(value: unknown): Record<string, string> {
     humandTotalEmployees: '',
     humandTotalTimeOff: '',
     humandCycleCompletedAt: '',
+    humandSyncLockUntil: '',
     lastSyncMessage: 'Humand sync stopped manually. Ready to run again.',
     lastSyncAt: new Date().toISOString(),
   };

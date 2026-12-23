@@ -348,18 +348,22 @@ export function IntegrationsSettingsCard() {
     void (async () => {
       try {
         while (!cancelled) {
-          const last = await api.targetRecruitProgress();
-          if (cancelled) {
-            return;
-          }
-          setTargetRecruitSync(last);
-          if (!last.running || last.cycleDone) {
-            break;
+          try {
+            const last = await api.targetRecruitProgress();
+            if (cancelled) {
+              return;
+            }
+            setTargetRecruitSync(last);
+            if (!last.running || last.cycleDone) {
+              break;
+            }
+          } catch {
+            // Keep polling; a single failed request must not freeze the bar.
           }
           await new Promise((resolve) => setTimeout(resolve, 3000));
         }
       } catch {
-        // Keep last progress if a poll fails; cron still runs.
+        // Keep last progress if the first poll fails; cron still runs.
       } finally {
         if (!cancelled) {
           setSyncing(null);
@@ -393,14 +397,18 @@ export function IntegrationsSettingsCard() {
         setHumandSync(last);
         while (!cancelled && last.running) {
           await new Promise((resolve) => setTimeout(resolve, 2000));
-          last = await api.humandProgress();
-          if (cancelled) {
-            return;
+          try {
+            last = await api.humandProgress();
+            if (cancelled) {
+              return;
+            }
+            setHumandSync(last);
+          } catch {
+            // Keep polling; a single failed request must not freeze the bar.
           }
-          setHumandSync(last);
         }
       } catch {
-        // Keep last progress if a poll fails; cron still runs.
+        // Keep last progress if the first poll fails; cron still runs.
       } finally {
         if (!cancelled && running) {
           setSyncing(null);
@@ -509,8 +517,12 @@ export function IntegrationsSettingsCard() {
       setHumandSync(last);
       for (let pass = 0; pass < 800 && last.running; pass += 1) {
         await new Promise((resolve) => setTimeout(resolve, 2000));
-        last = await api.humandProgress();
-        setHumandSync(last);
+        try {
+          last = await api.humandProgress();
+          setHumandSync(last);
+        } catch {
+          continue;
+        }
         if (!last.running) {
           break;
         }
@@ -588,11 +600,14 @@ export function IntegrationsSettingsCard() {
     try {
       let last = await api.syncTargetRecruit({ reset: true, enqueue: true, steps: trSteps });
       setTargetRecruitSync(last);
-      void api.syncTargetRecruit({}).then(setTargetRecruitSync).catch(() => undefined);
       for (let pass = 0; pass < 800 && !last.cycleDone; pass += 1) {
         await new Promise((resolve) => setTimeout(resolve, 2000));
-        last = await api.targetRecruitProgress();
-        setTargetRecruitSync(last);
+        try {
+          last = await api.targetRecruitProgress();
+          setTargetRecruitSync(last);
+        } catch {
+          continue;
+        }
         if (!last.running || last.cycleDone) {
           break;
         }

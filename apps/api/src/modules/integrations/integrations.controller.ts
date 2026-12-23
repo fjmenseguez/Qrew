@@ -3,6 +3,7 @@ import { ApiBody, ApiOperation, ApiTags } from '@nestjs/swagger';
 import type { IntegrationSaveInput } from '@qrew/types';
 import { PERMISSIONS } from '@qrew/types';
 import { validationError } from '../../common/app.exception.js';
+import { NoStore } from '../../common/http-cache.js';
 import { AuthGuard } from '../../common/auth.guard.js';
 import { CurrentContext } from '../../common/current-context.js';
 import { PermissionGuard, RequirePermission } from '../../common/permission.guard.js';
@@ -83,6 +84,7 @@ export class IntegrationsController {
   }
 
   @Get(':provider/progress')
+  @NoStore()
   @RequirePermission(PERMISSIONS.SETTINGS_API_KEYS)
   @ApiOperation({ summary: 'Live Humand or TargetRecruit sync progress.' })
   async progress(@CurrentContext() context: RequestContext, @Param('provider') provider: string) {

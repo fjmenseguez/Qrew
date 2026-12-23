@@ -17,6 +17,10 @@ describe('defaultCachePolicy', () => {
     expect(defaultCachePolicy('GET', '/api/v1/auth/me').visibility).toBe('no-store');
     expect(defaultCachePolicy('GET', '/api/v1/cron/humand-sync').visibility).toBe('no-store');
     expect(defaultCachePolicy('GET', '/api/v1/cron/target-recruit-sync').visibility).toBe('no-store');
+    expect(defaultCachePolicy('GET', '/api/v1/integrations/HUMAND/progress').visibility).toBe('no-store');
+    expect(defaultCachePolicy('GET', '/api/v1/integrations/TARGET_RECRUIT/progress').visibility).toBe(
+      'no-store',
+    );
   });
 
   it('allows a short public cache on health and login providers', () => {

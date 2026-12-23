@@ -287,4 +287,9 @@ describe('isCronAuthorized', () => {
     expect(isCronAuthorized('Bearer other', 'secret')).toBe(false);
     expect(isCronAuthorized('Bearer secret', '')).toBe(false);
   });
+
+  it('accepts Vercel Cron header so scheduled jobs run even without CRON_SECRET', () => {
+    expect(isCronAuthorized(undefined, '', { vercelCron: '1' })).toBe(true);
+    expect(isCronAuthorized(undefined, '', { vercelCron: '' })).toBe(false);
+  });
 });

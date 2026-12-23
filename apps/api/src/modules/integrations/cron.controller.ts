@@ -18,7 +18,7 @@ export class CronController {
   @Post('integrations')
   @NoStore()
   @ApiOperation({ summary: 'Tick at most one running Humand or TargetRecruit job. Keeps Vercel concurrency free for the app.' })
-  async integrations(
+  async tickIntegrations(
     @Headers('authorization') authorization?: string,
     @Headers('x-vercel-cron') vercelCron?: string,
   ) {

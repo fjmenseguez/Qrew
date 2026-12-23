@@ -256,9 +256,10 @@ describe('soqlPagedFrom', () => {
 });
 
 describe('buildTargetRecruitStepProgress', () => {
-  it('shows totals vs migrated and marks the current endpoint running', () => {
+  it('shows totals vs migrated and marks a job running only from its running flag', () => {
     const steps = buildTargetRecruitStepProgress({
       settings: {
+        trRunningJobs: 'true',
         trTotalJobs: '120',
         trDoneJobs: '50',
         trSobjectJobs: 'AVTRRT__Job__c',
@@ -273,7 +274,7 @@ describe('buildTargetRecruitStepProgress', () => {
       cycleDone: false,
       skipped: [],
     });
-    expect(steps[0]?.status).toBe('done');
+    expect(steps[0]?.status).toBe('pending');
     expect(steps[1]).toMatchObject({
       key: 'jobs',
       sobject: 'AVTRRT__Job__c',
@@ -284,9 +285,25 @@ describe('buildTargetRecruitStepProgress', () => {
     expect(steps[2]?.status).toBe('pending');
   });
 
+  it('does not keep a stopped job as running just because the cursor is parked on it', () => {
+    const steps = buildTargetRecruitStepProgress({
+      settings: {
+        trRunningAccounts: 'false',
+        trCancelAccounts: 'true',
+        trCursorStep: 'accounts',
+        trTotalAccounts: '7400',
+        trDoneAccounts: '400',
+      },
+      currentStep: 'accounts',
+      cycleDone: false,
+      skipped: [],
+    });
+    expect(steps.find((step) => step.key === 'accounts')?.status).toBe('pending');
+  });
+
   it('does not mark skipped objects as done when a subset is running', () => {
     const steps = buildTargetRecruitStepProgress({
-      settings: { trSyncSteps: 'hours', trTotalHours: '10', trDoneHours: '2' },
+      settings: { trSyncSteps: 'hours', trTotalHours: '10', trDoneHours: '2', trRunningHours: 'true' },
       currentStep: 'hours',
       cycleDone: false,
       skipped: [],

@@ -557,7 +557,6 @@ export class IntegrationsService {
         humandTotalTimeOff: settings.humandTotalTimeOff ?? '',
         [thisJob.runningKey]: running && !complete ? 'true' : 'false',
         [thisJob.lockKey]: lock && running && !complete ? nextSyncLockUntil() : '',
-        [thisJob.cancelKey]: 'false',
         humandSyncRunning:
           running && !complete
             ? 'true'
@@ -598,6 +597,9 @@ export class IntegrationsService {
           await persistCursor(
             `Counted ${settings.humandTotalEmployees || batch.users.length} Humand employees. Migrating ${cycleEmployees}…`,
           );
+          if (halted) {
+            break;
+          }
           usersFetched += batch.users.length;
           const pageResult = await this.importHumandEmployeePage(
             organizationId,
@@ -617,6 +619,9 @@ export class IntegrationsService {
           await persistCursor(
             `Migrating employees ${cycleEmployees} of ${settings.humandTotalEmployees || '…'} (${pageResult.created} new, ${pageResult.updated} updated, ${pageResult.unchanged} unchanged).`,
           );
+          if (halted) {
+            break;
+          }
           const employeesDone =
             batch.users.length === 0 || employeesPage * pageSize >= batch.count || batch.users.length < pageSize;
           if (employeesDone) {
@@ -1093,7 +1098,6 @@ export class IntegrationsService {
         trDoneAccounts: String(startedDone.accounts + accountsUpserted),
         [activeTrJob.runningKey]: still ? 'true' : 'false',
         [activeTrJob.lockKey]: lock && still ? nextSyncLockUntil() : '',
-        [activeTrJob.cancelKey]: 'false',
         [`trCursorAfterId_${cursor.step}`]: cursor.afterId,
         trSyncRunning: anyJobRunning(
           { ...fresh, [activeTrJob.runningKey]: still ? 'true' : 'false' },
@@ -1214,6 +1218,18 @@ export class IntegrationsService {
         const onVercel = Boolean(process.env.VERCEL);
         let stepsThisRun = 0;
         while (withinBudget()) {
+          const live = this.asStringMap(
+            (
+              await this.prisma.organizationIntegration.findUnique({
+                where: { id: row.id },
+                select: { settings: true },
+              })
+            )?.settings,
+          );
+          if (jobFlagOn(live, activeTrJob.cancelKey)) {
+            halted = true;
+            break;
+          }
           const step: TargetRecruitSyncStep = cursor.step;
           if (!cursor.afterId) {
             const meta = TR_SYNC_STEP_META[step];

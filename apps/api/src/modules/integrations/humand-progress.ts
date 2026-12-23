@@ -31,9 +31,6 @@ function stepStatus(args: {
   if (args.key === 'employees' && args.current === 'timeoff') {
     return 'done';
   }
-  if (args.running && args.current === args.key) {
-    return 'running';
-  }
   return 'pending';
 }
 

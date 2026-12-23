@@ -220,7 +220,7 @@ function TargetRecruitProgress({
             <div className="flex items-baseline justify-between gap-3 text-[13px]">
               <span className="text-fg">
                 {step.label}
-                {step.sobject ? (
+                {step.sobject && !step.label.toLowerCase().includes(step.sobject.toLowerCase()) ? (
                   <span className="ml-2 text-[12px] text-fg-muted">{step.sobject}</span>
                 ) : null}
               </span>

@@ -377,7 +377,6 @@ export function buildTargetRecruitStepProgress(input: {
   skipped: Array<{ reason: string }>;
 }): TargetRecruitSyncStepProgress[] {
   const included = parseTargetRecruitSteps(input.settings.trSyncSteps);
-  const currentIndex = included.indexOf(input.currentStep);
   return TARGET_RECRUIT_SYNC_STEPS.map((key) => {
     const meta = TR_SYNC_STEP_META[key];
     const includedIndex = included.indexOf(key);
@@ -396,14 +395,8 @@ export function buildTargetRecruitStepProgress(input: {
       status = 'running';
     } else if (includedIndex < 0) {
       status = 'pending';
-    } else if (
-      input.settings[TR_SYNC_STEP_META[key].completedKey] ||
-      input.cycleDone ||
-      (currentIndex >= 0 && includedIndex < currentIndex)
-    ) {
+    } else if (input.settings[TR_SYNC_STEP_META[key].completedKey] || input.cycleDone) {
       status = 'done';
-    } else if (key === input.currentStep) {
-      status = 'running';
     }
     const stepError = input.skipped.find((item) => item.reason.toLowerCase().includes(key.slice(0, 4)));
     if (status === 'running' && input.skipped.length > 0 && !input.cycleDone) {

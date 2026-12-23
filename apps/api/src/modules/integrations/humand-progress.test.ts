@@ -6,6 +6,7 @@ describe('buildHumandSteps', () => {
     const steps = buildHumandSteps(
       {
         humandCursorStep: 'employees',
+        humandEmployeesRunning: 'true',
         humandCycleEmployees: '40',
         humandTotalEmployees: '288',
         humandCycleTimeOff: '0',

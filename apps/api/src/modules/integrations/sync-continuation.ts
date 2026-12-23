@@ -37,17 +37,18 @@ export async function waitUntilOrVoid(work: () => Promise<unknown>): Promise<boo
   }
   if (isServerlessInvocation()) {
     void run();
-    return true;
+    return false;
   }
   void run();
   return false;
 }
 
-export function kickCronPath(path: `/api/v1/cron/${string}`): void {
+/** Register a follow-up cron invoke without awaiting it (avoids deadlocking the same isolate). */
+export async function kickCronPath(path: `/api/v1/cron/${string}`): Promise<boolean> {
   const secret = loadEnv().CRON_SECRET.trim();
   const base = publicApiOrigin();
   if (!base.startsWith('http')) {
-    return;
+    return false;
   }
   const headers: Record<string, string> = {
     accept: 'application/json',
@@ -56,5 +57,23 @@ export function kickCronPath(path: `/api/v1/cron/${string}`): void {
   if (secret) {
     headers.Authorization = `Bearer ${secret}`;
   }
-  void fetch(`${base}${path}`, { method: 'POST', headers, keepalive: true }).catch(() => undefined);
+  const url = `${base}${path}`;
+  return waitUntilOrVoid(() => fetch(url, { method: 'POST', headers, keepalive: true }).then(() => undefined));
+}
+
+/**
+ * Manual Run must not do the import on the Settings request (Vercel ends that isolate).
+ * On Vercel, kick the job cron so it gets its own waitUntil + 60s budget.
+ * Locally, keep running in this Node process.
+ */
+export async function continueJobAfterEnqueue(
+  cronPath: `/api/v1/cron/${string}`,
+  work: () => Promise<unknown>,
+  serverless = isServerlessInvocation(),
+): Promise<void> {
+  if (serverless) {
+    await kickCronPath(cronPath);
+    return;
+  }
+  await waitUntilOrVoid(work);
 }

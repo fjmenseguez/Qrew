@@ -62,10 +62,10 @@ import {
   type TrJobName,
 } from './integration-jobs.js';
 import {
+  continueJobAfterEnqueue,
   kickCronPath,
   nextSyncLockUntil,
   syncLockHeld,
-  waitUntilOrVoid,
 } from './sync-continuation.js';
 import { migrationSkipCsv, type MigrationSkipItem } from './migration-skip-report.js';
 import {
@@ -469,7 +469,7 @@ export class IntegrationsService {
         data: { settings },
       });
       for (const job of jobsToQueue) {
-        this.continueHumandInBackground(organizationId, actorUserId, job.humandJob);
+        await this.continueHumandInBackground(organizationId, actorUserId, job.humandJob);
       }
       return this.progressHumand(organizationId);
     }
@@ -737,7 +737,7 @@ export class IntegrationsService {
       await this.persistMigrationIssues(organizationId, actor, 'humand', cursorStep, skipped, settings);
       await persistCursor(lastSyncMessage, timedOut && !halted, !timedOut && !halted, false);
       if (timedOut && !halted) {
-        kickCronPath(thisJob.cronPath);
+        await kickCronPath(thisJob.cronPath);
       }
     } catch (error) {
       const message = error instanceof Error ? error.message : 'Humand sync failed.';
@@ -1036,7 +1036,7 @@ export class IntegrationsService {
         data: { settings: { ...settings, instanceUrl } },
       });
       for (const job of jobsToQueue) {
-        this.continueTargetRecruitInBackground(organizationId, actorUserId, job.trStep);
+        await this.continueTargetRecruitInBackground(organizationId, actorUserId, job.trStep);
       }
       return this.progressTargetRecruit(organizationId);
     }
@@ -1406,7 +1406,7 @@ export class IntegrationsService {
 
       await persistProgress(lastSyncMessage, !halted && !cursor.cycleDone, false);
       if (timedOut && !halted && !cursor.cycleDone) {
-        kickCronPath(activeTrJob.cronPath);
+        await kickCronPath(activeTrJob.cronPath);
       }
     } catch (error) {
       const message = redactSecret(
@@ -3279,22 +3279,24 @@ export class IntegrationsService {
     return user.id;
   }
 
-  private continueHumandInBackground(
+  private async continueHumandInBackground(
     organizationId: string,
     actorUserId: string | null,
     job?: HumandJobName,
   ) {
-    void waitUntilOrVoid(() =>
+    const cronPath = job ? jobForHumand(job).cronPath : '/api/v1/cron/humand-sync';
+    await continueJobAfterEnqueue(cronPath, () =>
       this.syncHumand(organizationId, actorUserId, { scheduled: true, job }),
     );
   }
 
-  private continueTargetRecruitInBackground(
+  private async continueTargetRecruitInBackground(
     organizationId: string,
     actorUserId: string | null,
     step?: TrJobName,
   ) {
-    void waitUntilOrVoid(() =>
+    const cronPath = step ? jobForTrStep(step).cronPath : '/api/v1/cron/target-recruit-sync';
+    await continueJobAfterEnqueue(cronPath, () =>
       this.runTargetRecruitSync(organizationId, actorUserId, {
         steps: step ? [step] : undefined,
         job: step,

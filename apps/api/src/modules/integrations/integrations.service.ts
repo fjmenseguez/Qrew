@@ -3,6 +3,7 @@ import { loadEnv } from '@qrew/config';
 import {
   DEFAULT_SUBMISSION_STAGES,
   INTEGRATION_PROVIDERS,
+  ROLE_KEYS,
   type HumandSyncResult,
   type IntegrationProviderKey,
   type IntegrationRecord,
@@ -25,6 +26,27 @@ import { SecretBox } from '../storage/secret-box.js';
 import { TimesheetService } from '../timesheets/timesheet.service.js';
 import { ErrorLogService } from '../error-log/error-log.service.js';
 import { HumandClient, normalizeHumandBaseUrl } from './humand-client.js';
+import {
+  HUMAND_IMPORT_CONCURRENCY,
+  classifyHumandEmployee,
+  findExistingHumandTalent,
+  indexHumandTalent,
+  runPool,
+  type HumandExistingTalent,
+} from './humand-import.js';
+import {
+  TR_IMPORT_CONCURRENCY,
+  classifyTrRecord,
+  indexByExternalId,
+  lastCompletedSalesforceId,
+  trAccountExpected,
+  trAllocationExpected,
+  trCandidateExpected,
+  trDeliveryExpected,
+  trHourExpected,
+  trJobExpected,
+  trMatches,
+} from './target-recruit-import.js';
 import { buildHumandProgress } from './humand-progress.js';
 import {
   anyJobRunning,
@@ -91,18 +113,15 @@ import {
   mapDeliveryJobRecords,
   mapJobRecords,
   isSameArtDay,
+  isSalesforceId,
+  isUniqueConstraintError,
   nextTargetRecruitCursor,
   markStepCountedComplete,
   numberSetting,
   parseTargetRecruitCursor,
   parseTargetRecruitSteps,
   TR_SYNC_STEP_META,
-  upsertTargetRecruitAccount,
-  upsertTargetRecruitCandidate,
-  upsertTargetRecruitAllocationRow,
-  upsertTargetRecruitDeliveryProject,
-  upsertTargetRecruitHourRow,
-  upsertTargetRecruitJob,
+  weekBoundsUtc,
   type TargetRecruitSyncStep,
 } from './target-recruit-sync.js';
 
@@ -110,6 +129,18 @@ const PROVIDERS = Object.values(INTEGRATION_PROVIDERS);
 
 function isProvider(value: string): value is IntegrationProviderKey {
   return (PROVIDERS as string[]).includes(value);
+}
+
+function salesforceIdOf(row: unknown): string {
+  if (!row || typeof row !== 'object') {
+    return '';
+  }
+  const id = (row as { Id?: unknown }).Id;
+  return typeof id === 'string' && isSalesforceId(id) ? id : '';
+}
+
+function salesforceIdsFromRecords(records: unknown[]): string[] {
+  return records.map(salesforceIdOf).filter(Boolean);
 }
 
 function formatSyncSkipHint(
@@ -371,10 +402,10 @@ export class IntegrationsService {
     if (!apiKey) {
       return { ...empty, message: 'Save a Humand API key first.' };
     }
-    const client = new HumandClient(normalizeHumandBaseUrl(settings.baseUrl), apiKey);
+    const client = new HumandClient(normalizeHumandBaseUrl(settings.baseUrl), apiKey, fetch, 20_000);
     const deadline = invocationDeadlineMs();
     const onVercel = isServerlessInvocation();
-    const pageSize = 50;
+    const pageSize = 200;
     const search = options.search?.trim() || '';
     const oneOff = Boolean(search);
     const activeJob = options.job ?? null;
@@ -568,30 +599,24 @@ export class IntegrationsService {
             `Counted ${settings.humandTotalEmployees || batch.users.length} Humand employees. Migrating ${cycleEmployees}…`,
           );
           usersFetched += batch.users.length;
-          for (const raw of batch.users) {
-            if (usersUpserted > 0 && !withinBudget()) {
-              timedOut = true;
-              break;
-            }
-            const draft = mapHumandUser(raw);
-            if (!draft) {
-              const rawRecord = raw && typeof raw === 'object' ? (raw as Record<string, unknown>) : {};
-              skipped.push({
-                email: typeof rawRecord.email === 'string' ? rawRecord.email : '',
-                reason: `Could not map Humand user ${rawRecord.id ?? 'unknown'} (missing work email).`,
-              });
-              continue;
-            }
-            await this.upsertHumandTalent(organizationId, actor, draft, calendars, settings);
-            usersUpserted += 1;
-            cycleEmployees += 1;
-            syncedEmails.push(draft.employeeInternalId ?? draft.email);
-            if (onVercel || usersUpserted % 2 === 0) {
-              await persistCursor(
-                `Migrating employees ${cycleEmployees} of ${settings.humandTotalEmployees || '…'}.`,
-              );
-            }
+          const pageResult = await this.importHumandEmployeePage(
+            organizationId,
+            actor,
+            batch.users,
+            calendars,
+            settings,
+            skipped,
+            withinBudget,
+          );
+          usersUpserted += pageResult.written;
+          cycleEmployees += pageResult.processed;
+          syncedEmails.push(...pageResult.syncedIds);
+          if (pageResult.timedOut) {
+            timedOut = true;
           }
+          await persistCursor(
+            `Migrating employees ${cycleEmployees} of ${settings.humandTotalEmployees || '…'} (${pageResult.created} new, ${pageResult.updated} updated, ${pageResult.unchanged} unchanged).`,
+          );
           const employeesDone =
             batch.users.length === 0 || employeesPage * pageSize >= batch.count || batch.users.length < pageSize;
           if (employeesDone) {
@@ -1216,74 +1241,21 @@ export class IntegrationsService {
               fetched = jobs.fetched;
               timedOut = timedOut || jobs.timedOut;
               lastId = lastSalesforceId(jobs.records) || lastId;
-              const recruitingJobs = mapJobRecords(jobs.records);
-              const deliveryJobs = mapDeliveryJobRecords(jobs.records);
-              if (jobs.records.length > 0 && deliveryJobs.length === 0) {
-                skipped.push({
-                  externalId: lastId || 'AVTRRT__Job__c',
-                  reason: `Salesforce returned ${jobs.records.length} job(s) but none mapped (missing Id or Name/title).`,
-                });
-              }
-              const byExternal = new Map<
-                string,
-                { recruiting?: (typeof recruitingJobs)[number]; delivery?: (typeof deliveryJobs)[number] }
-              >();
-              for (const draft of recruitingJobs) {
-                byExternal.set(draft.externalId, { ...(byExternal.get(draft.externalId) ?? {}), recruiting: draft });
-              }
-              for (const draft of deliveryJobs) {
-                byExternal.set(draft.externalId, { ...(byExternal.get(draft.externalId) ?? {}), delivery: draft });
-              }
-              for (const [externalId, pair] of byExternal) {
-                if (!withinBudget()) {
-                  timedOut = true;
-                  lastId = externalId;
-                  break;
-                }
-                const accountExternalId =
-                  pair.recruiting?.accountExternalId ?? pair.delivery?.accountExternalId ?? null;
-                const accountId = accountExternalId ? accountIds.get(accountExternalId) ?? null : null;
-                const outcomes = await Promise.allSettled([
-                  pair.recruiting
-                    ? upsertTargetRecruitJob(
-                        this.prisma as never,
-                        organizationId,
-                        actor,
-                        pair.recruiting,
-                        accountId,
-                      ).then((saved) => {
-                        jobIds.set(pair.recruiting!.externalId, saved.id);
-                      })
-                    : Promise.resolve(),
-                  pair.delivery
-                    ? upsertTargetRecruitDeliveryProject(
-                        this.prisma as never,
-                        organizationId,
-                        actor,
-                        pair.delivery,
-                        accountId,
-                      ).then((id) => {
-                        projectIds.set(pair.delivery!.externalId, id);
-                        jobsUpserted += 1;
-                      })
-                    : Promise.resolve(),
-                ]);
-                for (const outcome of outcomes) {
-                  if (outcome.status === 'rejected') {
-                    skipped.push({
-                      externalId,
-                      reason: redactSecret(
-                        outcome.reason instanceof Error ? outcome.reason.message : 'Job upsert failed.',
-                        apiKey,
-                      ),
-                    });
-                  }
-                }
-                if (pair.delivery) {
-                  jobsFetched += 1;
-                }
-                lastId = externalId;
-              }
+              const page = await this.importTrJobsPage(
+                organizationId,
+                actor,
+                jobs.records,
+                accountIds,
+                jobIds,
+                projectIds,
+                skipped,
+                apiKey,
+                withinBudget,
+              );
+              jobsFetched += page.fetched;
+              jobsUpserted += page.upserted;
+              timedOut = timedOut || page.timedOut;
+              lastId = page.lastId || lastId;
             } else if (step === 'applicants') {
               await loadExternalIndex('jobs');
               const page = await fetchApplicants(
@@ -1296,74 +1268,18 @@ export class IntegrationsService {
               fetched = page.fetched;
               timedOut = timedOut || page.timedOut;
               lastId = lastSalesforceId(page.records) || lastId;
-              const firstStage = DEFAULT_SUBMISSION_STAGES[0]?.key ?? 'SOURCED';
-              const pipeline = await this.prisma.submissionPipelineStage.findMany({
-                where: { organizationId },
-                select: { key: true },
-              });
-              const stageKeys = new Set(pipeline.map((item) => item.key));
-              for (const raw of page.records) {
-                const draft = mapTargetRecruitApplicant(raw);
-                if (!draft) {
-                  skipped.push({
-                    externalId: lastSalesforceId([raw]) || 'applicant',
-                    reason: describeMissingTalentEmail(raw).replace(/^Placement /, 'Applicant '),
-                  });
-                  continue;
-                }
-                if (!withinBudget()) {
-                  timedOut = true;
-                  lastId = draft.externalId;
-                  break;
-                }
-                candidatesFetched += 1;
-                lastId = draft.externalId;
-                const upserted = await upsertTargetRecruitCandidate(
-                  this.prisma as never,
-                  organizationId,
-                  actor,
-                  draft.candidate,
-                );
-                if (upserted === 'skipped-employee') {
-                  continue;
-                }
-                const candidate = await this.prisma.candidate.findFirst({
-                  where: { organizationId, email: draft.candidate.email, deletedAt: null },
-                  select: { id: true },
-                });
-                const jobId = draft.jobExternalId ? jobIds.get(draft.jobExternalId) ?? null : null;
-                if (!candidate) {
-                  skipped.push({
-                    email: draft.candidate.email,
-                    externalId: draft.externalId,
-                    reason: 'Could not upsert recruiting candidate.',
-                  });
-                  continue;
-                }
-                if (!jobId) {
-                  candidatesUpserted += 1;
-                  continue;
-                }
-                const stageKey = stageKeys.has(draft.stageKey) ? draft.stageKey : firstStage;
-                const existing = await this.prisma.submission.findFirst({
-                  where: { organizationId, candidateId: candidate.id, jobId, deletedAt: null },
-                  select: { id: true },
-                });
-                if (!existing) {
-                  await this.prisma.submission.create({
-                    data: {
-                      id: newId(),
-                      organizationId,
-                      candidateId: candidate.id,
-                      jobId,
-                      stageKey,
-                      createdBy: actor,
-                      updatedBy: actor,
-                    },
-                  });
-                }
-                candidatesUpserted += 1;
-              }
+              const imported = await this.importTrApplicantsPage(
+                organizationId,
+                actor,
+                page.records,
+                jobIds,
+                skipped,
+                withinBudget,
+              );
+              candidatesFetched += imported.fetched;
+              candidatesUpserted += imported.upserted;
+              timedOut = timedOut || imported.timedOut;
+              lastId = imported.lastId || lastId;
             } else if (step === 'allocations') {
               await loadExternalIndex('projects');
               const emails = await loadTalentIndex();
@@ -1377,61 +1293,20 @@ export class IntegrationsService {
               fetched = reports.fetched;
               timedOut = timedOut || reports.timedOut;
               lastId = lastSalesforceId(reports.records) || lastId;
-              for (const raw of reports.records) {
-                const draft = mapTargetRecruitAllocation(raw);
-                if (!draft) {
-                  continue;
-                }
-                if (!withinBudget()) {
-                  timedOut = true;
-                  lastId = draft.externalId;
-                  break;
-                }
-                allocationsFetched += 1;
-                lastId = draft.externalId;
-                if (!draft.talentEmail) {
-                  skipped.push({
-                    externalId: draft.externalId,
-                    reason: describeMissingTalentEmail(raw),
-                  });
-                  continue;
-                }
-                const talentProfileId = await this.ensureTalentFromSalesforcePlacement(
-                  organizationId,
-                  actor,
-                  draft,
-                  emails,
-                );
-                if (!talentProfileId) {
-                  skipped.push({
-                    email: draft.talentEmail,
-                    externalId: draft.externalId,
-                    reason: 'Could not create a talent profile for this placement email.',
-                  });
-                  continue;
-                }
-                const projectId = draft.jobExternalId ? projectIds.get(draft.jobExternalId) ?? null : null;
-                try {
-                  await upsertTargetRecruitAllocationRow(
-                    this.prisma as never,
-                    organizationId,
-                    actor,
-                    draft,
-                    talentProfileId,
-                    projectId,
-                  );
-                  allocationsUpserted += 1;
-                } catch (error) {
-                  skipped.push({
-                    email: draft.talentEmail,
-                    externalId: draft.externalId,
-                    reason: redactSecret(
-                      error instanceof Error ? error.message : 'Allocation upsert failed.',
-                      apiKey,
-                    ),
-                  });
-                }
-              }
+              const imported = await this.importTrAllocationsPage(
+                organizationId,
+                actor,
+                reports.records,
+                emails,
+                projectIds,
+                skipped,
+                apiKey,
+                withinBudget,
+              );
+              allocationsFetched += imported.fetched;
+              allocationsUpserted += imported.upserted;
+              timedOut = timedOut || imported.timedOut;
+              lastId = imported.lastId || lastId;
             } else if (step === 'hours') {
               await loadExternalIndex('projects');
               const emails = await loadTalentIndex();
@@ -1445,77 +1320,35 @@ export class IntegrationsService {
               fetched = hours.fetched;
               timedOut = timedOut || hours.timedOut;
               lastId = lastSalesforceId(hours.records) || lastId;
-              for (const raw of hours.records) {
-                const draft = mapTargetRecruitHour(raw);
-                if (!draft) {
-                  continue;
-                }
-                if (!withinBudget()) {
-                  timedOut = true;
-                  lastId = draft.externalId;
-                  break;
-                }
-                hoursFetched += 1;
-                lastId = draft.externalId;
-                if (!draft.talentEmail) {
-                  skipped.push({
-                    externalId: draft.externalId,
-                    reason: describeMissingTalentEmail(raw).replace(/^Placement /, 'Timesheet '),
-                  });
-                  continue;
-                }
-                const talentProfileId = await this.ensureTalentFromSalesforcePlacement(
-                  organizationId,
-                  actor,
-                  {
-                    talentEmail: draft.talentEmail,
-                    talentFirstName: null,
-                    talentLastName: null,
-                    externalId: draft.externalId,
-                  },
-                  emails,
-                );
-                if (!talentProfileId) {
-                  skipped.push({
-                    email: draft.talentEmail,
-                    externalId: draft.externalId,
-                    reason: 'Could not create a talent profile for this timesheet email.',
-                  });
-                  continue;
-                }
-                const projectId = draft.jobExternalId ? projectIds.get(draft.jobExternalId) ?? null : null;
-                await upsertTargetRecruitHourRow(
-                  this.prisma as never,
-                  organizationId,
-                  actor,
-                  draft,
-                  talentProfileId,
-                  projectId,
-                );
-                hoursUpserted += 1;
-              }
+              const imported = await this.importTrHoursPage(
+                organizationId,
+                actor,
+                hours.records,
+                emails,
+                projectIds,
+                skipped,
+                withinBudget,
+              );
+              hoursFetched += imported.fetched;
+              hoursUpserted += imported.upserted;
+              timedOut = timedOut || imported.timedOut;
+              lastId = imported.lastId || lastId;
             } else {
               const accounts = await fetchAccounts(client, summary, deadline, cursor.afterId);
               fetched = accounts.fetched;
               timedOut = timedOut || accounts.timedOut;
               lastId = lastSalesforceId(accounts.records) || lastId;
-              for (const draft of mapAccountRecords(accounts.records)) {
-                if (!withinBudget()) {
-                  timedOut = true;
-                  lastId = draft.externalId;
-                  break;
-                }
-                const id = await upsertTargetRecruitAccount(
-                  this.prisma as never,
-                  organizationId,
-                  actor,
-                  draft,
-                );
-                accountIds.set(draft.externalId, id);
-                accountsFetched += 1;
-                accountsUpserted += 1;
-                lastId = draft.externalId;
-              }
+              const imported = await this.importTrAccountsPage(
+                organizationId,
+                actor,
+                accounts.records,
+                accountIds,
+                withinBudget,
+              );
+              accountsFetched += imported.fetched;
+              accountsUpserted += imported.upserted;
+              timedOut = timedOut || imported.timedOut;
+              lastId = imported.lastId || lastId;
             }
           } catch (error) {
             const labels: Record<TargetRecruitSyncStep, [string, string]> = {
@@ -1904,73 +1737,333 @@ export class IntegrationsService {
     }
   }
 
-  private async upsertHumandTalent(
+  private async importHumandEmployeePage(
     organizationId: string,
     actorUserId: string | null,
-    draft: HumandTalentDraft,
+    rawUsers: unknown[],
     calendars: Array<{ id: string; name: string; countries: string[] }>,
-    settings?: Record<string, string>,
-  ) {
-    const holidayCalendarId = matchHolidayCalendarId(draft.holidayCalendarHint, draft.country, calendars);
-    const hireDate = draft.hireDate ? new Date(`${draft.hireDate}T00:00:00.000Z`) : null;
-    const existing = await this.prisma.talentProfile.findFirst({
-      where: {
-        organizationId,
-        OR: [
-          { email: draft.email },
-          { personalEmail: draft.email },
-          ...(draft.personalEmail
-            ? [{ email: draft.personalEmail }, { personalEmail: draft.personalEmail }]
-            : []),
-        ],
-      },
-      select: { id: true, userId: true },
-    });
-    const userId = existing?.userId
-      ? existing.userId
-      : await this.ensureHumandLoginUser(organizationId, actorUserId, draft);
-    const directory = {
-      firstName: draft.firstName,
-      lastName: draft.lastName,
-      country: draft.country,
-      location: draft.location,
-      timezone: draft.timezone,
-      department: draft.department,
-      ...(draft.jobTitle ? { jobTitle: draft.jobTitle } : {}),
-      ...(draft.seniority ? { seniority: draft.seniority } : {}),
-      employmentType: draft.employmentType,
-      status: draft.status,
-      ...(hireDate ? { hireDate } : {}),
-      ...(holidayCalendarId ? { holidayCalendarId } : {}),
-      ...(draft.salaryAmount !== null
-        ? { salaryAmount: draft.salaryAmount, salaryPeriod: draft.salaryPeriod }
-        : {}),
-      ...(draft.currency ? { currency: draft.currency.slice(0, 6).toUpperCase() } : {}),
-      personalEmail: draft.personalEmail,
-      ...(draft.status === 'ACTIVE' ? { deletedAt: null } : {}),
-      ...(userId && !existing?.userId ? { userId } : {}),
-      updatedBy: actorUserId,
-    };
-    if (existing) {
-      await this.prisma.talentProfile.update({
-        where: { id: existing.id },
-        data: directory,
-      });
-    } else {
-      await this.prisma.talentProfile.create({
-        data: {
-          id: newId(),
-          organizationId,
-          email: draft.email,
-          createdBy: actorUserId,
-          ...(userId ? { userId } : {}),
-          ...directory,
-        },
-      });
-    }
-    if (settings) {
+    settings: Record<string, string>,
+    skipped: HumandSyncResult['skipped'],
+    withinBudget: () => boolean,
+  ): Promise<{
+    processed: number;
+    written: number;
+    created: number;
+    updated: number;
+    unchanged: number;
+    timedOut: boolean;
+    syncedIds: string[];
+  }> {
+    const drafts: HumandTalentDraft[] = [];
+    for (const raw of rawUsers) {
+      const draft = mapHumandUser(raw);
+      if (!draft) {
+        const rawRecord = raw && typeof raw === 'object' ? (raw as Record<string, unknown>) : {};
+        skipped.push({
+          email: typeof rawRecord.email === 'string' ? rawRecord.email : '',
+          reason: `Could not map Humand user ${rawRecord.id ?? 'unknown'} (missing work email).`,
+        });
+        continue;
+      }
+      drafts.push(draft);
       this.rememberHumandReportsTo(settings, draft);
     }
+    const emails = [
+      ...new Set(drafts.flatMap((draft) => [draft.email, draft.personalEmail].filter(Boolean) as string[])),
+    ];
+    const existingRows =
+      emails.length === 0
+        ? []
+        : await this.prisma.talentProfile.findMany({
+            where: {
+              organizationId,
+              OR: [{ email: { in: emails } }, { personalEmail: { in: emails } }],
+            },
+            select: {
+              id: true,
+              userId: true,
+              email: true,
+              personalEmail: true,
+              firstName: true,
+              lastName: true,
+              country: true,
+              location: true,
+              timezone: true,
+              department: true,
+              jobTitle: true,
+              seniority: true,
+              employmentType: true,
+              status: true,
+              hireDate: true,
+              holidayCalendarId: true,
+              salaryAmount: true,
+              salaryPeriod: true,
+              currency: true,
+              deletedAt: true,
+            },
+          });
+    const index = indexHumandTalent(existingRows as HumandExistingTalent[]);
+    const creates: HumandTalentDraft[] = [];
+    const updates: Array<{ draft: HumandTalentDraft; existing: HumandExistingTalent }> = [];
+    let unchanged = 0;
+    for (const draft of drafts) {
+      const existing = findExistingHumandTalent(index, draft);
+      const holidayCalendarId = matchHolidayCalendarId(draft.holidayCalendarHint, draft.country, calendars);
+      const action = classifyHumandEmployee(existing, draft, holidayCalendarId);
+      if (action === 'create') {
+        creates.push(draft);
+      } else if (action === 'update' && existing) {
+        updates.push({ draft, existing });
+      } else {
+        unchanged += 1;
+      }
+    }
+    const needLogin = [
+      ...creates,
+      ...updates.filter((item) => !item.existing.userId).map((item) => item.draft),
+    ];
+    const userIds = await this.ensureHumandLoginUsersBatch(organizationId, actorUserId, needLogin);
+    let timedOut = false;
+    let created = 0;
+    let updated = 0;
+    const write = async (work: () => Promise<void>) => {
+      if (!withinBudget()) {
+        timedOut = true;
+        return;
+      }
+      await work();
+    };
+    await runPool(creates, HUMAND_IMPORT_CONCURRENCY, async (draft) => {
+      await write(async () => {
+        const holidayCalendarId = matchHolidayCalendarId(draft.holidayCalendarHint, draft.country, calendars);
+        const hireDate = draft.hireDate ? new Date(`${draft.hireDate}T00:00:00.000Z`) : null;
+        const userId = userIds.get(draft.email) ?? null;
+        await this.prisma.talentProfile.create({
+          data: {
+            id: newId(),
+            organizationId,
+            email: draft.email,
+            createdBy: actorUserId,
+            updatedBy: actorUserId,
+            firstName: draft.firstName,
+            lastName: draft.lastName,
+            country: draft.country,
+            location: draft.location,
+            timezone: draft.timezone,
+            department: draft.department,
+            ...(draft.jobTitle ? { jobTitle: draft.jobTitle } : {}),
+            ...(draft.seniority ? { seniority: draft.seniority } : {}),
+            employmentType: draft.employmentType,
+            status: draft.status,
+            ...(hireDate ? { hireDate } : {}),
+            ...(holidayCalendarId ? { holidayCalendarId } : {}),
+            ...(draft.salaryAmount !== null
+              ? { salaryAmount: draft.salaryAmount, salaryPeriod: draft.salaryPeriod }
+              : {}),
+            ...(draft.currency ? { currency: draft.currency.slice(0, 6).toUpperCase() } : {}),
+            personalEmail: draft.personalEmail,
+            ...(userId ? { userId } : {}),
+          },
+        });
+        created += 1;
+      });
+    });
+    await runPool(updates, HUMAND_IMPORT_CONCURRENCY, async ({ draft, existing }) => {
+      await write(async () => {
+        const holidayCalendarId = matchHolidayCalendarId(draft.holidayCalendarHint, draft.country, calendars);
+        const hireDate = draft.hireDate ? new Date(`${draft.hireDate}T00:00:00.000Z`) : null;
+        const userId = existing.userId ?? userIds.get(draft.email) ?? null;
+        await this.prisma.talentProfile.update({
+          where: { id: existing.id },
+          data: {
+            firstName: draft.firstName,
+            lastName: draft.lastName,
+            country: draft.country,
+            location: draft.location,
+            timezone: draft.timezone,
+            department: draft.department,
+            ...(draft.jobTitle ? { jobTitle: draft.jobTitle } : {}),
+            ...(draft.seniority ? { seniority: draft.seniority } : {}),
+            employmentType: draft.employmentType,
+            status: draft.status,
+            ...(hireDate ? { hireDate } : {}),
+            ...(holidayCalendarId ? { holidayCalendarId } : {}),
+            ...(draft.salaryAmount !== null
+              ? { salaryAmount: draft.salaryAmount, salaryPeriod: draft.salaryPeriod }
+              : {}),
+            ...(draft.currency ? { currency: draft.currency.slice(0, 6).toUpperCase() } : {}),
+            personalEmail: draft.personalEmail,
+            ...(draft.status === 'ACTIVE' ? { deletedAt: null } : {}),
+            ...(userId && !existing.userId ? { userId } : {}),
+            updatedBy: actorUserId,
+          },
+        });
+        updated += 1;
+      });
+    });
+    return {
+      processed: drafts.length,
+      written: created + updated,
+      created,
+      updated,
+      unchanged,
+      timedOut,
+      syncedIds: drafts.map((draft) => draft.employeeInternalId ?? draft.email),
+    };
+  }
+
+  private async ensureHumandLoginUsersBatch(
+    organizationId: string,
+    actorUserId: string | null,
+    drafts: HumandTalentDraft[],
+  ): Promise<Map<string, string>> {
+    const ids = new Map<string, string>();
+    if (drafts.length === 0) {
+      return ids;
+    }
+    const unique = new Map<string, HumandTalentDraft>();
+    for (const draft of drafts) {
+      unique.set(draft.email, draft);
+    }
+    const emails = [...unique.keys()];
+    const existingUsers = await this.prisma.user.findMany({
+      where: { email: { in: emails } },
+      select: { id: true, email: true, name: true, status: true },
+    });
+    const userByEmail = new Map(existingUsers.map((row) => [row.email, row]));
+    const missingUsers = emails.filter((email) => !userByEmail.has(email));
+    if (missingUsers.length > 0) {
+      await this.prisma.user.createMany({
+        data: missingUsers.map((email) => {
+          const draft = unique.get(email)!;
+          return {
+            id: newId(),
+            email,
+            name: `${draft.firstName} ${draft.lastName}`.trim() || email,
+            status: 'ACTIVE' as const,
+          };
+        }),
+        skipDuplicates: true,
+      });
+      const created = await this.prisma.user.findMany({
+        where: { email: { in: missingUsers } },
+        select: { id: true, email: true, name: true, status: true },
+      });
+      for (const row of created) {
+        userByEmail.set(row.email, row);
+      }
+    }
+    const nameUpdates = [...unique.values()].filter((draft) => {
+      const user = userByEmail.get(draft.email);
+      const name = `${draft.firstName} ${draft.lastName}`.trim() || draft.email;
+      return (
+        user &&
+        user.status !== 'SUSPENDED' &&
+        user.status !== 'DEACTIVATED' &&
+        user.name !== name
+      );
+    });
+    await runPool(nameUpdates, HUMAND_IMPORT_CONCURRENCY, async (draft) => {
+      const user = userByEmail.get(draft.email);
+      if (!user) {
+        return;
+      }
+      const name = `${draft.firstName} ${draft.lastName}`.trim() || draft.email;
+      await this.prisma.user.update({ where: { id: user.id }, data: { name } });
+    });
+    const activeUsers = [...userByEmail.values()].filter(
+      (row) => row.status !== 'SUSPENDED' && row.status !== 'DEACTIVATED',
+    );
+    const userIds = activeUsers.map((row) => row.id);
+    const memberships =
+      userIds.length === 0
+        ? []
+        : await this.prisma.membership.findMany({
+            where: { organizationId, userId: { in: userIds } },
+            include: { roles: { include: { role: { select: { key: true } } } } },
+          });
+    const membershipByUser = new Map(memberships.map((row) => [row.userId, row]));
+    const missingMemberships = activeUsers.filter((user) => !membershipByUser.has(user.id));
+    if (missingMemberships.length > 0) {
+      await this.prisma.membership.createMany({
+        data: missingMemberships.map((user) => {
+          const draft = unique.get(user.email);
+          return {
+            id: newId(),
+            organizationId,
+            userId: user.id,
+            status: membershipStatusFromHumand(draft?.status ?? 'ACTIVE'),
+            createdBy: actorUserId,
+            updatedBy: actorUserId,
+          };
+        }),
+        skipDuplicates: true,
+      });
+      const createdMemberships = await this.prisma.membership.findMany({
+        where: { organizationId, userId: { in: missingMemberships.map((row) => row.id) } },
+        include: { roles: { include: { role: { select: { key: true } } } } },
+      });
+      for (const row of createdMemberships) {
+        membershipByUser.set(row.userId, row);
+      }
+    }
+    const statusUpdates = activeUsers.filter((user) => {
+      const draft = unique.get(user.email);
+      const membership = membershipByUser.get(user.id);
+      if (!draft || !membership) {
+        return false;
+      }
+      return membership.status !== membershipStatusFromHumand(draft.status);
+    });
+    await runPool(statusUpdates, HUMAND_IMPORT_CONCURRENCY, async (user) => {
+      const draft = unique.get(user.email);
+      const membership = membershipByUser.get(user.id);
+      if (!draft || !membership) {
+        return;
+      }
+      const membershipStatus = membershipStatusFromHumand(draft.status);
+      await this.prisma.membership.update({
+        where: { id: membership.id },
+        data: { status: membershipStatus, updatedBy: actorUserId },
+      });
+      if (membershipStatus === 'DISABLED') {
+        await this.prisma.session.updateMany({
+          where: { userId: user.id, organizationId, revokedAt: null },
+          data: { revokedAt: new Date() },
+        });
+      }
+    });
+    const roleRows = await this.prisma.role.findMany({
+      where: { organizationId, key: { in: [ROLE_KEYS.EMPLOYEE, ROLE_KEYS.MANAGER] } },
+      select: { id: true, key: true },
+    });
+    const roleIdByKey = new Map(roleRows.map((row) => [row.key, row.id]));
+    const roleLinks: Array<{ membershipId: string; roleId: string }> = [];
+    for (const user of activeUsers) {
+      const draft = unique.get(user.email);
+      const membership = membershipByUser.get(user.id);
+      if (!draft || !membership) {
+        continue;
+      }
+      const currentKeys = membership.roles.map((row) => row.role.key);
+      const nextKeys = mergeHumandMembershipRoles(currentKeys, draft.isManager);
+      for (const key of nextKeys) {
+        if (currentKeys.includes(key)) {
+          continue;
+        }
+        const roleId = roleIdByKey.get(key);
+        if (roleId) {
+          roleLinks.push({ membershipId: membership.id, roleId });
+        }
+      }
+    }
+    if (roleLinks.length > 0) {
+      await this.prisma.membershipRole.createMany({ data: roleLinks, skipDuplicates: true });
+    }
+    for (const [email, user] of userByEmail) {
+      ids.set(email, user.id);
+    }
+    return ids;
   }
 
   private rememberHumandReportsTo(settings: Record<string, string>, draft: HumandTalentDraft) {
@@ -2044,6 +2137,959 @@ export class IntegrationsService {
     await this.prisma.talentProfile.updateMany({
       where: { organizationId, email: employee, deletedAt: null },
       data: { managerUserId },
+    });
+  }
+
+  private async importTrAccountsPage(
+    organizationId: string,
+    actor: string | null,
+    records: unknown[],
+    accountIds: Map<string, string>,
+    withinBudget: () => boolean,
+  ): Promise<{ fetched: number; upserted: number; timedOut: boolean; lastId: string }> {
+    const drafts = mapAccountRecords(records);
+    const orderedIds = salesforceIdsFromRecords(records);
+    const completed = new Set(orderedIds.filter((id) => !drafts.some((draft) => draft.externalId === id)));
+    const existing =
+      drafts.length === 0
+        ? []
+        : await this.prisma.account.findMany({
+            where: { organizationId, externalId: { in: drafts.map((draft) => draft.externalId) } },
+            select: {
+              id: true,
+              externalId: true,
+              name: true,
+              website: true,
+              phone: true,
+              industry: true,
+              country: true,
+              accountType: true,
+              accountCode: true,
+              shortName: true,
+              billingAddress: true,
+              notes: true,
+              employeeCount: true,
+              annualRevenue: true,
+              size: true,
+              clientStatus: true,
+              leadChannel: true,
+              salesRegion: true,
+              source: true,
+              deletedAt: true,
+            },
+          });
+    const index = indexByExternalId(existing);
+    const creates: typeof drafts = [];
+    const updates: Array<{ id: string; draft: (typeof drafts)[number] }> = [];
+    for (const draft of drafts) {
+      const row = index.get(draft.externalId);
+      const action = classifyTrRecord(
+        row,
+        (current) => !trMatches(current as Record<string, unknown>, trAccountExpected(draft)),
+      );
+      if (action === 'create') {
+        creates.push(draft);
+      } else if (action === 'update' && row) {
+        updates.push({ id: row.id, draft });
+      } else if (row) {
+        accountIds.set(draft.externalId, row.id);
+        completed.add(draft.externalId);
+      }
+    }
+    let timedOut = false;
+    const write = async (work: () => Promise<void>) => {
+      if (!withinBudget()) {
+        timedOut = true;
+        return;
+      }
+      await work();
+    };
+    await runPool(creates, TR_IMPORT_CONCURRENCY, async (draft) => {
+      await write(async () => {
+        const id = newId();
+        await this.prisma.account.create({
+          data: {
+            id,
+            organizationId,
+            createdBy: actor,
+            ...trAccountExpected(draft),
+            externalId: draft.externalId,
+            updatedBy: actor,
+          } as never,
+        });
+        accountIds.set(draft.externalId, id);
+        completed.add(draft.externalId);
+      });
+    });
+    await runPool(updates, TR_IMPORT_CONCURRENCY, async ({ id, draft }) => {
+      await write(async () => {
+        await this.prisma.account.update({
+          where: { id },
+          data: {
+            ...trAccountExpected(draft),
+            externalId: draft.externalId,
+            updatedBy: actor,
+          } as never,
+        });
+        accountIds.set(draft.externalId, id);
+        completed.add(draft.externalId);
+      });
+    });
+    const cursor = lastCompletedSalesforceId(orderedIds, completed, '');
+    return {
+      fetched: drafts.length,
+      upserted: drafts.length,
+      timedOut: timedOut || cursor.incomplete,
+      lastId: cursor.lastId,
+    };
+  }
+
+  private async importTrJobsPage(
+    organizationId: string,
+    actor: string | null,
+    records: unknown[],
+    accountIds: Map<string, string>,
+    jobIds: Map<string, string>,
+    projectIds: Map<string, string>,
+    skipped: TargetRecruitSyncResult['skipped'],
+    apiKey: string,
+    withinBudget: () => boolean,
+  ): Promise<{ fetched: number; upserted: number; timedOut: boolean; lastId: string }> {
+    const recruitingJobs = mapJobRecords(records);
+    const deliveryJobs = mapDeliveryJobRecords(records);
+    if (records.length > 0 && deliveryJobs.length === 0) {
+      skipped.push({
+        externalId: lastSalesforceId(records) || 'AVTRRT__Job__c',
+        reason: `Salesforce returned ${records.length} job(s) but none mapped (missing Id or Name/title).`,
+      });
+    }
+    const byExternal = new Map<
+      string,
+      { recruiting?: (typeof recruitingJobs)[number]; delivery?: (typeof deliveryJobs)[number] }
+    >();
+    for (const draft of recruitingJobs) {
+      byExternal.set(draft.externalId, { ...(byExternal.get(draft.externalId) ?? {}), recruiting: draft });
+    }
+    for (const draft of deliveryJobs) {
+      byExternal.set(draft.externalId, { ...(byExternal.get(draft.externalId) ?? {}), delivery: draft });
+    }
+    const orderedIds = salesforceIdsFromRecords(records);
+    const completed = new Set(orderedIds.filter((id) => !byExternal.has(id)));
+    const ids = [...byExternal.keys()];
+    const [existingJobs, existingProjects] =
+      ids.length === 0
+        ? [[], []]
+        : await Promise.all([
+            this.prisma.job.findMany({
+              where: { organizationId, externalId: { in: ids } },
+              select: {
+                id: true,
+                externalId: true,
+                title: true,
+                description: true,
+                status: true,
+                employmentType: true,
+                openings: true,
+                location: true,
+                compensationMin: true,
+                compensationMax: true,
+                accountId: true,
+                deletedAt: true,
+              },
+            }),
+            this.prisma.deliveryProject.findMany({
+              where: { organizationId, externalId: { in: ids } },
+              select: {
+                id: true,
+                externalId: true,
+                name: true,
+                description: true,
+                accountId: true,
+                status: true,
+                startDate: true,
+                endDate: true,
+                billRate: true,
+                deletedAt: true,
+              },
+            }),
+          ]);
+    const jobIndex = indexByExternalId(existingJobs);
+    const projectIndex = indexByExternalId(existingProjects);
+    type JobWork = {
+      externalId: string;
+      recruiting?: (typeof recruitingJobs)[number];
+      delivery?: (typeof deliveryJobs)[number];
+      accountId: string | null;
+      jobAction: 'create' | 'update' | 'skip' | 'none';
+      projectAction: 'create' | 'update' | 'skip' | 'none';
+      jobRowId?: string;
+      projectRowId?: string;
+    };
+    const work: JobWork[] = [];
+    let upserted = 0;
+    for (const [externalId, pair] of byExternal) {
+      const accountExternalId = pair.recruiting?.accountExternalId ?? pair.delivery?.accountExternalId ?? null;
+      const accountId = accountExternalId ? (accountIds.get(accountExternalId) ?? null) : null;
+      const jobRow = pair.recruiting ? jobIndex.get(externalId) : undefined;
+      const projectRow = pair.delivery ? projectIndex.get(externalId) : undefined;
+      const jobAction = pair.recruiting
+        ? classifyTrRecord(
+            jobRow,
+            (row) => !trMatches(row as Record<string, unknown>, trJobExpected(pair.recruiting!, accountId)),
+          )
+        : 'none';
+      const projectAction = pair.delivery
+        ? classifyTrRecord(
+            projectRow,
+            (row) => !trMatches(row as Record<string, unknown>, trDeliveryExpected(pair.delivery!, accountId)),
+          )
+        : 'none';
+      if (jobRow) {
+        jobIds.set(externalId, jobRow.id);
+      }
+      if (projectRow) {
+        projectIds.set(externalId, projectRow.id);
+      }
+      if (
+        (jobAction === 'skip' || jobAction === 'none') &&
+        (projectAction === 'skip' || projectAction === 'none')
+      ) {
+        completed.add(externalId);
+        if (pair.delivery) {
+          upserted += 1;
+        }
+        continue;
+      }
+      work.push({
+        externalId,
+        recruiting: pair.recruiting,
+        delivery: pair.delivery,
+        accountId,
+        jobAction,
+        projectAction,
+        jobRowId: jobRow?.id,
+        projectRowId: projectRow?.id,
+      });
+    }
+    let timedOut = false;
+    const write = async (task: () => Promise<void>) => {
+      if (!withinBudget()) {
+        timedOut = true;
+        return;
+      }
+      await task();
+    };
+    await runPool(work, TR_IMPORT_CONCURRENCY, async (item) => {
+      await write(async () => {
+        try {
+          if (item.recruiting && item.jobAction === 'create') {
+            const id = newId();
+            await this.prisma.job.create({
+              data: {
+                id,
+                organizationId,
+                createdBy: actor,
+                externalId: item.externalId,
+                updatedBy: actor,
+                ...trJobExpected(item.recruiting, item.accountId),
+              } as never,
+            });
+            jobIds.set(item.externalId, id);
+          } else if (item.recruiting && item.jobAction === 'update' && item.jobRowId) {
+            await this.prisma.job.update({
+              where: { id: item.jobRowId },
+              data: {
+                updatedBy: actor,
+                ...trJobExpected(item.recruiting, item.accountId),
+              } as never,
+            });
+            jobIds.set(item.externalId, item.jobRowId);
+          }
+          if (item.delivery && item.projectAction === 'create') {
+            const id = newId();
+            await this.prisma.deliveryProject.create({
+              data: {
+                id,
+                organizationId,
+                createdBy: actor,
+                externalId: item.externalId,
+                updatedBy: actor,
+                ...trDeliveryExpected(item.delivery, item.accountId),
+              } as never,
+            });
+            projectIds.set(item.externalId, id);
+            upserted += 1;
+          } else if (item.delivery && item.projectAction === 'update' && item.projectRowId) {
+            await this.prisma.deliveryProject.update({
+              where: { id: item.projectRowId },
+              data: {
+                updatedBy: actor,
+                ...trDeliveryExpected(item.delivery, item.accountId),
+              } as never,
+            });
+            projectIds.set(item.externalId, item.projectRowId);
+            upserted += 1;
+          } else if (item.delivery) {
+            upserted += 1;
+          }
+          completed.add(item.externalId);
+        } catch (error) {
+          skipped.push({
+            externalId: item.externalId,
+            reason: redactSecret(error instanceof Error ? error.message : 'Job upsert failed.', apiKey),
+          });
+          completed.add(item.externalId);
+        }
+      });
+    });
+    const cursor = lastCompletedSalesforceId(orderedIds, completed, '');
+    return {
+      fetched: deliveryJobs.length,
+      upserted,
+      timedOut: timedOut || cursor.incomplete,
+      lastId: cursor.lastId,
+    };
+  }
+
+  private async importTrApplicantsPage(
+    organizationId: string,
+    actor: string | null,
+    records: unknown[],
+    jobIds: Map<string, string>,
+    skipped: TargetRecruitSyncResult['skipped'],
+    withinBudget: () => boolean,
+  ): Promise<{ fetched: number; upserted: number; timedOut: boolean; lastId: string }> {
+    const drafts: Array<{
+      raw: unknown;
+      draft: NonNullable<ReturnType<typeof mapTargetRecruitApplicant>>;
+    }> = [];
+    const orderedIds = salesforceIdsFromRecords(records);
+    const completed = new Set<string>();
+    for (const raw of records) {
+      const draft = mapTargetRecruitApplicant(raw);
+      if (draft) {
+        drafts.push({ raw, draft });
+        continue;
+      }
+      const id = salesforceIdOf(raw);
+      skipped.push({
+        externalId: id || 'applicant',
+        reason: describeMissingTalentEmail(raw).replace(/^Placement /, 'Applicant '),
+      });
+      if (id) {
+        completed.add(id);
+      }
+    }
+    const emails = [...new Set(drafts.map((item) => item.draft.candidate.email.trim().toLowerCase()))];
+    const externalIds = drafts.map((item) => item.draft.candidate.externalId);
+    const [employees, candidates] = await Promise.all([
+      emails.length === 0
+        ? Promise.resolve([])
+        : this.prisma.talentProfile.findMany({
+            where: { organizationId, OR: [{ email: { in: emails } }, { personalEmail: { in: emails } }] },
+            select: { email: true, personalEmail: true },
+          }),
+      this.prisma.candidate.findMany({
+        where: {
+          organizationId,
+          OR: [{ externalId: { in: externalIds } }, { email: { in: emails } }],
+        },
+        select: {
+          id: true,
+          externalId: true,
+          email: true,
+          firstName: true,
+          lastName: true,
+          phone: true,
+          location: true,
+          currentTitle: true,
+          linkedinUrl: true,
+          source: true,
+          deletedAt: true,
+        },
+      }),
+    ]);
+    const employeeEmails = new Set<string>();
+    for (const row of employees) {
+      employeeEmails.add(row.email.toLowerCase());
+      const personal = row.personalEmail?.trim().toLowerCase();
+      if (personal) {
+        employeeEmails.add(personal);
+      }
+    }
+    const candidateByExternal = indexByExternalId(candidates);
+    const candidateByEmail = new Map(candidates.map((row) => [row.email.toLowerCase(), row]));
+    const firstStage = DEFAULT_SUBMISSION_STAGES[0]?.key ?? 'SOURCED';
+    const pipeline = await this.prisma.submissionPipelineStage.findMany({
+      where: { organizationId },
+      select: { key: true },
+    });
+    const stageKeys = new Set(pipeline.map((item) => item.key));
+    const creates: typeof drafts = [];
+    const updates: Array<{ id: string; draft: (typeof drafts)[number]['draft'] }> = [];
+    const candidateIds = new Map<string, string>();
+    let fetched = 0;
+    let upserted = 0;
+    for (const item of drafts) {
+      fetched += 1;
+      const email = item.draft.candidate.email.trim().toLowerCase();
+      if (employeeEmails.has(email)) {
+        completed.add(item.draft.externalId);
+        continue;
+      }
+      const existing =
+        candidateByExternal.get(item.draft.candidate.externalId) ?? candidateByEmail.get(email);
+      const action = classifyTrRecord(
+        existing,
+        (row) => !trMatches(row as Record<string, unknown>, trCandidateExpected(item.draft.candidate)),
+      );
+      if (existing) {
+        candidateIds.set(email, existing.id);
+      }
+      if (action === 'create') {
+        creates.push(item);
+      } else if (action === 'update' && existing) {
+        updates.push({ id: existing.id, draft: item.draft });
+      } else {
+        completed.add(item.draft.externalId);
+      }
+    }
+    let timedOut = false;
+    const write = async (work: () => Promise<void>) => {
+      if (!withinBudget()) {
+        timedOut = true;
+        return;
+      }
+      await work();
+    };
+    await runPool(creates, TR_IMPORT_CONCURRENCY, async (item) => {
+      await write(async () => {
+        const id = newId();
+        const email = item.draft.candidate.email.trim().toLowerCase();
+        try {
+          await this.prisma.candidate.create({
+            data: {
+              id,
+              organizationId,
+              createdBy: actor,
+              updatedBy: actor,
+              ...trCandidateExpected(item.draft.candidate),
+            } as never,
+          });
+          candidateIds.set(email, id);
+        } catch (error) {
+          if (!isUniqueConstraintError(error)) {
+            skipped.push({
+              email,
+              externalId: item.draft.externalId,
+              reason: 'Could not upsert recruiting candidate.',
+            });
+            completed.add(item.draft.externalId);
+            return;
+          }
+          const raced = await this.prisma.candidate.findFirst({
+            where: { organizationId, OR: [{ externalId: item.draft.candidate.externalId }, { email }] },
+            select: { id: true },
+          });
+          if (!raced) {
+            skipped.push({
+              email,
+              externalId: item.draft.externalId,
+              reason: 'Could not upsert recruiting candidate.',
+            });
+            completed.add(item.draft.externalId);
+            return;
+          }
+          candidateIds.set(email, raced.id);
+        }
+      });
+    });
+    await runPool(updates, TR_IMPORT_CONCURRENCY, async ({ id, draft }) => {
+      await write(async () => {
+        await this.prisma.candidate.update({
+          where: { id },
+          data: { updatedBy: actor, ...trCandidateExpected(draft.candidate) } as never,
+        });
+        candidateIds.set(draft.candidate.email.trim().toLowerCase(), id);
+      });
+    });
+    const submissionDrafts = drafts.filter((item) => {
+      const email = item.draft.candidate.email.trim().toLowerCase();
+      return candidateIds.has(email) && item.draft.jobExternalId && jobIds.get(item.draft.jobExternalId);
+    });
+    const submissionKeys = submissionDrafts.map((item) => ({
+      candidateId: candidateIds.get(item.draft.candidate.email.trim().toLowerCase())!,
+      jobId: jobIds.get(item.draft.jobExternalId!)!,
+      stageKey: stageKeys.has(item.draft.stageKey) ? item.draft.stageKey : firstStage,
+      externalId: item.draft.externalId,
+    }));
+    const existingSubmissions =
+      submissionKeys.length === 0
+        ? []
+        : await this.prisma.submission.findMany({
+            where: {
+              organizationId,
+              deletedAt: null,
+              candidateId: { in: [...new Set(submissionKeys.map((item) => item.candidateId))] },
+              jobId: { in: [...new Set(submissionKeys.map((item) => item.jobId))] },
+            },
+            select: { candidateId: true, jobId: true },
+          });
+    const submissionIndex = new Set(existingSubmissions.map((row) => `${row.candidateId}:${row.jobId}`));
+    const missingSubmissions = submissionKeys.filter(
+      (item) => !submissionIndex.has(`${item.candidateId}:${item.jobId}`),
+    );
+    await runPool(missingSubmissions, TR_IMPORT_CONCURRENCY, async (item) => {
+      await write(async () => {
+        try {
+          await this.prisma.submission.create({
+            data: {
+              id: newId(),
+              organizationId,
+              candidateId: item.candidateId,
+              jobId: item.jobId,
+              stageKey: item.stageKey,
+              createdBy: actor,
+              updatedBy: actor,
+            },
+          });
+        } catch (error) {
+          if (!isUniqueConstraintError(error)) {
+            throw error;
+          }
+        }
+      });
+    });
+    for (const item of drafts) {
+      const email = item.draft.candidate.email.trim().toLowerCase();
+      if (employeeEmails.has(email)) {
+        continue;
+      }
+      if (candidateIds.has(email) && completed.has(item.draft.externalId) === false && !timedOut) {
+        completed.add(item.draft.externalId);
+        upserted += 1;
+      } else if (candidateIds.has(email) && completed.has(item.draft.externalId)) {
+        upserted += 1;
+      }
+    }
+    const cursor = lastCompletedSalesforceId(orderedIds, completed, '');
+    return {
+      fetched,
+      upserted,
+      timedOut: timedOut || cursor.incomplete,
+      lastId: cursor.lastId,
+    };
+  }
+
+  private async importTrAllocationsPage(
+    organizationId: string,
+    actor: string | null,
+    records: unknown[],
+    emails: Map<string, string>,
+    projectIds: Map<string, string>,
+    skipped: TargetRecruitSyncResult['skipped'],
+    apiKey: string,
+    withinBudget: () => boolean,
+  ): Promise<{ fetched: number; upserted: number; timedOut: boolean; lastId: string }> {
+    const mapped = records
+      .map((raw) => ({ raw, draft: mapTargetRecruitAllocation(raw) }))
+      .filter((item): item is { raw: unknown; draft: NonNullable<ReturnType<typeof mapTargetRecruitAllocation>> } =>
+        Boolean(item.draft),
+      );
+    const orderedIds = salesforceIdsFromRecords(records);
+    const completed = new Set(orderedIds.filter((id) => !mapped.some((item) => item.draft.externalId === id)));
+    await this.ensureTalentsFromSalesforcePlacements(
+      organizationId,
+      actor,
+      mapped.map((item) => item.draft),
+      emails,
+    );
+    const existing =
+      mapped.length === 0
+        ? []
+        : await this.prisma.allocation.findMany({
+            where: { organizationId, externalId: { in: mapped.map((item) => item.draft.externalId) } },
+            select: {
+              id: true,
+              externalId: true,
+              talentProfileId: true,
+              projectId: true,
+              startDate: true,
+              endDate: true,
+              percent: true,
+              billingRate: true,
+              costRate: true,
+              status: true,
+            },
+          });
+    const index = indexByExternalId(existing);
+    const creates: typeof mapped = [];
+    const updates: Array<{ id: string; draft: (typeof mapped)[number]['draft']; talentProfileId: string; projectId: string | null }> =
+      [];
+    let fetched = 0;
+    let upserted = 0;
+    for (const item of mapped) {
+      fetched += 1;
+      if (!item.draft.talentEmail) {
+        skipped.push({
+          externalId: item.draft.externalId,
+          reason: describeMissingTalentEmail(item.raw),
+        });
+        completed.add(item.draft.externalId);
+        continue;
+      }
+      const talentProfileId = emails.get(item.draft.talentEmail.toLowerCase()) ?? null;
+      if (!talentProfileId) {
+        skipped.push({
+          email: item.draft.talentEmail,
+          externalId: item.draft.externalId,
+          reason: 'Could not create a talent profile for this placement email.',
+        });
+        completed.add(item.draft.externalId);
+        continue;
+      }
+      const projectId = item.draft.jobExternalId ? (projectIds.get(item.draft.jobExternalId) ?? null) : null;
+      const row = index.get(item.draft.externalId);
+      const action = classifyTrRecord(
+        row,
+        (current) =>
+          !trMatches(current as Record<string, unknown>, trAllocationExpected(item.draft, talentProfileId, projectId)),
+      );
+      if (action === 'create') {
+        creates.push(item);
+      } else if (action === 'update' && row) {
+        updates.push({ id: row.id, draft: item.draft, talentProfileId, projectId });
+      } else {
+        completed.add(item.draft.externalId);
+        upserted += 1;
+      }
+    }
+    let timedOut = false;
+    const write = async (work: () => Promise<void>) => {
+      if (!withinBudget()) {
+        timedOut = true;
+        return;
+      }
+      await work();
+    };
+    await runPool(creates, TR_IMPORT_CONCURRENCY, async (item) => {
+      await write(async () => {
+        const talentProfileId = emails.get(item.draft.talentEmail!.toLowerCase())!;
+        const projectId = item.draft.jobExternalId ? (projectIds.get(item.draft.jobExternalId) ?? null) : null;
+        try {
+          await this.prisma.allocation.create({
+            data: {
+              id: newId(),
+              organizationId,
+              createdBy: actor,
+              updatedBy: actor,
+              externalId: item.draft.externalId,
+              ...trAllocationExpected(item.draft, talentProfileId, projectId),
+            } as never,
+          });
+          upserted += 1;
+          completed.add(item.draft.externalId);
+        } catch (error) {
+          skipped.push({
+            email: item.draft.talentEmail ?? undefined,
+            externalId: item.draft.externalId,
+            reason: redactSecret(error instanceof Error ? error.message : 'Allocation upsert failed.', apiKey),
+          });
+          completed.add(item.draft.externalId);
+        }
+      });
+    });
+    await runPool(updates, TR_IMPORT_CONCURRENCY, async (item) => {
+      await write(async () => {
+        try {
+          await this.prisma.allocation.update({
+            where: { id: item.id },
+            data: {
+              updatedBy: actor,
+              ...trAllocationExpected(item.draft, item.talentProfileId, item.projectId),
+            } as never,
+          });
+          upserted += 1;
+          completed.add(item.draft.externalId);
+        } catch (error) {
+          skipped.push({
+            email: item.draft.talentEmail ?? undefined,
+            externalId: item.draft.externalId,
+            reason: redactSecret(error instanceof Error ? error.message : 'Allocation upsert failed.', apiKey),
+          });
+          completed.add(item.draft.externalId);
+        }
+      });
+    });
+    const cursor = lastCompletedSalesforceId(orderedIds, completed, '');
+    return {
+      fetched,
+      upserted,
+      timedOut: timedOut || cursor.incomplete,
+      lastId: cursor.lastId,
+    };
+  }
+
+  private async importTrHoursPage(
+    organizationId: string,
+    actor: string | null,
+    records: unknown[],
+    emails: Map<string, string>,
+    projectIds: Map<string, string>,
+    skipped: TargetRecruitSyncResult['skipped'],
+    withinBudget: () => boolean,
+  ): Promise<{ fetched: number; upserted: number; timedOut: boolean; lastId: string }> {
+    const mapped = records
+      .map((raw) => ({ raw, draft: mapTargetRecruitHour(raw) }))
+      .filter((item): item is { raw: unknown; draft: NonNullable<ReturnType<typeof mapTargetRecruitHour>> } =>
+        Boolean(item.draft),
+      );
+    const orderedIds = salesforceIdsFromRecords(records);
+    const completed = new Set(orderedIds.filter((id) => !mapped.some((item) => item.draft.externalId === id)));
+    await this.ensureTalentsFromSalesforcePlacements(
+      organizationId,
+      actor,
+      mapped.map((item) => ({
+        talentEmail: item.draft.talentEmail,
+        talentFirstName: null,
+        talentLastName: null,
+        externalId: item.draft.externalId,
+      })),
+      emails,
+    );
+    const existing =
+      mapped.length === 0
+        ? []
+        : await this.prisma.timesheetEntry.findMany({
+            where: { externalId: { in: mapped.map((item) => item.draft.externalId) } },
+            select: {
+              id: true,
+              externalId: true,
+              workDate: true,
+              projectId: true,
+              minutes: true,
+              description: true,
+              billable: true,
+            },
+          });
+    const index = indexByExternalId(existing);
+    const creates: Array<{
+      draft: (typeof mapped)[number]['draft'];
+      talentProfileId: string;
+      projectId: string | null;
+    }> = [];
+    const updates: Array<{ id: string; draft: (typeof mapped)[number]['draft']; projectId: string | null }> = [];
+    let fetched = 0;
+    let upserted = 0;
+    for (const item of mapped) {
+      fetched += 1;
+      if (!item.draft.talentEmail) {
+        skipped.push({
+          externalId: item.draft.externalId,
+          reason: describeMissingTalentEmail(item.raw).replace(/^Placement /, 'Timesheet '),
+        });
+        completed.add(item.draft.externalId);
+        continue;
+      }
+      const talentProfileId = emails.get(item.draft.talentEmail.toLowerCase()) ?? null;
+      if (!talentProfileId) {
+        skipped.push({
+          email: item.draft.talentEmail,
+          externalId: item.draft.externalId,
+          reason: 'Could not create a talent profile for this timesheet email.',
+        });
+        completed.add(item.draft.externalId);
+        continue;
+      }
+      const projectId = item.draft.jobExternalId ? (projectIds.get(item.draft.jobExternalId) ?? null) : null;
+      const row = index.get(item.draft.externalId);
+      const action = classifyTrRecord(
+        row,
+        (current) => !trMatches(current as Record<string, unknown>, trHourExpected(item.draft, projectId)),
+      );
+      if (action === 'create') {
+        creates.push({ draft: item.draft, talentProfileId, projectId });
+      } else if (action === 'update' && row) {
+        updates.push({ id: row.id, draft: item.draft, projectId });
+      } else {
+        completed.add(item.draft.externalId);
+        upserted += 1;
+      }
+    }
+    const weekKeys = new Map<string, { talentProfileId: string; periodStart: Date; periodEnd: Date }>();
+    for (const item of creates) {
+      const bounds = weekBoundsUtc(item.draft.workDate);
+      weekKeys.set(`${item.talentProfileId}:${bounds.periodStart.toISOString()}`, {
+        talentProfileId: item.talentProfileId,
+        ...bounds,
+      });
+    }
+    const talentIds = [...new Set(creates.map((item) => item.talentProfileId))];
+    const periodStarts = [...new Set([...weekKeys.values()].map((item) => item.periodStart))];
+    const sheets =
+      talentIds.length === 0
+        ? []
+        : await this.prisma.timesheet.findMany({
+            where: { organizationId, talentProfileId: { in: talentIds }, periodStart: { in: periodStarts } },
+            select: { id: true, talentProfileId: true, periodStart: true },
+          });
+    const sheetIds = new Map(
+      sheets.map((row) => [`${row.talentProfileId}:${row.periodStart.toISOString()}`, row.id]),
+    );
+    let timedOut = false;
+    const write = async (work: () => Promise<void>) => {
+      if (!withinBudget()) {
+        timedOut = true;
+        return;
+      }
+      await work();
+    };
+    const missingSheets = [...weekKeys.entries()].filter(([key]) => !sheetIds.has(key));
+    await runPool(missingSheets, TR_IMPORT_CONCURRENCY, async ([key, bounds]) => {
+      await write(async () => {
+        try {
+          const created = await this.prisma.timesheet.create({
+            data: {
+              id: newId(),
+              organizationId,
+              talentProfileId: bounds.talentProfileId,
+              periodStart: bounds.periodStart,
+              periodEnd: bounds.periodEnd,
+              status: 'APPROVED',
+              createdBy: actor,
+              updatedBy: actor,
+            },
+            select: { id: true },
+          });
+          sheetIds.set(key, created.id);
+        } catch (error) {
+          if (!isUniqueConstraintError(error)) {
+            throw error;
+          }
+          const raced = await this.prisma.timesheet.findFirst({
+            where: {
+              organizationId,
+              talentProfileId: bounds.talentProfileId,
+              periodStart: bounds.periodStart,
+            },
+            select: { id: true },
+          });
+          if (raced) {
+            sheetIds.set(key, raced.id);
+          }
+        }
+      });
+    });
+    await runPool(creates, TR_IMPORT_CONCURRENCY, async (item) => {
+      await write(async () => {
+        const bounds = weekBoundsUtc(item.draft.workDate);
+        const timesheetId = sheetIds.get(`${item.talentProfileId}:${bounds.periodStart.toISOString()}`);
+        if (!timesheetId) {
+          return;
+        }
+        try {
+          await this.prisma.timesheetEntry.create({
+            data: {
+              id: newId(),
+              timesheetId,
+              ...trHourExpected(item.draft, item.projectId),
+            } as never,
+          });
+        } catch (error) {
+          if (!isUniqueConstraintError(error)) {
+            throw error;
+          }
+          const raced = await this.prisma.timesheetEntry.findFirst({
+            where: { externalId: item.draft.externalId },
+            select: { id: true },
+          });
+          if (raced) {
+            await this.prisma.timesheetEntry.update({
+              where: { id: raced.id },
+              data: trHourExpected(item.draft, item.projectId) as never,
+            });
+          }
+        }
+        upserted += 1;
+        completed.add(item.draft.externalId);
+      });
+    });
+    await runPool(updates, TR_IMPORT_CONCURRENCY, async (item) => {
+      await write(async () => {
+        await this.prisma.timesheetEntry.update({
+          where: { id: item.id },
+          data: trHourExpected(item.draft, item.projectId) as never,
+        });
+        upserted += 1;
+        completed.add(item.draft.externalId);
+      });
+    });
+    const cursor = lastCompletedSalesforceId(orderedIds, completed, '');
+    return {
+      fetched,
+      upserted,
+      timedOut: timedOut || cursor.incomplete,
+      lastId: cursor.lastId,
+    };
+  }
+
+  private async ensureTalentsFromSalesforcePlacements(
+    organizationId: string,
+    actorUserId: string | null,
+    drafts: Array<{
+      talentEmail: string | null;
+      talentFirstName: string | null;
+      talentLastName: string | null;
+      externalId: string;
+    }>,
+    emails: Map<string, string>,
+  ) {
+    const unique = new Map<string, (typeof drafts)[number]>();
+    for (const draft of drafts) {
+      const email = draft.talentEmail?.toLowerCase();
+      if (email?.includes('@') && !emails.has(email) && !unique.has(email)) {
+        unique.set(email, draft);
+      }
+    }
+    if (unique.size === 0) {
+      return;
+    }
+    const missing = [...unique.keys()];
+    const found = await this.prisma.talentProfile.findMany({
+      where: { organizationId, OR: [{ email: { in: missing } }, { personalEmail: { in: missing } }] },
+      select: { id: true, email: true, personalEmail: true, deletedAt: true },
+    });
+    for (const row of found) {
+      for (const value of [row.email, row.personalEmail]) {
+        const email = value?.trim().toLowerCase();
+        if (email && unique.has(email)) {
+          emails.set(email, row.id);
+          unique.delete(email);
+        }
+      }
+    }
+    await runPool(
+      found.filter((row) => row.deletedAt),
+      TR_IMPORT_CONCURRENCY,
+      async (row) => {
+        const email = row.email.toLowerCase();
+        const draft = unique.get(email) ?? drafts.find((item) => item.talentEmail?.toLowerCase() === email);
+        const firstName = draft?.talentFirstName?.trim() || email.split('@')[0] || 'Talent';
+        const lastName = draft?.talentLastName?.trim() || 'Unknown';
+        await this.prisma.talentProfile.update({
+          where: { id: row.id },
+          data: {
+            firstName,
+            lastName,
+            status: 'ACTIVE',
+            deletedAt: null,
+            updatedBy: actorUserId,
+          },
+        });
+      },
+    );
+    await runPool([...unique.values()], TR_IMPORT_CONCURRENCY, async (draft) => {
+      await this.ensureTalentFromSalesforcePlacement(organizationId, actorUserId, draft, emails);
     });
   }
 

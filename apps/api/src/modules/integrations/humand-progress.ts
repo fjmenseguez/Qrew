@@ -82,7 +82,7 @@ export function buildHumandProgress(
     affectedTimesheets: extras.affectedTimesheets ?? 0,
     skipped: extras.skipped ?? [],
     skipCount: extras.skipCount ?? numberSetting(settings, 'humandSkipCount'),
-    timedOut: extras.timedOut ?? running,
+    timedOut: extras.timedOut ?? false,
     running,
     cycleDone: extras.cycleDone ?? (Boolean(settings.humandCycleCompletedAt) && !running),
     currentStep,

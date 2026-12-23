@@ -61,6 +61,7 @@ import {
   type IntegrationJobDef,
   type TrJobName,
 } from './integration-jobs.js';
+import { asStringMap, keepCount } from './integration-settings.js';
 import {
   continueJobAfterEnqueue,
   kickCronPath,
@@ -447,12 +448,10 @@ export class IntegrationsService {
             settings.humandCursorStep = 'employees';
             settings.humandEmployeesPage = '1';
             settings.humandCycleEmployees = '0';
-            settings.humandTotalEmployees = '';
           } else {
             settings.humandTimeOffPage = '1';
             settings.humandCycleLeaveDays = '0';
             settings.humandCycleTimeOff = '0';
-            settings.humandTotalTimeOff = '';
           }
         }
       }
@@ -553,8 +552,8 @@ export class IntegrationsService {
         humandCycleLeaveDays: String(cycleLeaveDays),
         humandCycleTimeOff: String(cycleTimeOff),
         humandSkipCount: settings.humandSkipCount ?? fresh.humandSkipCount ?? '0',
-        humandTotalEmployees: settings.humandTotalEmployees ?? '',
-        humandTotalTimeOff: settings.humandTotalTimeOff ?? '',
+        humandTotalEmployees: keepCount(settings.humandTotalEmployees, fresh.humandTotalEmployees),
+        humandTotalTimeOff: keepCount(settings.humandTotalTimeOff, fresh.humandTotalTimeOff),
         [thisJob.runningKey]: running && !complete ? 'true' : 'false',
         [thisJob.lockKey]: lock && running && !complete ? nextSyncLockUntil() : '',
         humandSyncRunning:
@@ -3577,15 +3576,6 @@ export class IntegrationsService {
   }
 
   private asStringMap(value: unknown): Record<string, string> {
-    if (!value || typeof value !== 'object' || Array.isArray(value)) {
-      return {};
-    }
-    const result: Record<string, string> = {};
-    for (const [key, item] of Object.entries(value)) {
-      if (typeof item === 'string') {
-        result[key] = item;
-      }
-    }
-    return result;
+    return asStringMap(value);
   }
 }

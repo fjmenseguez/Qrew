@@ -83,6 +83,18 @@ function parseCount(value: string | undefined): number | null {
   return Number.isFinite(parsed) && parsed >= 0 ? Math.floor(parsed) : null;
 }
 
+function JobLog({ lines }: { lines: string[] | undefined }) {
+  const shown = (lines ?? []).slice(-40);
+  return (
+    <div className="mt-3">
+      <p className="text-[12px] font-medium text-fg-secondary">Job log</p>
+      <pre className="mt-1 max-h-48 overflow-auto rounded-[10px] border border-border bg-muted p-3 text-[11px] leading-5 text-fg">
+        {shown.length ? shown.join('\n') : 'No job activity yet.'}
+      </pre>
+    </div>
+  );
+}
+
 function formatCount(value: number | null): string {
   if (value == null) {
     return '…';
@@ -705,6 +717,7 @@ export function IntegrationsSettingsCard() {
                         ) : null}
                       </p>
                     ) : null}
+                    <JobLog lines={humandSync?.log ?? (row?.settings.jobLog ? row.settings.jobLog.split('\n') : [])} />
                   </>
                 ) : null}
                 {item.provider === INTEGRATION_PROVIDERS.TARGET_RECRUIT ? (
@@ -731,6 +744,12 @@ export function IntegrationsSettingsCard() {
                         ) : null}
                       </p>
                     ) : null}
+                    <JobLog
+                      lines={
+                        targetRecruitSync?.log ??
+                        (row?.settings.jobLog ? row.settings.jobLog.split('\n') : [])
+                      }
+                    />
                   </>
                 ) : null}
                 {tests[item.provider] ? (

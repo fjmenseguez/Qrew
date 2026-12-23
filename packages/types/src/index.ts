@@ -1781,6 +1781,7 @@ export interface HumandSyncResult {
   currentStep: HumandSyncStepKey;
   steps: HumandSyncStepProgress[];
   message: string;
+  log: string[];
 }
 
 export interface TargetRecruitInspectObject {
@@ -1840,6 +1841,7 @@ export interface TargetRecruitSyncResult {
   currentStep: TargetRecruitSyncStepKey;
   steps: TargetRecruitSyncStepProgress[];
   message: string;
+  log: string[];
 }
 
 export interface HolidayCalendarRecord {

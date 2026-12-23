@@ -1,9 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import {
   INTEGRATION_JOBS,
+  isQueueHead,
   jobShouldTick,
   parseIntegrationJobKey,
-  siblingLockHeld,
   stopJobPatch,
 } from './integration-jobs.js';
 
@@ -21,10 +21,12 @@ describe('integration jobs', () => {
     ).toBe(false);
   });
 
-  it('does not start a sibling job while another lock on the same provider is held', () => {
+  it('runs only the first queued job for a provider', () => {
+    const employees = parseIntegrationJobKey('humand-employees')!;
     const timeoff = parseIntegrationJobKey('humand-timeoff')!;
-    expect(siblingLockHeld({}, timeoff, (key) => key === 'humandEmployeesLockUntil')).toBe(true);
-    expect(siblingLockHeld({}, timeoff, () => false)).toBe(false);
+    const settings = { humandEmployeesRunning: 'true', humandTimeOffRunning: 'true' };
+    expect(isQueueHead(settings, employees)).toBe(true);
+    expect(isQueueHead(settings, timeoff)).toBe(false);
   });
 
   it('stop patch clears running and sets cancel so a live worker can halt', () => {

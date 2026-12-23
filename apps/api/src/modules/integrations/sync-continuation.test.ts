@@ -23,7 +23,7 @@ describe('syncLockHeld', () => {
 describe('continueJobAfterEnqueue', () => {
   it('runs the work in-process when not on Vercel', async () => {
     const work = vi.fn(async () => undefined);
-    await continueJobAfterEnqueue('/api/v1/cron/tr-accounts', work, false);
+    await continueJobAfterEnqueue('/api/v1/cron/tr-accounts', work);
     await vi.waitFor(() => expect(work).toHaveBeenCalledOnce());
   });
 });

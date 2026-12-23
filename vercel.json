@@ -13,7 +13,13 @@
     }
   },
   "crons": [
-    { "path": "/api/v1/cron/integrations", "schedule": "* * * * *" }
+    { "path": "/api/v1/cron/humand-employees", "schedule": "* * * * *" },
+    { "path": "/api/v1/cron/humand-timeoff", "schedule": "* * * * *" },
+    { "path": "/api/v1/cron/tr-accounts", "schedule": "* * * * *" },
+    { "path": "/api/v1/cron/tr-jobs", "schedule": "* * * * *" },
+    { "path": "/api/v1/cron/tr-applicants", "schedule": "* * * * *" },
+    { "path": "/api/v1/cron/tr-allocations", "schedule": "* * * * *" },
+    { "path": "/api/v1/cron/tr-hours", "schedule": "* * * * *" }
   ],
   "headers": [
     {

@@ -61,19 +61,10 @@ export async function kickCronPath(path: `/api/v1/cron/${string}`): Promise<bool
   return waitUntilOrVoid(() => fetch(url, { method: 'POST', headers, keepalive: true }).then(() => undefined));
 }
 
-/**
- * Manual Run must not do the import on the Settings request (Vercel ends that isolate).
- * On Vercel, kick the job cron so it gets its own waitUntil + 60s budget.
- * Locally, keep running in this Node process.
- */
+/** Keep the import on waitUntil of this request so the job actually starts. */
 export async function continueJobAfterEnqueue(
-  cronPath: `/api/v1/cron/${string}`,
+  _cronPath: `/api/v1/cron/${string}`,
   work: () => Promise<unknown>,
-  serverless = isServerlessInvocation(),
 ): Promise<void> {
-  if (serverless) {
-    await kickCronPath(cronPath);
-    return;
-  }
   await waitUntilOrVoid(work);
 }

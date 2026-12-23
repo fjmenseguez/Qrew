@@ -1,4 +1,5 @@
 import type { HumandSyncResult, HumandSyncStepKey, HumandSyncStepProgress } from '@qrew/types';
+import { readJobLog } from './job-log.js';
 import { numberSetting } from './target-recruit-sync.js';
 
 function jobOn(settings: Record<string, string>, key: string): boolean {
@@ -91,5 +92,6 @@ export function buildHumandProgress(
       extras.message ??
       settings.lastSyncMessage ??
       (running ? 'Humand sync is running in the background.' : ''),
+    log: extras.log ?? readJobLog(settings),
   };
 }

@@ -50,10 +50,11 @@ import {
 import { buildHumandProgress } from './humand-progress.js';
 import {
   anyJobRunning,
+  isQueueHead,
   jobFlagOn,
   jobForHumand,
   jobForTrStep,
-  siblingLockHeld,
+  nextQueuedJob,
   jobShouldTick,
   parseIntegrationJobKey,
   startJobPatch,
@@ -63,6 +64,7 @@ import {
   type TrJobName,
 } from './integration-jobs.js';
 import { asStringMap, isFormSettingKey, keepCount } from './integration-settings.js';
+import { appendJobLog, readJobLog } from './job-log.js';
 import {
   continueJobAfterEnqueue,
   kickCronPath,
@@ -285,7 +287,6 @@ export class IntegrationsService {
 
   async tickIntegrationJobs(keys: string[]): Promise<Array<HumandSyncResult | TargetRecruitSyncResult>> {
     const results: Array<HumandSyncResult | TargetRecruitSyncResult> = [];
-    const one = isServerlessInvocation();
     for (const raw of keys) {
       const job = parseIntegrationJobKey(raw);
       if (!job) {
@@ -300,16 +301,16 @@ export class IntegrationsService {
         if (!jobShouldTick(settings, job, true)) {
           continue;
         }
+        if (!isQueueHead(settings, job, true)) {
+          console.info(`[qrew:job] ${job.label} cron skip: waiting behind the queued job`);
+          continue;
+        }
         if (syncLockHeld(settings, job.lockKey)) {
+          console.info(`[qrew:job] ${job.label} cron skip: lock held (still processing)`);
           continue;
         }
-        if (siblingLockHeld(settings, job, (key) => syncLockHeld(settings, key))) {
-          continue;
-        }
+        console.info(`[qrew:job] ${job.label} cron start`);
         results.push(await this.runIntegrationJob(row.organizationId, null, job, { scheduled: true }));
-        if (one) {
-          return results;
-        }
       }
     }
     return results;
@@ -351,6 +352,7 @@ export class IntegrationsService {
     }
     settings.lastSyncMessage = `${job.label} stopped.`;
     settings.lastSyncAt = new Date().toISOString();
+    appendJobLog(settings, `${job.label} stop requested`);
     await this.prisma.organizationIntegration.update({
       where: { id: row.id },
       data: { settings },
@@ -474,11 +476,22 @@ export class IntegrationsService {
       settings.humandSyncRunning = 'true';
       settings.lastSyncAt = new Date().toISOString();
       settings.lastSyncMessage = `${jobsToQueue.map((job) => job.label).join(', ')} queued.`;
+      for (const job of jobsToQueue) {
+        appendJobLog(
+          settings,
+          isQueueHead(settings, job, true)
+            ? `${job.label} queued and starting`
+            : `${job.label} queued (waiting for the previous Humand job)`,
+        );
+      }
       await this.prisma.organizationIntegration.update({
         where: { id: row.id },
         data: { settings },
       });
       for (const job of jobsToQueue) {
+        if (!isQueueHead(settings, job, true)) {
+          continue;
+        }
         await this.continueHumandInBackground(organizationId, actorUserId, job.humandJob);
       }
       return this.progressHumand(organizationId);
@@ -540,9 +553,12 @@ export class IntegrationsService {
       );
       if (jobFlagOn(fresh, thisJob.cancelKey)) {
         halted = true;
-        Object.assign(settings, fresh, stopJobPatch(thisJob), {
+        Object.assign(settings, fresh, stopJobPatch(thisJob));
+        appendJobLog(settings, `${thisJob.label} stopped`);
+        Object.assign(settings, {
           lastSyncAt: new Date().toISOString(),
           lastSyncMessage: `${thisJob.label} stopped.`,
+          jobLog: settings.jobLog,
           humandSyncRunning: anyJobRunning({ ...fresh, ...stopJobPatch(thisJob) }, 'HUMAND')
             ? 'true'
             : 'false',
@@ -553,7 +569,9 @@ export class IntegrationsService {
         });
         return;
       }
-      Object.assign(settings, fresh, {
+      Object.assign(settings, fresh);
+      appendJobLog(settings, `${thisJob.label}: ${message}`);
+      Object.assign(settings, {
         lastSyncAt: new Date().toISOString(),
         lastSyncMessage: message,
         humandCursorStep: cursorStep,
@@ -567,6 +585,7 @@ export class IntegrationsService {
         humandTotalTimeOff: keepCount(settings.humandTotalTimeOff, fresh.humandTotalTimeOff),
         [thisJob.runningKey]: running && !complete ? 'true' : 'false',
         [thisJob.lockKey]: lock && running && !complete ? nextSyncLockUntil() : '',
+        jobLog: settings.jobLog,
         humandSyncRunning:
           running && !complete
             ? 'true'
@@ -752,7 +771,16 @@ export class IntegrationsService {
       await this.persistMigrationIssues(organizationId, actor, 'humand', cursorStep, skipped, settings);
       await persistCursor(lastSyncMessage, timedOut && !halted, !timedOut && !halted, false);
       if (timedOut && !halted) {
+        appendJobLog(settings, `${thisJob.label} invoke budget hit; kicking cron to continue`);
+        await this.prisma.organizationIntegration.update({ where: { id: row.id }, data: { settings } });
         await kickCronPath(thisJob.cronPath);
+      } else if (!halted && !timedOut) {
+        const next = nextQueuedJob(settings, 'HUMAND');
+        if (next) {
+          appendJobLog(settings, `${thisJob.label} finished; starting ${next.label}`);
+          await this.prisma.organizationIntegration.update({ where: { id: row.id }, data: { settings } });
+          await kickCronPath(next.cronPath);
+        }
       }
     } catch (error) {
       const message = error instanceof Error ? error.message : 'Humand sync failed.';
@@ -847,6 +875,7 @@ export class IntegrationsService {
         skipped: [],
       }),
       message: settings.lastSyncMessage || (running ? 'Sync all is running in the background.' : ''),
+      log: readJobLog(settings),
     };
   }
 
@@ -897,6 +926,7 @@ export class IntegrationsService {
         cycleDone: false,
         skipped: [],
       }),
+      log: [],
       message: '',
     };
     const row = await this.prisma.organizationIntegration.findUnique({
@@ -1046,11 +1076,22 @@ export class IntegrationsService {
       }
       settings.lastSyncAt = new Date().toISOString();
       settings.lastSyncMessage = `${jobsToQueue.map((job) => job.label).join(', ')} queued.`;
+      for (const job of jobsToQueue) {
+        appendJobLog(
+          settings,
+          isQueueHead(settings, job, true)
+            ? `${job.label} queued and starting`
+            : `${job.label} queued (waiting for the previous Target Recruit job)`,
+        );
+      }
       await this.prisma.organizationIntegration.update({
         where: { id: row.id },
         data: { settings: { ...settings, instanceUrl } },
       });
       for (const job of jobsToQueue) {
+        if (!isQueueHead(settings, job, true)) {
+          continue;
+        }
         await this.continueTargetRecruitInBackground(organizationId, actorUserId, job.trStep);
       }
       return this.progressTargetRecruit(organizationId);
@@ -1086,9 +1127,12 @@ export class IntegrationsService {
       );
       if (jobFlagOn(fresh, activeTrJob.cancelKey)) {
         halted = true;
-        Object.assign(settings, fresh, stopJobPatch(activeTrJob), {
+        Object.assign(settings, fresh, stopJobPatch(activeTrJob));
+        appendJobLog(settings, `${activeTrJob.label} stopped`);
+        Object.assign(settings, {
           lastSyncAt: new Date().toISOString(),
           lastSyncMessage: `${activeTrJob.label} stopped.`,
+          jobLog: settings.jobLog,
           trSyncRunning: anyJobRunning({ ...fresh, ...stopJobPatch(activeTrJob) }, 'TARGET_RECRUIT')
             ? 'true'
             : 'false',
@@ -1100,7 +1144,9 @@ export class IntegrationsService {
         return;
       }
       const still = running && !cursor.cycleDone && !halted;
-      Object.assign(settings, fresh, {
+      Object.assign(settings, fresh);
+      appendJobLog(settings, `${activeTrJob.label}: ${message}`);
+      Object.assign(settings, {
         trDoneJobs: String(startedDone.jobs + jobsUpserted),
         trDoneApplicants: String(startedDone.applicants + candidatesUpserted),
         trDoneAllocations: String(startedDone.allocations + allocationsUpserted),
@@ -1119,6 +1165,7 @@ export class IntegrationsService {
         trCursorAfterId: cursor.afterId,
         lastSyncAt: new Date().toISOString(),
         lastSyncMessage: message,
+        jobLog: settings.jobLog,
         instanceUrl,
       });
       await this.prisma.organizationIntegration.update({
@@ -1432,7 +1479,16 @@ export class IntegrationsService {
 
       await persistProgress(lastSyncMessage, !halted && !cursor.cycleDone, false);
       if (timedOut && !halted && !cursor.cycleDone) {
+        appendJobLog(settings, `${activeTrJob.label} invoke budget hit; kicking cron to continue`);
+        await this.prisma.organizationIntegration.update({ where: { id: row.id }, data: { settings } });
         await kickCronPath(activeTrJob.cronPath);
+      } else if (!halted && !timedOut) {
+        const next = nextQueuedJob(settings, 'TARGET_RECRUIT');
+        if (next) {
+          appendJobLog(settings, `${activeTrJob.label} finished; starting ${next.label}`);
+          await this.prisma.organizationIntegration.update({ where: { id: row.id }, data: { settings } });
+          await kickCronPath(next.cronPath);
+        }
       }
     } catch (error) {
       const message = redactSecret(
@@ -1471,6 +1527,7 @@ export class IntegrationsService {
           skipped,
         }),
         message,
+        log: readJobLog(settings),
       };
     }
 
@@ -1524,6 +1581,7 @@ export class IntegrationsService {
         skipped,
       }),
       message,
+      log: readJobLog(settings),
     };
   }
 

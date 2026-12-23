@@ -137,14 +137,29 @@ export function anyJobRunning(
   return jobsForProvider(provider).some((job) => jobFlagOn(settings, job.runningKey));
 }
 
-export function siblingLockHeld(
+export function jobsDueToTick(
+  settings: Record<string, string>,
+  provider: 'HUMAND' | 'TARGET_RECRUIT',
+  scheduled: boolean,
+): IntegrationJobDef[] {
+  return jobsForProvider(provider).filter((job) => jobShouldTick(settings, job, scheduled));
+}
+
+/** Only the first due job for a provider runs; the rest stay queued. */
+export function isQueueHead(
   settings: Record<string, string>,
   job: IntegrationJobDef,
-  lockHeld: (key: string) => boolean,
+  scheduled = true,
 ): boolean {
-  return jobsForProvider(job.provider).some(
-    (other) => other.key !== job.key && lockHeld(other.lockKey),
-  );
+  const due = jobsDueToTick(settings, job.provider, scheduled);
+  return due[0]?.key === job.key;
+}
+
+export function nextQueuedJob(
+  settings: Record<string, string>,
+  provider: 'HUMAND' | 'TARGET_RECRUIT',
+): IntegrationJobDef | null {
+  return jobsDueToTick(settings, provider, true)[0] ?? null;
 }
 
 export function jobShouldTick(

@@ -12,16 +12,7 @@
       "maxDuration": 10
     }
   },
-  "crons": [
-    {
-      "path": "/api/v1/cron/humand-sync",
-      "schedule": "* * * * *"
-    },
-    {
-      "path": "/api/v1/cron/target-recruit-sync",
-      "schedule": "* * * * *"
-    }
-  ],
+  "crons": [],
   "headers": [
     {
       "source": "/index.html",
